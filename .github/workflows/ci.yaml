@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 W98SB contributors
+#
+# CI: builds W98SB in its build container on every push and pull request:
+# make, make test and make kit through tools/build_all.sh, and keeps the
+# kit (build/w98sb-<version>.zip) as an artifact. The build image is
+# docker/Dockerfile, documented in docs/build.md "The build container". Releases are
+# release.yaml (docs/build.md "Releases").
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: w98sb-build:ci
+          cache-from: type=gha,scope=w98sb-build
+          cache-to: type=gha,mode=max,scope=w98sb-build
+
+      - name: make, make test, make kit
+        run: docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" w98sb-build:ci tools/build_all.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: w98sb-kit
+          path: build/w98sb-*.zip
+          if-no-files-found: error

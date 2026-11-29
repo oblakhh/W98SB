@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 W98SB contributors
+#
+# Releases (docs/build.md "Releases"): a push to main publishes a development
+# build as the pre-release "snapshot", replaced by every push; a tag vX.Y.Z
+# publishes the release W98SB X.Y.Z (the tag must equal the version of
+# win98/include/version.h); a manual run builds the packages as artifacts
+# only. The packages: the kit w98sb-<label>.zip, the source archive
+# w98sb-<label>-source.tar.gz and SHA256SUMS. The build image is
+# docker/Dockerfile, documented in docs/build.md "The build container".
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # not applied to tags
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build: ${{ steps.v.outputs.build }}
+      label: ${{ steps.v.outputs.label }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version from win98/include/version.h
+        id: v
+        run: |
+          version=$(sed -n 's/^#define W98SB_VERSION_STR *"\([^"]*\)".*/\1/p' win98/include/version.h)
+          if [ -z "$version" ]; then
+            echo "::error::no W98SB_VERSION_STR in win98/include/version.h"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match version.h's version $version (expected v$version)"
+              exit 1
+            fi
+            build=
+          else
+            build="-dev.$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).g$(git rev-parse --short HEAD)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "label=$version$build" >> "$GITHUB_OUTPUT"
+          echo "W98SB $version$build"
+
+  package:
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      W98SB_BUILD: ${{ needs.version.outputs.build }}
+      LABEL: ${{ needs.version.outputs.label }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: w98sb-build:ci
+          cache-from: type=gha,scope=w98sb-build
+          cache-to: type=gha,mode=max,scope=w98sb-build
+
+      - name: Build and package
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -e W98SB_BUILD w98sb-build:ci
+          sh -ec 'tools/build_all.sh; tools/package_release.sh "$0"' "$LABEL"
+
+      - name: Source archive
+        run: tools/source_archive.sh "$LABEL"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [version, package]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+      LABEL: ${{ needs.version.outputs.label }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: assets
+
+      - name: SHA256SUMS
+        run: |
+          cd assets
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes
+        run: |
+          if [ -n "$BUILD" ]; then
+            printf 'Development build of %s on main, replaced by every push; use a numbered release for a stable version.\n' \
+              "$GITHUB_SHA" > notes.md
+          else
+            awk -v h="## W98SB $VERSION" '
+              /^## / { p = (index($0, h) == 1 && (length($0) == length(h) || substr($0, length(h) + 1, 1) == " ")); next }
+              p' RELEASE-NOTES.md > notes.md
+            if ! grep -q . notes.md; then
+              echo "::error::RELEASE-NOTES.md has no section '## W98SB $VERSION'"
+              exit 1
+            fi
+          fi
+          cat >> notes.md <<NOTES
+
+          ### Installation
+
+          Unzip \`w98sb-$LABEL.zip\`, right-click \`W98SB.INF\` in its folder \`W98SBKIT\` > Install, and restart Windows.
+          If your sound card uses IRQ 5, or the installer could not set \`BLASTER\` in
+          \`C:\\AUTOEXEC.BAT\`, follow \`GUIDE.TXT\` in the kit; \`TEST\\SBHTEST.BAT\` checks the result.
+
+          The complete source of this build is \`w98sb-$LABEL-source.tar.gz\`; \`SHA256SUMS\` lists the files' checksums.
+          NOTES
+          cat notes.md
+
+      - name: Publish
+        run: |
+          if [ -n "$BUILD" ]; then
+            gh release delete snapshot --cleanup-tag --yes || true
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/snapshot" || true
+            gh release create snapshot assets/* --prerelease --target "$GITHUB_SHA" \
+              --title "Development build $LABEL" --notes-file notes.md
+          elif gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" assets/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
+              --title "W98SB $VERSION" --notes-file notes.md
+          fi
