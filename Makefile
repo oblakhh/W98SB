@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 W98SB contributors
+# W98SB: W98SB.VXD (Open Watcom), the Win32 programs (MinGW), the DOS test
+# programs (Open Watcom), the core's host tests (gcc) (docs/build.md).
+#
+#   make            VxD, helper, runner, DOS test programs -> build/win98/, build/dos/
+#   make test       win98/tests on the host (no VM) and tools/check_version.py
+#   make kit        the kit for users: build/kit/W98SBKIT/, build/w98sb-<version>.zip
+#   make docker     make, make test and make kit in the build container
+#   make clean
+#
+# Open Watcom V2 is taken from $(WATCOM) (default /opt/watcom), MinGW-w64 from
+# PATH ($(MINGW)). The Windows 98 test VM runs are tools/qemu/ (docs/testing.md).
+WATCOM ?= /opt/watcom
+OUT    := build/win98
+VOUT   := $(OUT)/vxd
+WENV   := WATCOM=$(WATCOM) PATH=$(WATCOM)/binl64:$$PATH INCLUDE=$(WATCOM)/h
+# VxD flags: flat model, no stack checks, no default library records,
+# inline 387, 32-bit enums, C99
+VCFLAGS := -q -wx -we -wcd=303 -fr -s -zl -zls -mf -fpi87 -ei -6s -fp6 -oeatxhn -d0 -zastd=c99 -bt=vxd \
+           -Iwin98/include -Iwin98/core -Iwin98/vxd
+MINGW  ?= i686-w64-mingw32-gcc
+MCFLAGS := -O2 -march=i686 -mno-sse -mfpmath=387 -fno-asynchronous-unwind-tables -Wall -Wextra -Iwin98/include
+MLDFLAGS := -nostartfiles -nodefaultlibs -Wl,-e,_start@0 -Wl,--disable-dynamicbase,--disable-nxcompat,--no-insert-timestamp -s
+
+VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj
+VHDRS  := $(wildcard win98/vxd/*.h win98/core/*.h win98/include/*.h)
+
+all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/W98SBH.EXE dos
+
+$(VOUT)/%.obj: win98/vxd/%.c $(VHDRS)
+	@mkdir -p $(VOUT)
+	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $<
+$(VOUT)/sbcore.obj: win98/core/sbcore.c $(VHDRS)
+	@mkdir -p $(VOUT)
+	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $<
+
+$(VOUT)/w98sb.lnk: Makefile
+	@mkdir -p $(VOUT)
+	@{ echo "system win_vxd"; \
+	   echo "option nodefaultlibs, quiet, map=$(VOUT)/w98sb.map"; \
+	   echo "name $(OUT)/W98SB.VXD"; \
+	   for o in $(VOBJS); do echo "file $$o"; done; \
+	   echo "library $(WATCOM)/lib386/nt/clib3s.lib"; \
+	   for s in _TEXT _DATA CONST CONST2 _BSS; do echo "segment '$$s' PRELOAD NONDISCARDABLE"; done; \
+	   echo "export W98SB_DDB.1"; } > $@
+
+$(OUT)/W98SB.VXD: $(VOBJS) $(VOUT)/w98sb.lnk tools/lefix.py
+	$(WENV) wlink @$(VOUT)/w98sb.lnk
+	python3 -I tools/lefix.py $@
+
+# test double: another driver owns the SB's IRQ (win98/tests/irqhog)
+$(OUT)/IRQHOG.VXD: win98/tests/irqhog/irqhog.c $(VHDRS) tools/lefix.py
+	@mkdir -p $(VOUT)
+	$(WENV) wcc386 $(VCFLAGS) -fo=$(VOUT)/irqhog.obj $<
+	@{ echo "system win_vxd"; echo "option nodefaultlibs, quiet"; echo "name $@"; echo "file $(VOUT)/irqhog.obj"; \
+	   for s in _TEXT _DATA CONST CONST2 _BSS; do echo "segment '$$s' PRELOAD NONDISCARDABLE"; done; \
+	   echo "export IRQHOG_DDB.1"; } > $(VOUT)/irqhog.lnk
+	$(WENV) wlink @$(VOUT)/irqhog.lnk
+	python3 -I tools/lefix.py $@
+
+$(OUT)/W98RUN.EXE: win98/w98run/w98run.c
+	@mkdir -p $(OUT)
+	$(MINGW) $(MCFLAGS) $< $(MLDFLAGS) -Wl,--subsystem,windows -lkernel32 -luser32 -o $@
+
+$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/nuked/opl3.c win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/version.h
+	@mkdir -p $(OUT)
+	$(MINGW) $(MCFLAGS) -Iwin98/helper win98/helper/w98sbh.c win98/helper/nuked/opl3.c $(MLDFLAGS) \
+	    -Wl,--subsystem,windows -lkernel32 -luser32 -lwinmm -lgcc -o $@
+
+dos:
+	WATCOM=$(WATCOM) tools/dos/sbtest/build.sh > /dev/null
+	WATCOM=$(WATCOM) tools/dos/fmtest/build.sh > /dev/null
+
+test:
+	@mkdir -p $(OUT)
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_sbcore.c win98/core/sbcore.c -o $(OUT)/test_sbcore
+	$(OUT)/test_sbcore
+	python3 -I tools/check_version.py
+
+kit: all
+	sh install/kit.sh
+
+docker:
+	tools/docker-build.sh
+
+clean:
+	rm -rf $(OUT) build/dos/sbtest build/dos/fmtest build/kit build/w98sb-*.zip
+
+.PHONY: all dos test kit docker clean
