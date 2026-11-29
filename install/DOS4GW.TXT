@@ -1,0 +1,22 @@
+DOS4GW.EXE in this folder
+=========================
+
+DOS4GW.EXE is the DOS/4GW 1.97 DOS extender (Copyright Rational Systems,
+Inc., now Tenberry Software) as distributed with Open Watcom C/C++ V2
+(binw/dos4gw.exe of its snapshot; https://github.com/open-watcom/open-watcom-v2).
+SBTEST32.EXE, a test program built with Open Watcom, needs it in the same
+folder; Open Watcom ships it for that purpose, to run DOS/4GW programs built
+with it. W98SB itself does not use it.
+
+SBTEST.EXE, SBTEST32.EXE and FMTEST.EXE are built with Open Watcom and
+contain parts of its C run-time library, which is covered by the Sybase Open
+Watcom Public License 1.0. The source code of that library is available
+under that license from https://github.com/open-watcom/open-watcom-v2. The
+source code of the test programs themselves is in W98SB's source
+(tools/dos/), under the MIT license.
+
+Windows 98 and much memory: a DOS/4GW program in a DOS box can stop with
+"DOS/16M error: [6] not enough memory to load program" on PCs with a lot of
+RAM. Set the DOS box's DPMI memory: right-click SBHTEST.BAT > Properties >
+Memory > MS-DOS protected-mode (DPMI) memory: 65535 (GUIDE.TXT,
+"Troubleshooting").

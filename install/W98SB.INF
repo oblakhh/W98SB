@@ -1,0 +1,116 @@
+; SPDX-License-Identifier: MIT
+; Copyright (c) 2026 W98SB contributors
+; W98SB.INF - installs W98SB, a Sound Blaster 16 for MS-DOS programs in
+; Windows 98 DOS boxes (W98SB.VXD and its helper W98SBH.EXE).
+;
+; Install: right-click this file > Install, then restart Windows.
+; Remove:  Control Panel > Add/Remove Programs > W98SB.
+;
+; What it does (install/README.md "The INF"):
+; - copies W98SB.VXD and W98SBH.EXE to C:\W98SB (LDID 30, the boot
+;   drive's root) and this file to WINDOWS\INF (LDID 17, for the removal);
+; - SYSTEM.INI: device=C:\W98SB\W98SB.VXD in [386Enh], and the [W98SB]
+;   section with its defaults (an installation over an earlier one sets
+;   them back to these defaults);
+; - the registry: the helper in ...\CurrentVersion\Run, and the entry in
+;   Add/Remove Programs;
+; - C:\AUTOEXEC.BAT: SET BLASTER to match [W98SB] (one more line per
+;   installation; DOS keeps the last).
+; Removal undoes all of that: the BLASTER lines become REM lines, the
+; running helper's file is deleted at the next start (WININIT.INI).
+; setupx asks for no restart either way: restart Windows yourself.
+
+[Version]
+Signature="$CHICAGO$"
+Provider=%Provider%
+
+[DefaultInstall]
+CopyFiles=W98SB.Files,W98SB.Inf
+UpdateInis=W98SB.Ini
+AddReg=W98SB.Reg
+UpdateAutoBat=W98SB.Bat
+
+[W98SB.Remove]
+DelFiles=W98SB.Files,W98SB.Log,W98SB.Inf
+UpdateInis=W98SB.Ini.Remove
+DelReg=W98SB.Reg.Remove
+UpdateAutoBat=W98SB.Bat.Remove
+
+[DestinationDirs]
+W98SB.Files=30,W98SB
+W98SB.Log=30,W98SB
+W98SB.Inf=17
+DefaultDestDir=30,W98SB
+
+[SourceDisksNames]
+1=%Disk%,,0
+
+[SourceDisksFiles]
+W98SB.VXD=1
+W98SBH.EXE=1
+W98SB.INF=1
+
+[W98SB.Files]
+W98SB.VXD
+W98SBH.EXE
+
+[W98SB.Log]
+W98SBH.LOG
+
+[W98SB.Inf]
+W98SB.INF
+
+; Each entry first removes the line (the device line only when it is exactly
+; ours), then adds it: no duplicates when installed twice.
+[W98SB.Ini]
+system.ini,386Enh,"device=%30%\W98SB\W98SB.VXD",,1
+system.ini,386Enh,,"device=%30%\W98SB\W98SB.VXD"
+system.ini,W98SB,"Port=*",
+system.ini,W98SB,,"Port=220"
+system.ini,W98SB,"Irq=*",
+system.ini,W98SB,,"Irq=5"
+system.ini,W98SB,"Dma=*",
+system.ini,W98SB,,"Dma=1"
+system.ini,W98SB,"HDma=*",
+system.ini,W98SB,,"HDma=5"
+system.ini,W98SB,"Mpu=*",
+system.ini,W98SB,,"Mpu=330"
+system.ini,W98SB,"IrqMode=*",
+system.ini,W98SB,,"IrqMode=0"
+
+[W98SB.Ini.Remove]
+system.ini,386Enh,"device=%30%\W98SB\W98SB.VXD",,1
+system.ini,W98SB,"Port=*",
+system.ini,W98SB,"Irq=*",
+system.ini,W98SB,"Dma=*",
+system.ini,W98SB,"HDma=*",
+system.ini,W98SB,"Mpu=*",
+system.ini,W98SB,"IrqMode=*",
+system.ini,W98SB,"Verbose=*",
+system.ini,W98SB,"Prof=*",
+system.ini,W98SB,"EvFlags=*",
+system.ini,W98SB,"EvBoost=*",
+; the helper is running and its file in use: WININIT deletes it at the next start
+wininit.ini,rename,,"NUL=%30%\W98SB\W98SBH.EXE"
+
+[W98SB.Reg]
+HKLM,Software\Microsoft\Windows\CurrentVersion\Run,W98SBH,,"%30%\W98SB\W98SBH.EXE /Q 60 /LOG %30%\W98SB\W98SBH.LOG"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB,DisplayName,,"%Product%"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB,UninstallString,,"RunDll setupx.dll,InstallHinfSection W98SB.Remove 4 W98SB.INF"
+
+[W98SB.Reg.Remove]
+HKLM,Software\Microsoft\Windows\CurrentVersion\Run,W98SBH
+HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB
+
+; setupx applies UnSet after CmdAdd, so an install cannot first remove an
+; earlier BLASTER line; the line added last is the one DOS keeps.
+[W98SB.Bat]
+CmdAdd=SET,"BLASTER=A220 I5 D1 H5 P330 T6"
+
+[W98SB.Bat.Remove]
+UnSet=BLASTER
+
+[Strings]
+Provider="W98SB"
+Product="W98SB 0.5.0 (Sound Blaster 16 for DOS boxes)"
+Disk="W98SB installation folder"
