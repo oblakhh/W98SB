@@ -1,0 +1,13 @@
+# scratch: captures, downloads, backups, test output (never committed)
+tmp/
+# build output (make, make kit) and release packages (tools/package_release.sh)
+build/
+dist/
+# private notes: a contributor's own machines, access details, reports
+# about bugs in other software (CONTRIBUTING.md "What stays out of the
+# repository")
+private/
+# local agent instructions with machine access details (never committed)
+CLAUDE.local.md
+# IDE settings
+.idea/

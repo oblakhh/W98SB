@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 W98SB contributors */
+/*
+ * w98sb.h - what W98SB.VXD and its Win32 helper share (docs/design.md section 7,
+ * "Helper protocol"). Fixed-width fields only; compiled by Open Watcom
+ * (VxD), MinGW (helper) and the host's GCC (tests).
+ */
+#ifndef W98SB_H
+#define W98SB_H
+
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned int u32;
+typedef signed short s16;
+typedef signed int s32;
+typedef unsigned long long u64;
+
+#define W98SB_DEVICE      "\\\\.\\W98SB"      /* CreateFile name of the static VxD */
+#define W98SB_VERSION     1u
+#define W98SB_MAGIC       0x42533839u         /* "98SB" */
+
+/* DeviceIoControl codes */
+#define W98SB_IOCTL_INFO  1u                  /* out: struct w98sb_info */
+
+struct w98sb_info {
+    u32 version;            /* W98SB_VERSION */
+    u32 shm;                /* linear address of struct w98sb_shm, valid in every process */
+    u32 shm_bytes;
+    u32 ring_bytes;
+};
+
+#define W98SB_TICK_HZ     1193182u            /* time stamps: VTD_Get_Real_Time's low dword (PIT ticks) */
+#define W98SB_RING_BYTES  0x40000u            /* 256 KB, a power of two */
+#define W98SB_LOG_BYTES   0x4000u
+
+/* One record in the ring: this header, then len payload bytes, padded to 4. */
+struct w98sb_rec {
+    u8  type;               /* W98SB_REC_* */
+    u8  flags;
+    u16 len;
+    u32 time;               /* ticks */
+};
+#define W98SB_REC_PCM     1   /* payload: u32 rate (frames/s), then samples; flags W98SB_PCM_* */
+#define W98SB_REC_STOP    2   /* the transfer ended or was paused (flush) */
+#define W98SB_REC_OPL     3   /* payload: u8 array (0/1), u8 reg, u8 value, u8 0 */
+#define W98SB_REC_MIDI    4   /* payload: MIDI bytes */
+#define W98SB_REC_RESET   5   /* DSP reset (flags 1), OPL reset (2), MPU reset (4) */
+#define W98SB_REC_DAC     6   /* direct DAC (DSP 10h): one unsigned 8-bit sample */
+
+#define W98SB_PCM_16BIT   1
+#define W98SB_PCM_STEREO  2
+#define W98SB_PCM_SIGNED  4
+
+/* Profiling counters (the words up to the mixer at 0x100, a fixed size, so
+ * the layout stays): the VxD fills them, W98SBH /DUMP reports them.
+ * Cycles are the CPU's time stamp counter; "k" fields count 1024 cycles.
+ * The helper asks for a reset by incrementing zero_req; the VxD then clears
+ * everything and notes the time stamp counter in zero_tsc. */
+#define W98SB_PROF_MAGIC  0x31524650u         /* "PFR1" */
+#define W98SB_PROF_CLASSES 10                 /* DSP reset, read data, write/status, read status (8-bit ack),
+                                                 16-bit ack, mixer, other SB ports, OPL, MPU, DMA */
+struct w98sb_prof {
+    u32 magic;
+    volatile u32 zero_req;
+    u32 zero_tsc_lo, zero_tsc_hi;
+    u32 io_n[W98SB_PROF_CLASSES];        /* trapped accesses */
+    u32 io_kcyc[W98SB_PROF_CLASSES];     /* time in the trap handler */
+    u32 io_max;                          /* longest trap, cycles */
+    u32 poll_kcyc;                       /* of that: catching up with the transfer (sb_poll) */
+    u32 tick_n, tick_kcyc, tick_max;     /* the 1 ms time-out */
+    u32 irq_req, irq_dlv, irq_dlv_kcyc, irq_dlv_max;    /* request -> the VM's handler starts */
+    u32 irq_iret, irq_iret_to, irq_isr_kcyc, irq_isr_max; /* handler start -> its IRET (Prof=1 only) */
+    u32 cpu_flags;                       /* 1: APERF/MPERF read, 2: core/package C-state residency read */
+    u32 aperf_k, mperf_k;                /* since zero_tsc: cycles at the actual / the nominal clock, in C0 */
+    u32 core_c3_k, core_c6_k;            /* time in core C3 / C6, in TSC units (Nehalem/Westmere MSRs 3FCh/3FDh) */
+};
+#define W98SB_PROF_WORDS  42
+
+struct w98sb_shm {
+    u32 magic;              /* 0x00 W98SB_MAGIC */
+    u32 version;            /* 0x04 */
+    u32 ring_bytes;         /* 0x08 */
+    volatile u32 wr;        /* 0x0C bytes ever written to the ring (the VxD); position = wr % ring_bytes */
+    volatile u32 rd;        /* 0x10 the helper's position (information for the VxD's statistics) */
+    volatile u32 helper;    /* 0x14 the helper's heartbeat (it counts up while it runs) */
+    volatile u32 log_wr;    /* 0x18 bytes ever written to log[] */
+    u32 cfg_port, cfg_irq, cfg_dma, cfg_hdma, cfg_mpu;     /* 0x1C.. what the VxD emulates */
+    u32 irq_mode;           /* 0x30 1 = VPICD virtual IRQ, 2 = Simulate_Int */
+    volatile u32 stat_irqs, stat_blocks, stat_pcm_bytes, stat_opl, stat_midi, stat_io;
+    volatile u32 stat_dma_stall, stat_ticks, stat_late_ms;
+    struct w98sb_prof prof; /* 0x58, W98SB_PROF_WORDS words: up to 0x100 */
+    u8  mixer[256];         /* 0x100 the SB16 mixer registers as the DOS program set them */
+    u8  log[W98SB_LOG_BYTES];
+    u8  ring[W98SB_RING_BYTES];
+};
+
+#endif

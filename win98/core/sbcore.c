@@ -1,0 +1,509 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 W98SB contributors */
+/*
+ * sbcore.c - Sound Blaster 16 (DSP 4.05) as a DOS program sees it at its
+ * ports: DSP, mixer, the OPL3 register interface and the MPU-401 in UART
+ * mode. Sample data and register writes leave through sbh_out as records
+ * for the helper; the DMA position and the block-end interrupt follow the
+ * clock alone, never the helper (docs/design.md section 4, "Data path and timing model").
+ *
+ * Written for this project from the Sound Blaster Series Hardware
+ * Programming Guide's register descriptions; VSBHDA and DOSBox were read
+ * for behaviour, no code taken.
+ *
+ * C99 subset both GCC and Open Watcom compile (no VLAs, no compound
+ * literals); single instance, not reentrant: the VxD calls it from the I/O
+ * traps and from its time-out, which never interleave.
+ */
+#include "sbcore.h"
+
+#define HZ          W98SB_TICK_HZ
+#define MAX_DT      (HZ / 4u)       /* a poll later than 250 ms: the time beyond is dropped */
+#define CHUNK       1024u
+
+struct sb_stats sb_stats;
+
+static struct {
+    struct sb_cfg cfg;
+    u8 *mix;
+    u8 mix_idx;
+
+    /* DSP */
+    u8 reset_latch;
+    u8 out[64];
+    u32 out_rd, out_n;
+    u8 last_out;
+    u8 cmd, need, have, par[4];
+    u8 speaker, test_reg;
+    u32 rate;               /* frames per second */
+    u32 block8;             /* DSP 48h: bytes per block - 1 */
+
+    /* the transfer */
+    u8 active, paused, autoinit, exit_auto, silence;
+    u8 flags;               /* W98SB_PCM_* */
+    u8 bpf;                 /* bytes per frame */
+    u8 irq16;               /* which status bit the block end sets */
+    u32 chan;
+    u32 block_bytes, left;
+    u32 t_last, frac;
+    u8 pend8, pend16, pendmpu;
+    u8 backlog;             /* block ends that came while the previous interrupt was not acknowledged yet */
+
+    /* OPL */
+    u8 opl_addr[2];
+    u8 opl_t1, opl_t2, opl_ctl, opl_stat;
+    u32 opl_t1_start, opl_t2_start;
+
+    /* MPU-401 */
+    u8 mpu_q[8];
+    u32 mpu_rd, mpu_n;
+    u8 mpu_uart;
+} s;
+
+static u8 chunk[CHUNK];
+
+/* ------------------------------------------------------------ interrupt line */
+static void irq_update(int edge)
+{
+    s.mix[0x82] = (u8)((s.pend8 ? 1 : 0) | (s.pend16 ? 2 : 0) | (s.pendmpu ? 4 : 0));
+    if (edge) { sb_stats.irqs++; sbh_irq(1); }
+    else if (!s.mix[0x82]) sbh_irq(0);
+}
+
+/* ------------------------------------------------------------ mixer */
+static u8 irq_bits(u32 irq) { return (u8)(irq == 2 || irq == 9 ? 1 : irq == 5 ? 2 : irq == 7 ? 4 : 8); }
+
+static void mixer_reset(void)
+{
+    u32 i;
+    for (i = 0; i < 0x80; i++) s.mix[i] = 0;
+    /* master at the SB16's reset level (24 of 31, -14 dB); voice and FM at
+       full: a game that never sets the mixer (Comanche 3) would otherwise
+       play at -28 dB, far below one that sets its effects to the maximum */
+    s.mix[0x30] = s.mix[0x31] = 0xC0;       /* master */
+    s.mix[0x32] = s.mix[0x33] = 0xF8;       /* voice */
+    s.mix[0x34] = s.mix[0x35] = 0xF8;       /* FM */
+    s.mix[0x36] = s.mix[0x37] = 0x00;       /* CD */
+    s.mix[0x38] = s.mix[0x39] = 0x00;       /* line */
+    s.mix[0x3C] = 0x1F;                     /* output switches */
+    s.mix[0x3D] = 0x15; s.mix[0x3E] = 0x0B; /* input switches */
+    s.mix[0x44] = s.mix[0x45] = 0x80;       /* treble */
+    s.mix[0x46] = s.mix[0x47] = 0x80;       /* bass */
+    s.mix[0x80] = irq_bits(s.cfg.irq);
+    s.mix[0x81] = (u8)((1u << s.cfg.dma) | (s.cfg.hdma != s.cfg.dma ? (1u << s.cfg.hdma) : 0));
+}
+
+/* the SB Pro's nibble registers are views of the SB16's 5-bit ones */
+static u8 mixer_pair(u32 l) { return (u8)((s.mix[l] & 0xF0) | (s.mix[l + 1] >> 4)); }
+static void mixer_set_pair(u32 l, u8 v) { s.mix[l] = (u8)(v & 0xF0); s.mix[l + 1] = (u8)(v << 4); }
+
+static u8 mixer_read(void)
+{
+    switch (s.mix_idx) {
+    case 0x04: return mixer_pair(0x32);
+    case 0x22: return mixer_pair(0x30);
+    case 0x26: return mixer_pair(0x34);
+    case 0x28: return mixer_pair(0x36);
+    case 0x2E: return mixer_pair(0x38);
+    case 0x0A: return (u8)(s.mix[0x3A] >> 5);
+    default:   return s.mix[s.mix_idx];
+    }
+}
+
+static void mixer_write(u8 v)
+{
+    switch (s.mix_idx) {
+    case 0x00: mixer_reset(); break;
+    case 0x04: mixer_set_pair(0x32, v); break;
+    case 0x22: mixer_set_pair(0x30, v); break;
+    case 0x26: mixer_set_pair(0x34, v); break;
+    case 0x28: mixer_set_pair(0x36, v); break;
+    case 0x2E: mixer_set_pair(0x38, v); break;
+    case 0x0A: s.mix[0x3A] = (u8)(v << 5); break;
+    case 0x80: case 0x81: case 0x82: break; /* the resources are the VxD's configuration */
+    default:   s.mix[s.mix_idx] = v; break;
+    }
+}
+
+/* ------------------------------------------------------------ the transfer */
+static void xfer_stop(u32 now)
+{
+    if (s.active) sbh_out(W98SB_REC_STOP, 0, now, 0, 0, 0, 0);
+    s.active = s.paused = s.autoinit = s.exit_auto = 0;
+}
+
+static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silence)
+{
+    s.flags = flags;
+    s.bpf = (u8)(((flags & W98SB_PCM_16BIT) ? 2 : 1) * ((flags & W98SB_PCM_STEREO) ? 2 : 1));
+    s.irq16 = (u8)((flags & W98SB_PCM_16BIT) ? 1 : 0);
+    s.chan = (flags & W98SB_PCM_16BIT) ? s.cfg.hdma : s.cfg.dma;
+    s.autoinit = autoinit;
+    s.exit_auto = 0;
+    s.backlog = 0;
+    s.silence = silence;
+    s.block_bytes = s.left = block_bytes;
+    s.paused = 0;
+    s.t_last = now;
+    s.frac = 0;
+    s.active = 1;
+    if (s.rate < 4000) s.rate = 4000;
+    if (s.rate > 48000) s.rate = 48000;
+    if (!silence) sbh_dma_prepare(s.chan);
+    sbh_log("dsp: play %u Hz flags %x %s block %u bytes on DMA %u at tick %x", s.rate, flags,
+            autoinit ? "auto-init" : "single", block_bytes, s.chan, now);
+    sbh_wake();
+}
+
+/* The end of a block. A poll that came late may find several: the program
+ * gets one interrupt for each (the next when it has acknowledged the one
+ * before), so its count of blocks stays right; a card would have raised
+ * them one by one. */
+static void block_irq(void)
+{
+    u8 *pend = s.irq16 ? &s.pend16 : &s.pend8;
+    if (*pend) {
+        if (s.backlog < 8) s.backlog++;
+        sbh_irq(1);             /* still not acknowledged: ask again, in case the request got lost */
+        return;
+    }
+    *pend = 1;
+    irq_update(1);
+}
+
+static void irq_ack(int is16)
+{
+    u8 *pend = is16 ? &s.pend16 : &s.pend8;
+    if (!*pend) return;
+    *pend = 0;
+    irq_update(0);
+    if (s.backlog && s.irq16 == (u8)is16) { s.backlog--; *pend = 1; irq_update(1); }
+}
+
+static void xfer_run(u32 now)
+{
+    u32 dt, frames, bytes, n, got;
+    u64 acc;
+    if (!s.active || s.paused) { s.t_last = now; return; }
+    dt = now - s.t_last;
+    s.t_last = now;
+    if (dt > MAX_DT) dt = MAX_DT;
+    acc = (u64)dt * s.rate + s.frac;
+    frames = (u32)(acc / HZ);
+    s.frac = (u32)(acc % HZ);
+    bytes = frames * s.bpf;
+    while (bytes && s.active) {
+        n = bytes;
+        if (n > s.left) n = s.left;
+        if (n > CHUNK) n = CHUNK;
+        if (s.silence) {
+            got = n;
+        } else {
+            got = sbh_dma_read(s.chan, chunk, n);
+            if (got) {
+                u32 rate = s.rate;
+                sbh_out(W98SB_REC_PCM, s.flags, now, &rate, 4, chunk, got);
+                sb_stats.pcm_bytes += got;
+            }
+        }
+        s.left -= got;
+        bytes -= got;
+        if (!s.left) {
+            sb_stats.blocks++;
+            if (s.autoinit && !s.exit_auto) s.left = s.block_bytes;
+            else xfer_stop(now);
+            block_irq();
+        }
+        if (got < n) {          /* the channel gives nothing: the DSP waits, as with DREQ unanswered */
+            sb_stats.stall++;
+            break;
+        }
+    }
+}
+
+/* ------------------------------------------------------------ DSP */
+static void dsp_out(u8 v)
+{
+    if (s.out_n < sizeof s.out) {
+        s.out[(s.out_rd + s.out_n) % sizeof s.out] = v;
+        s.out_n++;
+    }
+}
+
+static void dsp_reset(u32 now)
+{
+    xfer_stop(now);
+    s.out_rd = s.out_n = 0;
+    s.cmd = s.need = s.have = 0;
+    s.speaker = 0;
+    s.rate = 11025;
+    s.block8 = 0x7FF;
+    s.pend8 = s.pend16 = s.backlog = 0;
+    irq_update(0);
+    dsp_out(0xAA);
+    sbh_out(W98SB_REC_RESET, 1, now, 0, 0, 0, 0);
+}
+
+/* parameter bytes a command takes */
+static u8 dsp_params(u8 c)
+{
+    if (c >= 0xB0 && c <= 0xCF) return 3;
+    switch (c) {
+    case 0x10: case 0x40: case 0x38: case 0xE0: case 0xE2: case 0xE4: case 0x04: case 0x0F: return 1;
+    case 0x14: case 0x16: case 0x17: case 0x24: case 0x41: case 0x42: case 0x48: case 0x74: case 0x75:
+    case 0x76: case 0x77: case 0x80: case 0x05: case 0x0E: return 2;
+    default: return 0;
+    }
+}
+
+static void dsp_exec(u32 now)
+{
+    static const char copyright[] = "COPYRIGHT (C) CREATIVE TECHNOLOGY LTD, 1992.";
+    u8 c = s.cmd;
+    u32 len = (u32)s.par[0] | ((u32)s.par[1] << 8), i;
+
+    if (c >= 0xB0 && c <= 0xCF) {           /* SB16: Bx 16-bit, Cx 8-bit; bit 3 input, 2 auto-init */
+        u8 mode = s.par[0], fl = 0;
+        len = ((u32)s.par[1] | ((u32)s.par[2] << 8)) + 1;
+        if (c & 0x08) return;               /* recording: not emulated */
+        if ((c & 0xF0) == 0xB0) { fl |= W98SB_PCM_16BIT; len *= 2; }
+        if (mode & 0x20) fl |= W98SB_PCM_STEREO;
+        if (mode & 0x10) fl |= W98SB_PCM_SIGNED;
+        xfer_run(now);
+        xfer_start(now, fl, (u8)((c & 0x04) ? 1 : 0), len, 0);
+        return;
+    }
+    switch (c) {
+    case 0x10:                              /* direct DAC */
+        sbh_out(W98SB_REC_DAC, 0, now, &s.par[0], 1, 0, 0);
+        break;
+    case 0x14: case 0x91:                   /* 8-bit single cycle (91h: high speed, length from 48h) */
+        xfer_run(now);
+        xfer_start(now, 0, 0, (c == 0x14 ? len : s.block8) + 1, 0);
+        break;
+    case 0x1C: case 0x90:                   /* 8-bit auto-init, length from 48h */
+        xfer_run(now);
+        xfer_start(now, 0, 1, s.block8 + 1, 0);
+        break;
+    case 0x16: case 0x17: case 0x74: case 0x75: case 0x76: case 0x77:   /* ADPCM single cycle: timed silence */
+        xfer_run(now);
+        xfer_start(now, 0, 0, len + 1, 1);
+        break;
+    case 0x1F: case 0x7D: case 0x7F:        /* ADPCM auto-init: timed silence */
+        xfer_run(now);
+        xfer_start(now, 0, 1, s.block8 + 1, 1);
+        break;
+    case 0x20: dsp_out(0x80); break;        /* direct ADC: silence */
+    case 0x40: s.rate = 1000000u / (256u - s.par[0]); break;
+    case 0x41: case 0x42: s.rate = ((u32)s.par[0] << 8) | s.par[1]; break;
+    case 0x48: s.block8 = len; break;
+    case 0x80:                              /* silence for len + 1 samples, then the interrupt */
+        xfer_run(now);
+        xfer_start(now, 0, 0, len + 1, 1);
+        break;
+    case 0xD0: case 0xD5:                   /* pause */
+        xfer_run(now);
+        if (s.active && !s.paused) { s.paused = 1; sbh_out(W98SB_REC_STOP, 0, now, 0, 0, 0, 0); }
+        break;
+    case 0xD4: case 0xD6:                   /* continue */
+        if (s.active && s.paused) { s.paused = 0; s.t_last = now; s.frac = 0; sbh_wake(); }
+        break;
+    case 0x45: case 0x47:                   /* continue auto-init */
+        s.exit_auto = 0;
+        break;
+    case 0xD9: case 0xDA:                   /* leave auto-init at the end of this block */
+        s.exit_auto = 1;
+        break;
+    case 0xD1: s.speaker = 1; break;
+    case 0xD3: s.speaker = 0; break;
+    case 0xD8: dsp_out((u8)(s.speaker ? 0xFF : 0x00)); break;
+    case 0xE0: dsp_out((u8)~s.par[0]); break;
+    case 0xE1: dsp_out(4); dsp_out(5); break;
+    case 0xE3: for (i = 0; i < sizeof copyright; i++) dsp_out((u8)copyright[i]); break;
+    case 0xE4: s.test_reg = s.par[0]; break;
+    case 0xE8: dsp_out(s.test_reg); break;
+    case 0xF2: s.pend8 = 1; irq_update(1); break;
+    case 0xF3: s.pend16 = 1; irq_update(1); break;
+    case 0xF8: dsp_out(0); break;
+    case 0x0F: dsp_out(0); break;           /* ASP register read: no ASP */
+    default: break;                         /* the rest: accepted, no effect */
+    }
+}
+
+static void dsp_write(u8 v, u32 now)
+{
+    if (s.need) {
+        s.par[s.have++] = v;
+        if (s.have < s.need) return;
+        s.need = 0;
+        dsp_exec(now);
+        return;
+    }
+    s.cmd = v;
+    s.have = 0;
+    s.need = dsp_params(v);
+    if (!s.need) dsp_exec(now);
+}
+
+u8 sb_read(u32 off, u32 now)
+{
+    u8 v;
+    switch (off) {
+    case 0x00: case 0x02: case 0x08: return sb_opl_read(0, now);
+    case 0x01: case 0x03: case 0x09: return 0xFF;
+    case 0x05: return mixer_read();
+    case 0x0A:
+        if (s.out_n) {
+            s.last_out = s.out[s.out_rd];
+            s.out_rd = (s.out_rd + 1) % sizeof s.out;
+            s.out_n--;
+        }
+        return s.last_out;
+    case 0x0C: return 0x7F;                 /* always ready for a command */
+    case 0x0E:                              /* read status; acknowledges the 8-bit interrupt */
+        v = (u8)(s.out_n ? 0xFF : 0x7F);
+        irq_ack(0);
+        return v;
+    case 0x0F:                              /* acknowledges the 16-bit interrupt */
+        irq_ack(1);
+        return 0xFF;
+    default: return 0xFF;
+    }
+}
+
+void sb_write(u32 off, u8 v, u32 now)
+{
+    switch (off) {
+    case 0x00: case 0x08: sb_opl_write(0, v, now); break;
+    case 0x01: case 0x09: sb_opl_write(1, v, now); break;
+    case 0x02: sb_opl_write(2, v, now); break;
+    case 0x03: sb_opl_write(3, v, now); break;
+    case 0x04: s.mix_idx = v; break;
+    case 0x05: mixer_write(v); break;
+    case 0x06:
+        if (v & 1) s.reset_latch = 1;
+        else if (s.reset_latch) { s.reset_latch = 0; dsp_reset(now); }
+        break;
+    case 0x0C: dsp_write(v, now); break;
+    default: break;
+    }
+}
+
+/* ------------------------------------------------------------ OPL3 register interface
+ * The registers go to the helper's synthesizer; here only the two timers,
+ * whose overflow flags programs use to detect the chip. Timer 1 counts in
+ * 80 us steps, timer 2 in 320 us steps, from the value up to 256. */
+static u32 opl_period(u8 v, u32 us) { return (u32)(((u64)(256u - v) * us * HZ) / 1000000u); }
+
+static void opl_timers(u32 now)
+{
+    if ((s.opl_ctl & 0x01) && !(s.opl_ctl & 0x40) && now - s.opl_t1_start >= opl_period(s.opl_t1, 80)) {
+        s.opl_stat |= 0xC0;
+        s.opl_t1_start = now;
+    }
+    if ((s.opl_ctl & 0x02) && !(s.opl_ctl & 0x20) && now - s.opl_t2_start >= opl_period(s.opl_t2, 320)) {
+        s.opl_stat |= 0xA0;
+        s.opl_t2_start = now;
+    }
+}
+
+u8 sb_opl_read(u32 idx, u32 now)
+{
+    if (idx & 1) return 0xFF;
+    opl_timers(now);
+    return s.opl_stat;                      /* bits 1-2 clear: an OPL3 */
+}
+
+void sb_opl_write(u32 idx, u8 v, u32 now)
+{
+    u32 a = idx >> 1;
+    u8 rec[4];
+    if (!(idx & 1)) { s.opl_addr[a] = v; return; }
+    if (a == 0) {
+        opl_timers(now);
+        switch (s.opl_addr[0]) {
+        case 0x02: s.opl_t1 = v; break;
+        case 0x03: s.opl_t2 = v; break;
+        case 0x04:
+            if (v & 0x80) { s.opl_stat = 0; break; }
+            if ((v & 0x01) && !(s.opl_ctl & 0x01)) s.opl_t1_start = now;
+            if ((v & 0x02) && !(s.opl_ctl & 0x02)) s.opl_t2_start = now;
+            s.opl_ctl = v;
+            break;
+        default: break;
+        }
+    }
+    rec[0] = (u8)a; rec[1] = s.opl_addr[a]; rec[2] = v; rec[3] = 0;
+    sbh_out(W98SB_REC_OPL, 0, now, rec, 4, 0, 0);
+    sb_stats.opl++;
+}
+
+/* ------------------------------------------------------------ MPU-401, UART mode */
+static void mpu_queue(u8 v)
+{
+    if (s.mpu_n < sizeof s.mpu_q) {
+        s.mpu_q[(s.mpu_rd + s.mpu_n) % sizeof s.mpu_q] = v;
+        s.mpu_n++;
+    }
+}
+
+u8 sb_mpu_read(u32 idx, u32 now)
+{
+    u8 v = 0xFF;
+    (void)now;
+    if (idx & 1)                            /* status: bit 7 clear = data to read, bit 6 clear = ready */
+        return (u8)(s.mpu_n ? 0x3F : 0xBF);
+    if (s.mpu_n) {
+        v = s.mpu_q[s.mpu_rd];
+        s.mpu_rd = (s.mpu_rd + 1) % sizeof s.mpu_q;
+        s.mpu_n--;
+    }
+    return v;
+}
+
+void sb_mpu_write(u32 idx, u8 v, u32 now)
+{
+    if (idx & 1) {                          /* command */
+        if (v == 0xFF) {                    /* reset: acknowledged except in UART mode */
+            if (!s.mpu_uart) mpu_queue(0xFE);
+            s.mpu_uart = 0;
+            sbh_out(W98SB_REC_RESET, 4, now, 0, 0, 0, 0);
+        } else if (v == 0x3F) {
+            s.mpu_uart = 1;
+            mpu_queue(0xFE);
+        } else if (!s.mpu_uart) {
+            mpu_queue(0xFE);
+        }
+        return;
+    }
+    sbh_out(W98SB_REC_MIDI, 0, now, &v, 1, 0, 0);
+    sb_stats.midi++;
+}
+
+/* ------------------------------------------------------------ environment */
+void sb_init(const struct sb_cfg *cfg, u8 *mixer)
+{
+    u32 i;
+    u8 *p = (u8 *)&s;
+    for (i = 0; i < sizeof s; i++) p[i] = 0;
+    s.cfg = *cfg;
+    s.mix = mixer;
+    for (i = 0; i < 256; i++) s.mix[i] = 0;
+    mixer_reset();
+    s.rate = 11025;
+    s.block8 = 0x7FF;
+    s.last_out = 0xAA;
+}
+
+int sb_poll(u32 now)
+{
+    xfer_run(now);
+    return s.active && !s.paused;
+}
+
+void sb_stop(u32 now)
+{
+    xfer_stop(now);
+    s.pend8 = s.pend16 = s.pendmpu = s.backlog = 0;
+    s.mix[0x82] = 0;
+}
