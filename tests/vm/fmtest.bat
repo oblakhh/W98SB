@@ -1,0 +1,11 @@
+@ECHO OFF
+REM SPDX-License-Identifier: MIT
+REM Copyright (c) 2026 W98SB contributors
+REM OPL3 (AdLib ports and the card's own) and MPU-401.
+C:
+CD \SB
+SET BLASTER=A220 I5 D1 H5 P330 T6
+FMTEST > C:\SB\RES\FM388.TXT
+FMTEST /A220 /N > C:\SB\RES\FM220.TXT
+FMTEST /A228 /N > C:\SB\RES\FM228.TXT
+ECHO done > C:\SB\RES\DONE

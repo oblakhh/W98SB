@@ -1,0 +1,14 @@
+@ECHO OFF
+REM SPDX-License-Identifier: MIT
+REM Copyright (c) 2026 W98SB contributors
+REM The SBTEST suite with the emulated card at 240h (Windows own SB16 driver has 220h).
+C:
+CD \SB
+SET BLASTER=A240 I7 D3 H7 P330 T6
+SBTEST /S8 > C:\SB\RES\S8.TXT
+SBTEST /A8 > C:\SB\RES\A8.TXT
+SBTEST /A16 > C:\SB\RES\A16.TXT
+SBTEST32 /S8 > C:\SB\RES\P_S8.TXT
+SBTEST32 /A8 > C:\SB\RES\P_A8.TXT
+SBTEST32 /A16 > C:\SB\RES\P_A16.TXT
+ECHO done > C:\SB\RES\DONE

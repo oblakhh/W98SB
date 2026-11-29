@@ -1,0 +1,19 @@
+# tests/vm/
+
+Batch files the Windows 98 test VM runs in a DOS box:
+`tools/qemu/vmtest.sh` stages one as `C:\SB\T.BAT` with the built VxD,
+the helper and the DOS test programs ([docs/testing.md](../../docs/testing.md)).
+Each sets `BLASTER`, writes its results to `C:\SB\RES\` and ends with
+`C:\SB\RES\DONE`, which tells the runner it is done.
+
+| File | Runs | Settings |
+| --- | --- | --- |
+| `sbtest.bat` | the SBTEST suite: `SBTEST` and `SBTEST32`, `/S8`, `/A8`, `/A16` (the default of `vmtest.sh`) | 220h, IRQ 5, DMA 1, 5 |
+| `sbtest240.bat` | the same beside Windows' own SB16 driver (`golden-snd.img`) | 240h, IRQ 7, DMA 3, 7 |
+| `dsp.bat` | `SBTEST /S8` alone: DSP reset and version | 220h |
+| `dma.bat` | `SBTEST /A8` and `/A16`: the DMA address and count as a program reads them | 220h |
+| `fmtest.bat` | `FMTEST` at 388h, 220h and 228h, and the MPU-401 | 220h |
+| `duke.bat` | Duke Nukem 3D's start-up and demo loop (the game's files staged with `--stage`) | 220h, IRQ 5, DMA 1, 5 |
+| `duke240.bat` | the same beside Windows' SB16 driver | 240h, IRQ 7, DMA 3, 7 |
+
+Example: `BAT=tests/vm/fmtest.bat tools/qemu/vmtest.sh fm`.
