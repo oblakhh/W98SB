@@ -1,13 +1,13 @@
 # win98/tests/
 
-Tests of the VxD's parts that need no Windows, and a test double for the
-test VM. `make test` runs the first, the test VM's variants use the
-second.
+Here you find the tests of the VxD's parts that need no Windows, and a
+test double for the test VM. `make test` runs the first, and the test
+VM's variants use the second.
 
 | File | What |
 | --- | --- |
 | `test_sbcore.c` | the SB core (`win98/core/sbcore.c`) on the host with a fake clock and a fake DMA channel: the DSP protocol, transfers and their interrupts at the right times, a stalled channel, a late poll, the OPL timer detection, the MPU-401 |
-| `irqhog/irqhog.c` | `IRQHOG.VXD`: a static VxD that virtualises an IRQ through VPICD before W98SB initialises (`SYSTEM.INI` `[IRQHOG]` `Irq=`, default 5, and `Share=1` allows sharing) and never raises it: "the SB's IRQ belongs to another driver" in the test VM |
+| `irqhog/irqhog.c` | `IRQHOG.VXD`: a static VxD that virtualises an IRQ through VPICD before W98SB initialises (`SYSTEM.INI` `[IRQHOG]` `Irq=`, default 5, and `Share=1` allows sharing) and does not raise it: "the SB's IRQ belongs to another driver" in the test VM |
 
 ## Build and run
 

@@ -1,0 +1,489 @@
+# How W98SB works
+
+How W98SB works inside, for anyone who wants to understand or change it.
+It goes from the big picture (a driver that pretends to be the card, a
+helper that plays the sound) down to the Windows 98 services it relies
+on, the timing and the measurements behind the design. Code comments
+point here by section number and heading, so sections keep their numbers
+and names, and new sections are appended. If you just want to use W98SB,
+the root `README.md` is the better start. What is still unsolved is in
+[open-points.md](open-points.md).
+
+Contents: 1 Goal and scope, 2 Architecture, 3 Services used, 4 Data path
+and timing model, 5 The interrupt, 6 Configuration, 7 Helper protocol,
+8 Measured costs and timings, 9 Findings that shaped the design,
+10 Decisions.
+
+## 1. Goal and scope
+
+You start a DOS game in a **Windows 98 SE DOS prompt**, and it finds a
+Sound Blaster 16. That holds for V86 programs and for DPMI clients such
+as DOS/4GW, which there run on Windows' own DPMI host. The game gets
+
+- a Sound Blaster 16: DSP 4.05 with 8- and 16-bit, single-cycle and
+  auto-initialise DMA playback, the SB16 mixer including the interrupt status
+  register 82h,
+- OPL3 FM at 388h-38Bh (and the card's own 220h-223h, 228h-229h),
+- an MPU-401 in UART mode at 330h-331h,
+
+while the real sound card stays with its normal Windows driver. Nothing
+in the DOS box reaches the real card. The emulation hands sample data,
+FM register writes and MIDI bytes to a Windows program, and that program
+plays them through the Windows sound system like any other application.
+
+Not in scope:
+
+- recording (the DSP's input commands are accepted and deliver silence),
+- ADPCM playback (timed silence with the block-end interrupt),
+- the ASP/CSP,
+- the game port at 201h (DOS programs reach a joystick through Windows'
+  own joystick support, [compat.md](compat.md) "Joysticks"),
+- pure DOS.
+
+**Why a VxD.** Only a VxD can own the ports, the DMA channels and the IRQ
+virtualisation of every DOS VM. Sound Blaster emulators for pure DOS need
+a memory manager that Windows 98 cannot start on, so sound in a DOS box
+needs a driver inside Windows.
+
+## 2. Architecture
+
+```
+ DOS VM (V86 or DPMI client)              System VM (Windows)
+ ---------------------------              -----------------------------
+ game: in/out 22xh, 388h, 330h            W98SBH.EXE (Win32 helper)
+       DMA ports, PIC ports                 reads the record ring
+          |            ^                    resamples and mixes PCM
+          | I/O trap   | virtual IRQ        Nuked-OPL3 -> FM samples
+          v            |                    MIDI bytes -> midiOut
+ ====================== ring 0 ==========   waveOut -> the sound card's driver
+ W98SB.VXD                                        ^
+   win98/core/sbcore.c  DSP, mixer,               | shared memory
+     OPL timers, MPU    (portable C)              | (ring-3 readable,
+   win98/vxd/main.c     I/O traps (VMM),          |  same address in
+     DMA channels (VDMAD, their address and       |  every process)
+     count ports ours), interrupt (VPICD or ------+
+     Simulate_Int), 1 ms time-out (VMM, VTD)
+```
+
+There are three parts, each with its own toolchain:
+
+| Part | Where | Built with | Runs in |
+| --- | --- | --- | --- |
+| `W98SB.VXD` | `win98/vxd/`, `win98/core/` | Open Watcom `wcc386`/`wlink`, `tools/lefix.py` | ring 0, static VxD |
+| `W98SBH.EXE` | `win98/helper/` | MinGW (`i686-w64-mingw32-gcc`), no CRT | System VM, Win32 |
+| tests | `win98/tests/`, `tests/vm/`, `tools/qemu/` | gcc, Open Watcom (DOS programs) | the host, the test VM |
+
+The VxD is **static** (`device=` in SYSTEM.INI `[386Enh]`) for two
+reasons: `Install_IO_Handler` exists only during initialisation, and the
+DMA channels and the IRQ have to be claimed before a DOS VM exists.
+
+The Sound Blaster itself (`sbcore.c`) is portable C with a fixed
+interface to its environment (`sbcore.h`: `sbh_dma_read`, `sbh_irq`,
+`sbh_out`, `sbh_wake`). The VxD is one environment, and
+`win98/tests/test_sbcore.c` on the host is another (`make test`). That
+way the DSP's protocol and the timing rules are checked without a VM.
+
+There is one emulated card. It belongs to the DOS VM that last touched
+its ports (the *owner*). When another VM touches them, the running
+transfer stops and ownership moves. When the owner ends
+(`VM_Not_Executeable`), the state is released. I/O from the System VM
+goes to the real ports.
+
+## 3. Services used
+
+Here is every service W98SB calls, with its number and where the number
+and the calling convention come from. The sources:
+
+- **RBIL**: Ralf Brown's Interrupt List r61, `INTERRUP.F`, INT 20h tables
+  01265 (VMM), 01267 (VPICD), 01268 (VDMAD), 01269 (VTD).
+- **vmd**: vmdisp9x's `vmm.h` and `vpicd.h` (by its header derived from the
+  Windows 98 DDK's): service numbers, control messages, DDB layout, page
+  flags.
+- **ddk31**: the Windows 3.1 DDK's "Virtual Devices" help (vdag31qh.hlp),
+  mirrored at fragglet.github.io/dos-help-files. Registers in and out, and
+  what each service does.
+- **ddk95**: the Windows 95 DDK's HTML documentation mirrored at
+  techshelps.github.io/MSDN/WIN95DDK.
+- **doslib**: joncampbell123/doslib `windows/w9xvmm/dev_vxd_dev_vmm.vxddef`
+  (transcribed from the 3.1 DDK's VMM.INC, with line references): the I/O
+  type values, PEF_* bits, boost values, VMStat_* bits.
+- **VM**: seen working in the VM.
+
+A service is called with `int 20h; dw service; dw device`. A number in
+parentheses after vmd is the service's decimal number in that header.
+
+### VMM (device 0001h)
+
+| Service | No. | Convention | Sources | Use |
+| --- | --- | --- | --- | --- |
+| `Get_Cur_VM_Handle` | 0001h | -> EBX | RBIL, vmd | |
+| `Get_Sys_VM_Handle` | 0003h | -> EBX | RBIL, vmd, VM | I/O from the System VM is passed through |
+| `Call_Priority_VM_Event` | 0014h | EAX boost, EBX VM, ECX flags, EDX ref, ESI callback, EDI time-out -> ESI handle. Callback: EBX VM, EDX ref, EBP client registers | RBIL, vmd (20), ddk31, doslib (flags), VM | the interrupt in Simulate_Int mode |
+| `Cancel_Priority_VM_Event` | 0015h | ESI handle | RBIL, vmd, ddk31 | owner released |
+| `Set_Global_Time_Out` | 003Ch | EAX ms, EDX ref, ESI callback -> ESI handle | RBIL, vmd, ddk31, VM | the 1 ms tick while a transfer runs |
+| `Cancel_Time_Out` | 003Eh | ESI handle | RBIL, vmd | |
+| `Get_System_Time` | 003Fh | -> EAX ms | RBIL, vmd | log, statistics |
+| `Simulate_Int` | 0046h | EAX vector, current VM | RBIL, vmd (70), ddk31, VM | Simulate_Int mode |
+| `_LinPageLock` / `_LinPageUnLock` | 0063h / 0064h | C: page, pages, flags -> nonzero | RBIL, vmd (99, 100), VM | the DMA buffer's pages stay present |
+| `Simulate_IO` | 0094h | jump with the I/O callback's registers | RBIL, vmd (148), ddk31 | word and string I/O broken into bytes |
+| `Install_IO_Handler` | 0096h | ESI callback, EDX port. Carry: taken. Callback: EAX data, EBX VM, ECX type, EDX port, EBP client registers -> EAX. Windows 95: also after initialisation (ddk95) | RBIL, vmd (150), ddk31, ddk95, doslib (types), VM | the port traps |
+| `Remove_IO_Handler` | 0116h | EDX port. Carry: none installed | RBIL, vmd (278), ddk95 (S31F8), VM | VDMAD's handlers of our channels' address and count ports |
+| `Get_Profile_Decimal_Int` / `Hex_Int` | 00ABh / 00AFh | EAX default, ESI section, EDI key -> EAX | RBIL, vmd (171, 175), ddk31, VM | SYSTEM.INI `[W98SB]` |
+| `_PageReserve` | 011Dh | C: `PR_SHARED`, pages, flags -> address | RBIL, vmd (285, flags), VM | the shared memory |
+| `_PageCommit` | 011Eh | C: page, pages, `PD_FIXEDZERO`, 0, `PC_FIXED\|PC_WRITEABLE\|PC_USER` | RBIL, vmd (286, flags, its `vxd_halloc.c` uses the same pair), VM | the shared memory |
+
+Constants:
+
+- I/O types `Byte_Input` 0, `Byte_Output` 4 (doslib).
+- `PEF_Wait_For_STI` 1, `PEF_Wait_Not_Crit` 2, `PEF_Always_Sched` 8
+  (doslib: bits 0, 1, 3).
+- `Time_Critical_Boost` 00400000h (doslib: bit 22).
+- Control messages `Device_Init` 1, `System_Exit` 5, `VM_Not_Executeable`
+  0Bh, `W32_DeviceIoControl` 23h (vmd).
+- The VM control block's `CB_High_Linear` at offset 4 (vmd `VMCB_t`).
+
+### VPICD (device 0003h)
+
+| Service | No. | Convention | Sources | Use |
+| --- | --- | --- | --- | --- |
+| `VPICD_Virtualize_IRQ` | 0001h | EDI descriptor -> EAX handle, carry: refused | RBIL, vmd, ddk31, VM | shared virtual IRQ |
+| `VPICD_Set_Int_Request` | 0002h | EAX handle, EBX VM | RBIL, vmd, ddk31, VM | block end |
+| `VPICD_Clear_Int_Request` | 0003h | EAX handle, EBX VM | RBIL, vmd, ddk31, VM | acknowledge, and at the start of the simulated interrupt |
+| `VPICD_Get_Complete_Status` | 0005h | EAX handle, EBX VM -> ECX | RBIL, vmd, ddk31 | log only |
+| `VPICD_Convert_IRQ_To_Int` | 000Dh | EAX IRQ, EBX VM -> EAX vector | RBIL, vmd, ddk31, VM (IRQ 5 -> 0Dh) | Simulate_Int mode |
+
+`VPICD_IRQ_Descriptor` (IRQ, options, five procedure addresses, IRET
+time-out, reference): vmd `vpicd.h`, ddk31. `VPICD_OPT_CAN_SHARE` is 2.
+Procedures are entered with EAX = IRQ handle, EBX = VM (ddk31
+`VID_Hw_Int_Proc` etc.). The hardware interrupt procedure returns carry set
+for "not mine".
+
+### VDMAD (device 0004h)
+
+| Service | No. | Convention | Sources | Use |
+| --- | --- | --- | --- | --- |
+| `VDMAD_Virtualize_Channel` | 0001h | EAX channel, ESI callback (EAX handle, EBX VM) -> EAX handle, carry: owned | RBIL, ddk31, ddk95, VM | DMA 1 and 5 |
+| `VDMAD_Get_Virt_State` | 0004h | EAX handle, EBX VM -> ESI high linear address, ECX bytes, DL mode + masked/requested, DH extended mode | RBIL, ddk31, VM | the channel's mode, mask and page |
+| `VDMAD_Set_Virt_State` | 0005h | the same registers in | RBIL, ddk31, VM | not used (section 9) |
+
+`DMA_masked` 1, `DMA_requested` 2 in DL: ddk31 names them without values.
+The values are from the VM: a freshly created VM's channel reads mode 41h,
+an unmasked single-mode read 48h, the same channel masked again 49h.
+
+### VTD (device 0005h)
+
+| Service | No. | Convention | Sources | Use |
+| --- | --- | --- | --- | --- |
+| `VTD_Begin_Min_Int_Period` / `End` | 0003h / 0004h | EAX ms. Carry: refused | RBIL, ddk31 | 1 ms timer interrupts while a transfer runs |
+| `VTD_Get_Real_Time` | 0007h | -> EDX:EAX, 1/1193182 s | RBIL ("840 ns units"), ddk31, VM | the clock of everything |
+
+## 4. Data path and timing model
+
+**The rule**: the emulated card's time is `VTD_Get_Real_Time`. How far a
+transfer has got, what the DMA count reads and when the block-end
+interrupt comes depend on that clock only. The helper is a listener. It
+may lag, stop or be absent, and the game notices nothing (you just hear
+nothing).
+
+- `sb_poll(now)` advances a running transfer. The frames due are the
+  elapsed ticks x rate / 1193182 (64-bit, with the remainder carried).
+  They are taken from the DMA buffer in chunks of up to 1024 bytes, and
+  each chunk is appended to the ring as a PCM record. At the end of a
+  DSP block the interrupt is requested. Auto-initialise transfers go on,
+  single-cycle ones stop. When one late poll finds several block ends,
+  each is delivered as its own interrupt, the next one when the program
+  has acknowledged the one before. So the game's handler runs once per
+  block, as on the card. Duke Nukem 3D at 44 kHz, 16-bit stereo, uses
+  blocks of 1024 bytes, which is 5.8 ms.
+- `sb_poll` is called from **every trapped port access** of the owner,
+  so status reads and acknowledges see the present. It is also called
+  from a **1 ms global time-out** that re-arms itself while a transfer
+  is active and for 2 s after. `VTD_Begin_Min_Int_Period(1)` is in
+  effect for that time only, because a 1 ms timer costs performance.
+- A poll that comes late catches up: all blocks that ended meanwhile are
+  consumed (up to 8 interrupts are owed). If it is more than 250 ms
+  late, the excess is dropped.
+- A DMA channel that is masked, not programmed for memory-to-device, or
+  at terminal count without auto-initialise delivers nothing. The DSP
+  then waits (`stat_dma_stall`), as with an unanswered DREQ.
+
+**The DMA buffer** is read at the *high linear address* VDMAD reports
+(`CB_High_Linear` + the VM's address). That address is valid in every
+context, so the time-out can read the buffer while another VM runs. Its
+pages are locked (`_LinPageLock`) from the VM's own context (the DSP
+command or the VM's DMA programming), because a page fault is not
+allowed at event time. A buffer that is not locked is left alone.
+
+**The DMA controller as the VM sees it** (section 9):
+VDMAD virtualises the 8237 for every VM, but what it hands a VM that
+*reads* a virtualised channel is useless for an emulated device: the
+count comes from the physical 8237, and the address is the one the VM
+wrote. Games read both while a transfer runs. The Apogee Sound System of
+Duke Nukem 3D, for one, computes the page it mixes into from the address
+register in its interrupt handler. So W98SB **takes two ports of each
+emulated channel from VDMAD**, the ones that hold the current address
+and the current count (02h/03h for DMA 1, C4h/C6h for DMA 5). At
+`Init_Complete`, after VDMAD has installed its handlers,
+`Remove_IO_Handler` and `Install_IO_Handler` put ours there.
+
+- Writes: the VM's base address and count are kept (low byte, then high
+  byte by our own copy of the flip-flop). They become the transfer's
+  region when the VM unmasks the channel or the DSP starts.
+- Reads: the current address and count of our position, computed at the
+  moment of the low byte's read. The high byte comes from the same
+  value. A transfer moves on between the two port reads, and a mixed
+  value is a wild pointer in the Apogee Sound System.
+- Everything else of the controller stays VDMAD's: mode, mask, the
+  flip-flop clear and the page register. `VDMAD_Virtualize_Channel` keeps
+  VDMAD from starting a physical transfer and gives the notification when
+  the VM writes mode or mask. `VDMAD_Get_Virt_State` then yields mode,
+  mask and the page (the upper bits of its address).
+- The flip-flop: its clear port is VDMAD's and not visible to us. Ours
+  toggles with every access to the two ports and is reset only at a
+  VDMAD notification (a programming sequence starts with mask or mode).
+  Programs access these registers in low/high pairs. Resetting it by
+  time is wrong: with a reset after 2 ms without an access, a VM switch
+  between the low and the high byte returned the low byte twice and
+  crashed Duke Nukem 3D.
+
+**The ring** (`win98/include/w98sb.h`) is 256 KB of shared memory with
+one writer, the VxD. A record has 8 bytes of header (type, flags,
+length, time stamp in ticks) and a payload: PCM (rate, then raw samples
+as the game wrote them, with 8/16-bit, mono/stereo and signedness in the
+flags), STOP, OPL register write (array, register, value), MIDI byte,
+RESET, direct DAC sample. `wr` counts the bytes ever written. The helper
+keeps its own read position and, when the writer has lapped it, skips
+ahead to the newest data. Neither side locks or waits.
+
+**The helper** turns records into sound:
+
+- PCM is converted to 44.1 kHz 16-bit stereo (linear interpolation) into
+  a short FIFO.
+- OPL writes drive a software OPL3 (Nuked OPL3, LGPL 2.1 or later,
+  compiled into the helper) 20 ms after their time stamps.
+- MIDI bytes wait in a queue and are assembled into messages for
+  `midiOut` (Windows' default MIDI output) 40 ms after their time stamps
+  (`/M ms`).
+- The VxD's clock is related to `timeGetTime()` by the largest "time
+  stamp minus time read" seen in the last two 2-second windows. A byte
+  cannot be read before it is written, so the bound approaches the true
+  offset from below and follows a slow drift.
+- The mix is scaled by the SB mixer's master, voice and FM volumes (the
+  mixer registers are in the shared memory) and raised by a make-up gain
+  (`/V dB`, default 12) with a soft limiter above -2.5 dBFS.
+- It goes to `waveOut` in blocks of 10 ms with a target queue of 60 ms
+  (`/Q ms`). A driver that plays from a large DMA buffer needs about
+  200 ms: Windows' ISA SB16 driver in the VM plays in bursts below that.
+- Why waveOut and not DirectSound: waveOut has no focus rules (a
+  full-screen DOS box has the focus, not the helper) and works on every
+  driver.
+- The latency is the helper's poll (the System VM runs in the background
+  of a full-screen DOS VM, in time slices of tens of ms) plus the FIFO
+  plus the waveOut queue.
+- The two clocks drift (the PIT for the SB, the sound card's crystal for
+  the output). The FIFO absorbs the drift and drops or repeats a few ms
+  when it runs over or dry.
+
+## 5. The interrupt
+
+You cannot count on the SB's IRQ (default 5) being free: on a PCI
+machine IRQs 5 and 7 are commonly taken by PCI devices. Luckily the
+virtual interrupt of a DOS VM does not need the physical line at all.
+The only question is how to tell VPICD. There are two mechanisms, both
+implemented and verified in the VM:
+
+1. **Shared virtual IRQ** (`irq_mode` 1, preferred):
+   `VPICD_Virtualize_IRQ` with `VPICD_OPT_CAN_SHARE`. VPICD then keeps the
+   VM's view of that IRQ consistent: the request waits while the VM has
+   interrupts off, has the IRQ masked in its virtual PIC, or has a higher
+   IRQ in service, and the VM's EOI ends it. The hardware interrupt
+   procedure returns carry set, so the line's real interrupts go to its
+   other owners. The request is dropped when VPICD starts the simulated
+   interrupt (`VID_Virt_Int_Proc`): the virtual PIC is level-triggered and
+   would interrupt again after the EOI, while an SB pulses its line once
+   per block. There is no EOI procedure, because dropping the request
+   there too loses the interrupt of a block that ends while the handler
+   runs. While a request stays unacknowledged, each further block end
+   repeats it. This works when the IRQ has no other owner, or when every
+   other owner also allows sharing.
+2. **Simulate_Int** (`irq_mode` 2, the fallback): when
+   `VPICD_Virtualize_IRQ` is refused (another VxD owns the IRQ without
+   `VPICD_OPT_CAN_SHARE`), the block end schedules a priority VM event
+   (`Time_Critical_Boost`, `PEF_Wait_For_STI | PEF_Always_Sched`, as VPICD
+   itself does), and the event calls `Simulate_Int` with the vector
+   `VPICD_Convert_IRQ_To_Int` gives for the IRQ in that VM. This reaches
+   V86 and protected-mode handlers alike. What is lost: the VM's virtual
+   mask and in-service state for that IRQ are not honoured (an interrupt
+   the game masked is delivered anyway), and the game's EOI goes to a
+   virtual PIC that has nothing in service (harmless in the tests).
+
+`IrqMode=` in SYSTEM.INI forces one (1 or 2). 0, the default, tries 1 and
+falls back to 2. Mode 2 delivers the interrupt in 0.05 ms instead of about
+12 ms (section 8), but on a real PC it crashed Duke Nukem 3D once and left
+Doom and Comanche 3 silent, so 0 stays the default. The VxD's log names
+the mode in use (`init: IRQ 5 by VPICD virtual IRQ (shared)`). An SB IRQ
+that a real device also raises still works in either mode, but it is
+better to choose an SB IRQ the real sound card does not use.
+
+The interrupt status (mixer 82h) and the acknowledge ports (22Eh, 22Fh) are
+the core's. Acknowledging drops the request (mode 1).
+
+## 6. Configuration
+
+SYSTEM.INI:
+
+    [386Enh]
+    device=C:\...\W98SB.VXD
+
+    [W98SB]
+    Port=220      ; hex
+    Irq=5
+    Dma=1
+    HDma=5
+    Mpu=330       ; hex
+    IrqMode=0     ; 0 auto, 1 VPICD shared virtual IRQ, 2 Simulate_Int
+    Verbose=0     ; 1 transfers and DMA programming, 2 every port access and interrupt
+    Prof=0        ; 1: a VPICD IRET procedure times the DOS program's handler
+
+A missing key takes the default shown. The DOS program gets
+`SET BLASTER=A220 I5 D1 H5 P330 T6`. The installer
+(`install/W98SB.INF`, [build.md](build.md) "The installer and the kit")
+writes the `device=` line, the keys from `Port` to `IrqMode` with these
+values, the helper's Run entry and the `BLASTER` line.
+
+The log goes to a 16 KB ring in the shared memory, which the helper
+saves. When port E9h reads back E9h, the log also goes to that port.
+That is QEMU's debug console, and no PC answers there.
+
+`EvFlags` and `EvBoost` (hex) override the priority event's flags and boost
+in Simulate_Int mode. They exist for experiments only.
+
+DOS/4GW programs on a machine with a lot of RAM need the PIF's DPMI memory
+set to a fixed value (65535) instead of Auto. Otherwise they stop with
+"DOS/16M error: [6] not enough memory to load program". That is a
+property of the PIF, not of this driver ([compat.md](compat.md)).
+
+## 7. Helper protocol
+
+The helper opens the driver with `CreateFile("\\\\.\\W98SB")` (the
+static VxD answers `W32_DeviceIoControl`). Then
+`DeviceIoControl(W98SB_IOCTL_INFO)` returns `struct w98sb_info`: the
+interface version and the linear address and size of `struct w98sb_shm`.
+The interface version (`W98SB_VERSION`) changes only with the layout of
+the shared memory, not with the release version of
+`win98/include/version.h`. The memory is in the shared arena
+(`_PageReserve(PR_SHARED)`, committed fixed with `PC_USER`). It has the
+same address in every process, is readable and writable from ring 3, and
+is not paged out, because the VxD writes it at event time.
+
+`struct w98sb_shm` holds: magic and version, `wr` (ring bytes written),
+`rd` and `helper` (the helper's position and heartbeat, for diagnosis
+only), the log's write position, the emulated resources, statistics
+(`stat_*`), the profiling counters, the 256 mixer registers, the log
+ring, the ring. Nothing the helper writes there is something the
+emulation depends on.
+
+The 42 words before the mixer hold the profiling counters (`struct
+w98sb_prof`). The VxD counts with the time stamp counter:
+
+- the trapped accesses per class (DSP reset, read data, write/status,
+  read status, 16-bit acknowledge, mixer, other SB ports, OPL, MPU, DMA)
+  with their total and longest time, and the part spent catching up with
+  the transfer,
+- the 1 ms time-out,
+- the delay from a block's interrupt request to the start of the VM's
+  handler (VPICD's virtual-interrupt procedure, or the priority event in
+  Simulate_Int mode),
+- with `Prof=1`, the handler's run time up to its IRET.
+
+Where CPUID 6 offers APERF/MPERF the VxD reads them (time in C0, the
+average clock there), on Nehalem/Westmere models also the core C3/C6
+residency MSRs, at most every 100 ms while sound runs. The counters do
+nothing until the first `W98SBH /ZERO` (`zero_req`). The VxD notices it
+at the DOS program's next trapped access, clears its totals and from
+then on counts until Windows ends. `W98SBH /DUMP file` calibrates the
+time stamp counter against `timeGetTime()` and writes the report.
+
+The helper's command line is `W98SBH [/WAV file] [/LOG file] [/NODEV]
+[/Q ms] [/M ms] [/V dB]`: record the mix to a WAV file, save the VxD's log
+and the statistics on exit, do not open a sound device, how much sound to
+keep queued in waveOut, the MIDI delay, the make-up gain. `W98SBH /STOP`
+ends the running instance, `/ZERO` and `/DUMP file` reset and report the
+profiling counters. Recording with `/WAV` is for tests, because the file
+writes disturb the timing of the DOS box.
+
+## 8. Measured costs and timings
+
+Real-PC numbers: Core i3-540, Windows 98 SE. VM numbers: QEMU with KVM,
+one vCPU. The CPU cost and the interrupt delivery are read from the
+profiling counters (section 7).
+
+- **CPU cost** on a real PC in a busy Duke Nukem 3D scene, the game set
+  to 22 kHz (85 interrupts per second): about 1.2 % of the CPU. That is
+  707 trapped port accesses per second at 3.9 microseconds each, the 1 ms
+  time-out 408 times per second at 15.5 microseconds, and the game's
+  interrupt handler at 29 microseconds per interrupt. The CPU stays in C0
+  at its full clock.
+- **Interrupt delivery** in the same scene: with `IrqMode` 1 the game's
+  handler starts 11.6 ms after the request on average, which is one block
+  period at 85 interrupts per second (11.8 ms). With `IrqMode` 2 it
+  starts after 0.05 ms. The sound is the same in both.
+- **Block length** in Duke Nukem 3D at 44 kHz, 16-bit stereo: 1024 bytes,
+  5.8 ms.
+- **The 1 ms time-out** comes 10 to 53 ms late at worst in game sessions
+  on a real PC, up to 208 ms in one long session.
+- **The helper's loop** under a full-screen game on a real PC runs within
+  10 ms in 97 to 99 % of its rounds, with a few pauses of 80 to 250 ms.
+- **MIDI** with the 40 ms delay on a real PC: 94 to 97 % of the bytes
+  leave within 5 ms of their due time. Sent as read, the music's rhythm
+  follows the helper's scheduling pauses.
+- **Level**: without the make-up gain games sit about 16 dB below
+  Windows' own sounds.
+- **Dropped sound** in the VM: in Duke Nukem 3D's demo loop 0.9 % of the
+  PCM frames are dropped, when the FIFO runs over after two pauses of the
+  helper of up to 1 s (level loads).
+
+## 9. Findings that shaped the design
+
+This is how Windows 98 SE behaves, as we saw it in the VM:
+
+- VDMAD's count is the real byte count (programmed value + 1), its address
+  the high linear address.
+- A VM's read of a virtualised channel's count is answered from the
+  physical 8237, its read of the address with the value it wrote. Neither
+  follows `VDMAD_Set_Virt_State`, with or without translation. Writing the
+  physical 8237's count register moves the count a VM reads, but nothing
+  moves the address. That is why W98SB takes over the two ports
+  (section 4).
+- VDMAD keeps count - 1 in more than 16 bits and a VM's write replaces only
+  the low 16: `VDMAD_Set_Virt_State` with count 0 makes the VM's next
+  programming read as FFFFxxxxh.
+- While the VM writes a channel's registers VDMAD's notification shows
+  half-written states.
+- `Install_IO_Handler` and `Remove_IO_Handler` work at `Init_Complete`.
+- `PEF_Wait_Not_Crit` together with `Time_Critical_Boost` never fires.
+- A request cleared in VPICD's EOI procedure loses the interrupt of a
+  block that ended while the handler ran.
+- Port traps, VDMAD channels 1 and 5 (3 and 7), a shared IRQ 5 (7) and
+  shared memory in the shared arena are all granted at `Device_Init` with
+  `Undefined_Init_Order` (VDMAD's own init order is later, its services
+  work before).
+
+## 10. Decisions
+
+Why W98SB is shaped the way it is. A new decision is appended as a row.
+
+| Decision | Reason |
+| --- | --- |
+| **A VxD of our own** for Windows 98 DOS prompts. | A VxD owns the ports, DMA and IRQ virtualisation of every DOS VM, so games run from the desktop with any sound card Windows has a driver for. Emulators for pure DOS need a memory manager Windows 98 cannot start on (section 1). |
+| **A static VxD** (`device=` in SYSTEM.INI), loaded at Windows' start. | The ports, the DMA channels and the IRQ have to be claimed during initialisation, before a DOS VM exists (section 2). |
+| **A Win32 helper plays the sound.** The VxD leaves the real card alone. | The output goes through Windows' own drivers like any program's. The emulation's timing depends on the PC's timer only, not on the helper (section 4). |
+| **waveOut, not DirectSound.** | No focus rules (a full-screen DOS box has the focus, not the helper), and every driver offers it. |
+| **Nuked OPL3 for FM**, compiled into the helper unmodified (LGPL 2.1 or later). | An exact OPL3 emulation. The helper's source is public, as the LGPL asks. |
+| **The DMA channels' address and count ports are W98SB's**, taken from VDMAD at `Init_Complete`. | VDMAD answers a VM's reads from the physical 8237 or with the value written, and the Apogee Sound System computes its mixing page from the address register (sections 4 and 9). |
+| **Mixer reset with voice and FM at full, a 12 dB make-up gain with a soft limiter** (`/V`). | A game that does not set the mixer at all (Comanche 3) was nearly silent, and games sat about 16 dB below Windows' own sounds (section 8). |
+| **MIDI bytes are sent 40 ms after their time stamp** (`/M`). | Sent as read, the music's rhythm follows the helper's scheduling pauses. With the fixed delay 94 to 97 % of the bytes leave within 5 ms of their due time (section 8). |
+| **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 keeps its LGPL. |
+| **`IrqMode=0` stays the default** (VPICD's shared virtual IRQ, Simulate_Int only as the fallback). | Mode 2 delivers the interrupt sooner but crashed Duke Nukem 3D once and left Doom and Comanche 3 silent. The sound is not affected by mode 1's delay (section 5). |
+| **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
+| **No game port emulation.** | DOS games in a DOS box reach the joystick through Windows' own joystick support. |

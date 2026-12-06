@@ -1,15 +1,15 @@
 # win98/helper/
 
-`W98SBH.EXE`, the Win32 helper without a window: it reads the record
+`W98SBH.EXE` is the Win32 helper without a window. It reads the record
 ring the VxD fills in the shared memory and plays it through Windows.
 PCM is resampled to 44.1 kHz 16-bit stereo, OPL register writes drive
 Nuked OPL3 20 ms after their time stamps, MIDI bytes go to `midiOut` a
 fixed delay after theirs (`/M`), the mix gets the SB16 mixer's volumes and
 a make-up gain with a soft limiter (`/V`) and leaves through `waveOut` in
 10 ms blocks with a queue of `/Q` ms. It also writes the log (`/LOG`) and
-the profiling report (`/ZERO`, `/DUMP`). The protocol:
-[docs/design.md](../../docs/design.md) sections 4 and 7. The options:
-the root `README.md` "Configuration".
+the profiling report (`/ZERO`, `/DUMP`). The protocol is in
+[docs/design.md](../../docs/design.md) sections 4 and 7, the options in
+the root `README.md` under "Settings".
 
 | File | What |
 | --- | --- |
@@ -18,17 +18,19 @@ the root `README.md` "Configuration".
 
 ## Build
 
-`make`: MinGW-w64 (`i686-w64-mingw32-gcc`) without a C run-time,
-kernel32, user32, winmm: `build/win98/W98SBH.EXE`. The flags and why:
+`make` builds `build/win98/W98SBH.EXE` with MinGW-w64
+(`i686-w64-mingw32-gcc`), without a C run-time, against kernel32, user32
+and winmm. The reasons for the flags are in
 [docs/build.md](../../docs/build.md) "Flags and why".
 
 ## Use and test
 
-Started with Windows from the registry's Run key (the installer writes
-`C:\W98SB\W98SBH.EXE /Q 60 /LOG C:\W98SB\W98SBH.LOG`). One instance runs
-at a time, and `/STOP` ends it. Without the VxD it exits with code 3. In the
-test VM: `HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' tools/qemu/vmtest.sh
-helper` records the mix, `tools/qemu/wavtone.py` measures it
+The helper starts with Windows from the registry's Run key (the
+installer writes `C:\W98SB\W98SBH.EXE /Q 60 /LOG C:\W98SB\W98SBH.LOG`).
+One instance runs at a time, and `/STOP` ends it. Without the VxD it
+exits with code 3. In the test VM, `HELPER='/NODEV /WAV
+C:\SB\RES\MIX.WAV' tools/qemu/vmtest.sh helper` records the mix, and
+`tools/qemu/wavtone.py` measures it
 ([docs/testing.md](../../docs/testing.md) "Sound in the test VM").
 
 ## License

@@ -1,0 +1,101 @@
+# Open points
+
+Things we know about but haven't solved yet. If you'd like to help,
+start here: each entry says what happens, what we already know, and what
+would settle it. Limits we chose on purpose, such as no recording, no
+ADPCM and one emulated card for all DOS boxes, are in the root
+`README.md` under "Known limits" and in [design.md](design.md) section 1
+instead.
+
+When you settle a point, move its fact into the reference document the
+entry names, with how it was measured, and delete the entry here, all in
+the same commit. If it led to a decision that matters later, give it a
+row in [design.md](design.md) section 10 as well.
+
+## Emulation
+
+- **The DMA flip-flop** is tracked by a heuristic ([design.md](design.md)
+  section 4). A program that reads a single byte of a channel's address
+  or count, or relies on the flip-flop across channels, gets the bytes
+  swapped until the next mask or mode write. We have seen none so far.
+  A game that does it, or a way to see VDMAD's flip-flop, would settle
+  it.
+- **Recording, ADPCM, DSP E2h, MPU-401 interrupts** are not emulated
+  ([design.md](design.md) section 1). This becomes work when someone
+  finds a game that needs one of them ([compat.md](compat.md)).
+
+## Interrupt and timing
+
+- **Why VPICD's delivery waits about one block period.** With
+  `IrqMode` 1 the game's handler starts 11.6 ms after the request on
+  average (Duke Nukem 3D at 22 kHz, 85 interrupts per second, on a real
+  PC, profiling counters). With Simulate_Int it is 0.05 ms. We suspect
+  the DOS VM's next time slice. The sound is not affected. A measurement
+  of where the time goes (VPICD's procedures, the scheduler) would
+  settle it.
+- **VMM time-outs held up.** The 1 ms time-out came up to 208 ms late in
+  one long Duke Nukem 3D session on a real PC (10 to 53 ms in others).
+  A `Set_Async_Time_Out` beside it would tell blocked event dispatch from
+  a blocked IRQ 0 (CLI or SMI). That measurement would settle it.
+- **A DOS file write during a transfer** stalled SBTEST's main loop for
+  about 3 s in the VM while its interrupt handler and the transfer kept
+  time. Real-mode `SBTEST /A8` with redirected output then counts 21 to
+  31 interrupts instead of 12. The DOS/4GW build and `/A16` do not show
+  it. We do not know whether the 1 ms timer period, the trap load or the
+  VM's disk slows Windows' file path. The same run on a real PC would
+  tell, followed by a profile if it shows there.
+
+## Helper
+
+- **SBTEST32 /A16 can hang while the helper records a WAV file.** In the
+  VM, `HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' tools/qemu/vmtest.sh
+  helper` hung in 1 of 4 runs. The last program of the suite, SBTEST32
+  /A16 (DOS/4GW, 16-bit stereo 44.1 kHz on DMA 5), had started its
+  transfer (the VxD's log) and did not return. The run timed out with an
+  empty MIX.WAV. The other three runs passed in 63 to 97 s, and the suite
+  without the helper passes. It may be related to the stall of a DOS
+  program while files are written (the entry above). We have not seen it
+  on a real PC, where the helper runs without `/WAV`. The cause would
+  settle it, and the VxD's `Verbose=2` log of a hanging run is the place
+  to look.
+- **System VM starvation.** Under a full-screen game the helper's loop
+  runs within 10 ms in 97 to 99 % of its rounds, with a few pauses of 80
+  to 250 ms (on a real PC). If that ever turns out to be too little, the
+  VxD could boost the System VM when the ring fills
+  (`Adjust_Exec_Priority`, or a Win32 event set through VWIN32). It
+  takes a game that drops sound because of it, and then that change.
+- **PCM dropped during long pauses.** In Duke Nukem 3D's demo in the VM
+  0.9 % of the PCM frames were dropped (the FIFO ran over after two
+  pauses of the helper of up to 1 s, level loads). The boost above or a
+  larger FIFO would settle it, measured with the helper's `/LOG`
+  statistics.
+
+## Installer
+
+- **An installation over an earlier one** sets the `[W98SB]` keys back to
+  their defaults and adds another `SET BLASTER` line to `C:\AUTOEXEC.BAT`.
+  setupx applies `UnSet` after `CmdAdd`, so the INF cannot remove the
+  earlier line first ([build.md](build.md) "The installer and the kit").
+  An update path that keeps the user's settings would settle it (for
+  example a second INF section that only copies the files), or a
+  documented "remove first".
+- **The restart prompt.** The INF's `Reboot` line does not make setupx
+  ask for a restart, neither from right-click > Install's command line
+  (flag 132) nor in the removal (flag 4). For now the install document
+  tells the user to restart. This is settled when someone finds a way to
+  make setupx ask and it passes `tools/qemu/insttest.sh`.
+
+## Compatibility
+
+- **Windows 95 and Windows 98 first edition** are untested. Only Windows
+  98 SE has run W98SB. The SBTEST suite and a game on each would settle
+  it.
+- **Other sound cards.** On real hardware only one PCI sound card has
+  played W98SB's sound. In the VM there is no sound driver, or Windows'
+  own SB16 driver. Drivers that play from a large DMA buffer need a
+  longer queue (`/Q`). Reports from other PCs would settle it, each
+  written into [compat.md](compat.md).
+- **Several DOS boxes playing at once** share the one emulated card. It
+  belongs to the box that last touched its ports ([design.md](design.md)
+  section 2). Changing that is not planned. It would take a card per DOS
+  VM.

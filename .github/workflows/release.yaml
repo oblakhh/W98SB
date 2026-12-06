@@ -121,7 +121,7 @@ jobs:
       - name: Release notes
         run: |
           if [ -n "$BUILD" ]; then
-            printf 'Development build of %s on main, replaced by every push; use a numbered release for a stable version.\n' \
+            printf 'Development build of %s on main, replaced by every push. For a stable version, take a numbered release.\n' \
               "$GITHUB_SHA" > notes.md
           else
             awk -v h="## W98SB $VERSION" '
@@ -138,9 +138,9 @@ jobs:
 
           Unzip \`w98sb-$LABEL.zip\`, right-click \`W98SB.INF\` in its folder \`W98SBKIT\` > Install, and restart Windows.
           If your sound card uses IRQ 5, or the installer could not set \`BLASTER\` in
-          \`C:\\AUTOEXEC.BAT\`, follow \`GUIDE.TXT\` in the kit; \`TEST\\SBHTEST.BAT\` checks the result.
+          \`C:\\AUTOEXEC.BAT\`, \`INSTALL.TXT\` in the kit shows you what to do. \`TEST\\SBHTEST.BAT\` checks the result.
 
-          The complete source of this build is \`w98sb-$LABEL-source.tar.gz\`; \`SHA256SUMS\` lists the files' checksums.
+          The complete source of this build is \`w98sb-$LABEL-source.tar.gz\`, and \`SHA256SUMS\` lists the files' checksums.
           NOTES
           cat notes.md
 

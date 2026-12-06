@@ -1,9 +1,9 @@
 # tools/qemu/
 
-The test machines: the Windows 98 SE test VM that runs W98SB, FreeDOS
-VMs for DOS programs, and the WAV analysis of what they played. What the
-machines need and how the tests use these scripts:
-[docs/testing.md](../../docs/testing.md).
+Here are the test machines: the Windows 98 SE test VM that runs W98SB,
+FreeDOS VMs for DOS programs, and the WAV analysis of what they played.
+[docs/testing.md](../../docs/testing.md) tells you what the machines
+need and how the tests use these scripts.
 
 | Call | What it does |
 | --- | --- |
@@ -17,5 +17,6 @@ machines need and how the tests use these scripts:
 | `wavtone.py FILE.wav` | the stretches of sound in a recording with length, level and pitch |
 
 Images and output: `$SBVM_DIR` (default `build/vm`), `$SBVM_BASE`,
-`$VMTEST_OUT` (default `tmp/vm`). QEMU runs at nice 19. Nothing here runs
-a DOS or Windows program on the host.
+`$VMTEST_OUT` (default `tmp/vm`). QEMU runs at nice 19, so your machine
+stays usable during a run. DOS and Windows programs only run inside the
+VMs, not on the host.

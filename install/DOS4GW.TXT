@@ -18,5 +18,5 @@ source code of the test programs themselves is in W98SB's source
 Windows 98 and much memory: a DOS/4GW program in a DOS box can stop with
 "DOS/16M error: [6] not enough memory to load program" on PCs with a lot of
 RAM. Set the DOS box's DPMI memory: right-click SBHTEST.BAT > Properties >
-Memory > MS-DOS protected-mode (DPMI) memory: 65535 (GUIDE.TXT,
+Memory > MS-DOS protected-mode (DPMI) memory: 65535 (README.TXT,
 "Troubleshooting").

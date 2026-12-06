@@ -14,7 +14,7 @@ checked here:
   version;
 - the user documents name the version in their first 12 lines: README.md
   (the kit's README.TXT), RELEASE-NOTES.md (RELNOTES.TXT) and
-  install/GUIDE.md (GUIDE.TXT);
+  INSTALL.md (INSTALL.TXT);
 - RELEASE-NOTES.md has a "## W98SB <version>" heading (the release workflow
   takes the release's text from that section).
 
@@ -25,7 +25,7 @@ import re
 import sys
 from pathlib import Path
 
-DOCS = ("README.md", "RELEASE-NOTES.md", "install/GUIDE.md")
+DOCS = ("README.md", "RELEASE-NOTES.md", "INSTALL.md")
 
 
 def main():

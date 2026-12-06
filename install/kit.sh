@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 W98SB contributors
 #
-# kit.sh - the W98SB kit for end users (install/README.md "The kit"), from
+# kit.sh - the W98SB kit for end users (docs/build.md "The installer and the kit"), from
 # what `make` built: `make kit`.
 #
 #   build/kit/W98SBKIT/       the folder to copy to a Windows 98 PC (8.3 names;
@@ -40,7 +40,7 @@ txt install/W98SB.INF                 W98SB.INF
 # the development label in its version line
 sed '/^<!-- kit-end/,$d' README.md \
   | sed "1,12s/Version $VER\([^-0-9]\)/Version $LABEL\1/" | txt - README.TXT
-txt install/GUIDE.md                  GUIDE.TXT
+txt INSTALL.md                        INSTALL.TXT
 txt RELEASE-NOTES.md                  RELNOTES.TXT
 txt LICENSE                           LICENSE.TXT
 { cat <<EOF

@@ -221,7 +221,7 @@ def prepare(a, out):
         k, _, v = kv.partition("=")
         si = ini_set(si, sec, k, v)
     if si and not si.endswith(b"\r\n"):    # setupx's UpdateInis moves an unterminated last line
-        si += b"\r\n"                       # into the section it adds (install/README.md "The INF")
+        si += b"\r\n"                       # into the section it adds (docs/build.md "The installer and the kit")
     mwrite(c, "/WINDOWS/SYSTEM.INI", si)
     return c
 

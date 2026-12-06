@@ -1,6 +1,6 @@
 # win98/w98run/
 
-`W98RUN.EXE`, the test runner inside the Windows 98 test VM. `WIN.INI`'s
+`W98RUN.EXE` is the test runner inside the Windows 98 test VM. `WIN.INI`'s
 `run=` line of the VM's `golden.img` starts it. It reads `C:\SB\RUN.TXT`,
 runs one job per line, logs every step to `C:\SB\RES\RUN.LOG`, then
 shuts Windows down so that QEMU exits and the host reads `C:\SB\RES`

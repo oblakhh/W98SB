@@ -1,10 +1,11 @@
 # tests/vm/
 
-Batch files the Windows 98 test VM runs in a DOS box:
-`tools/qemu/vmtest.sh` stages one as `C:\SB\T.BAT` with the built VxD,
-the helper and the DOS test programs ([docs/testing.md](../../docs/testing.md)).
-Each sets `BLASTER`, writes its results to `C:\SB\RES\` and ends with
-`C:\SB\RES\DONE`, which tells the runner it is done.
+These are the batch files the Windows 98 test VM runs in a DOS box.
+`tools/qemu/vmtest.sh` stages one as `C:\SB\T.BAT` together with the
+built VxD, the helper and the DOS test programs
+([docs/testing.md](../../docs/testing.md)). Each sets `BLASTER`, writes
+its results to `C:\SB\RES\` and ends with `C:\SB\RES\DONE`, which tells
+the runner it is done.
 
 | File | Runs | Settings |
 | --- | --- | --- |
@@ -16,4 +17,5 @@ Each sets `BLASTER`, writes its results to `C:\SB\RES\` and ends with
 | `duke.bat` | Duke Nukem 3D's start-up and demo loop (the game's files staged with `--stage`) | 220h, IRQ 5, DMA 1, 5 |
 | `duke240.bat` | the same beside Windows' SB16 driver | 240h, IRQ 7, DMA 3, 7 |
 
-Example: `BAT=tests/vm/fmtest.bat tools/qemu/vmtest.sh fm`.
+To run one, name it in `BAT`, for example
+`BAT=tests/vm/fmtest.bat tools/qemu/vmtest.sh fm`.

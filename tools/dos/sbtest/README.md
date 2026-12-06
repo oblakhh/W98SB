@@ -1,8 +1,9 @@
 # tools/dos/sbtest/
 
-`SBTEST.EXE` and `SBTEST32.EXE`, the DOS programs of the SBTEST suite:
-does a Sound Blaster, or an emulation of one, play? Every W98SB test in a
-DOS box runs them, and the kit carries them in `TEST\`.
+`SBTEST.EXE` and `SBTEST32.EXE` are the DOS programs of the SBTEST
+suite. They answer one question: does a Sound Blaster, or an emulation
+of one, play? Every W98SB test in a DOS box runs them, and the kit
+carries them in `TEST\`.
 
 | File | What |
 | --- | --- |
@@ -26,8 +27,8 @@ pass, 1 a fail, 2 means no DSP.
 
 `SBTEST32` is the same program as a 32-bit DOS/4GW 1.97 client, the
 extender of Doom and Duke Nukem 3D. Its interrupt handler runs in
-protected mode and its DMA buffer comes from DPMI function 0100h. It
-needs `DOS4GW.EXE` beside it or on the path.
+protected mode and its DMA buffer comes from DPMI function 0100h. Put
+`DOS4GW.EXE` beside it or on the path, or it will not start.
 
 ## Build and test
 
@@ -39,8 +40,8 @@ which may be shipped with programs built by Open Watcom. The kit carries
 it with a notice ([install/DOS4GW.TXT](../../../install/DOS4GW.TXT)).
 
 `selftest.sh` expects three PASS lines from each program on QEMU's sb16.
-It needs qemu-system-i386, grub-mkrescue with the i386-pc modules
+To run it you need qemu-system-i386, grub-mkrescue with the i386-pc modules
 (`/usr/lib/grub/i386-pc`), xorriso, sfdisk, mkfs.fat, mtools, curl and
-unzip, and fetches FreeDOS 1.3's kernel and FreeCOM from ibiblio once
+unzip. It fetches FreeDOS 1.3's kernel and FreeCOM from ibiblio once
 into `build/dos/freedos/`. The runs in the Windows 98 test VM are in
 [docs/testing.md](../../../docs/testing.md).

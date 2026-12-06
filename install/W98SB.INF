@@ -6,7 +6,7 @@
 ; Install: right-click this file > Install, then restart Windows.
 ; Remove:  Control Panel > Add/Remove Programs > W98SB.
 ;
-; What it does (install/README.md "The INF"):
+; What it does (docs/build.md "The installer and the kit"):
 ; - copies W98SB.VXD and W98SBH.EXE to C:\W98SB (LDID 30, the boot
 ;   drive's root) and this file to WINDOWS\INF (LDID 17, for the removal);
 ; - SYSTEM.INI: device=C:\W98SB\W98SB.VXD in [386Enh], and the [W98SB]
