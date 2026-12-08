@@ -7,7 +7,7 @@ each release brings, newest first. In the kit this file is
 `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`). The
 settings and troubleshooting are in `README.TXT` (`README.md`).
 
-## W98SB 0.5.0 (2026-11-25)
+## W98SB 0.5.0 (2026-12-08)
 
 The first public release.
 
