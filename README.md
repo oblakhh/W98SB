@@ -139,6 +139,7 @@ option, edit that value with regedit. The everyday options:
 | `/Q ms` | How much sound is kept queued for Windows (default 60). Less means less delay. A driver that plays in bursts needs more (`/Q 100`, `/Q 200`). |
 | `/M ms` | MIDI bytes are sent this long after the game wrote them (default 40, at most 500). The music's rhythm then stays even when the helper is held up briefly. |
 | `/V dB` | Make-up gain on digital sound and FM, -24 to 24 (default 12), with a soft limiter instead of clipping. MIDI is not affected. |
+| `/IDLE ms` | Close the sound device when no DOS program has played anything for this long (default 3000). MIDI closes after ten times as long. `/IDLE 0` keeps both open all the time. |
 | `/LOG file` | When the helper ends, save the driver's log and the statistics to this file. |
 | `/STOP` | End the running helper. Only one runs at a time. |
 
@@ -228,6 +229,20 @@ game's own volume settings.
 ### Choppy sound or bursts
 
 Raise the helper's queue: `/Q 100` or `/Q 200`.
+
+### White noise on some sounds, with an Audigy or SB Live on a PC with lots of RAM
+
+This one isn't W98SB's doing, it happens in Windows games too. Creative's
+Audigy and SB Live cards fetch their sound data from memory themselves,
+and they can only reach the first 2 GB. When Windows places a sound
+buffer above that, the card plays whatever it finds there: white noise,
+often only on longer sounds and only in some games. Limit Windows to 2 GB
+in `C:\WINDOWS\SYSTEM.INI` and restart:
+
+    [386Enh]
+    MaxPhysPage=80000
+
+Windows 98 has no use for more memory anyway.
 
 ## Known limits
 

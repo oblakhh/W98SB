@@ -5,7 +5,7 @@
  * program sends to the emulated Sound Blaster (docs/design.md
  * sections 4 and 7).
  *
- *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/M ms] [/V dB]
+ *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/M ms] [/V dB] [/IDLE ms]
  *   W98SBH /STOP                 end the running instance
  *   W98SBH /ZERO                 reset the VxD's profiling counters
  *   W98SBH /DUMP file            write the profiling counters to a file
@@ -23,6 +23,10 @@
  * is then paced by the clock), /Q sets how much sound is kept queued in
  * waveOut (default 60 ms; a driver that plays from a large DMA buffer
  * needs more than that buffer's half, or it plays in bursts).
+ * The sound devices stay open only while a DOS program uses the card:
+ * waveOut closes after /IDLE ms without anything to play (default 3000,
+ * 0 keeps it open), midiOut after ten times as long without MIDI. A card
+ * whose driver hangs with Windows then has no stream left to loop.
  *
  * CRT-free (kernel32, user32, winmm), no window.
  */
@@ -40,6 +44,7 @@ typedef long long s64;
 #define TARGET      6               /* blocks kept queued in waveOut by default (60 ms); /Q ms changes it */
 #define FIFO        32768           /* PCM frames, a power of two (743 ms) */
 #define PREBUF      2205            /* 50 ms before a stream starts playing */
+#define IDLE_MS     3000            /* waveOut closes after this long with nothing to play; /IDLE ms */
 #define FIFO_MAX    17640           /* 400 ms: beyond that the oldest are dropped */
 #define POLL_MS     5
 #define OPLQ        4096
@@ -63,8 +68,10 @@ static int g_target = TARGET;
 /* statistics */
 static u32 n_pcm_rec, n_pcm_frames, n_opl, n_midi, n_lapped, n_underrun, n_dropped, n_blocks, n_midi_msgs, n_resync;
 static u32 max_fifo, max_gap_ms, gaps[6], last_pcm_ms;
+static u32 n_wave_open, n_midi_open;
 static u32 n_midi_late[6], n_midi_clock, n_limited;
 static s32 makeup_db = MAKEUP_DB, makeup = 4096;    /* 4.12 fixed point */
+static u32 idle_ms = IDLE_MS;
 
 /* ------------------------------------------------------------ PCM */
 static s16 fifo[FIFO][2];
@@ -177,6 +184,23 @@ static void opl_render(s16 *buf, u32 n)
 
 /* ------------------------------------------------------------ MIDI */
 static HMIDIOUT hmo;
+static int nodev;
+static u32 last_midi_ms;
+
+static void midi_open(void)
+{
+    if (hmo || nodev) return;
+    if (midiOutOpen(&hmo, MIDI_MAPPER, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) hmo = NULL;
+    else n_midi_open++;
+}
+
+static void midi_close(void)
+{
+    if (!hmo) return;
+    midiOutReset(hmo);
+    midiOutClose(hmo);
+    hmo = NULL;
+}
 static u8 midi_status, midi_data[2], midi_have;
 static u8 sysex[1024];
 static u32 sysex_n;
@@ -257,6 +281,8 @@ static void clk_seen(u32 stamp, u32 now_ms)
 static void midi_in(u32 time, u8 b, u32 now_ms)
 {
     clk_seen(time, now_ms);
+    last_midi_ms = now_ms;
+    midi_open();
     if (!midi_lat_ms) { midi_byte(b); n_midi_late[0]++; return; }
     if (mq_n >= MIDIQ) {                                  /* full: the oldest goes now */
         midi_byte(mq[mq_rd].b);
@@ -436,6 +462,8 @@ static void save_log(const char *dev)
              "<=20 %lu, <=40 %lu, more %lu; clock mismatches %lu\r\n", midi_lat_ms, n_midi_late[0], n_midi_late[1],
              n_midi_late[2], n_midi_late[3], n_midi_late[4], n_midi_late[5], n_midi_clock);
         fput(f, "helper: make-up gain %ld dB, limited samples %lu\r\n", makeup_db, n_limited);
+        fput(f, "helper: devices close when idle after %lu ms (MIDI %lu ms); waveOut opened %lu times, midiOut %lu times\r\n",
+             idle_ms, idle_ms * 10, n_wave_open, n_midi_open);
         fput(f, "mixer: master %02lx %02lx voice %02lx %02lx fm %02lx %02lx\r\n", (u32)shm->mixer[0x30],
              (u32)shm->mixer[0x31], (u32)shm->mixer[0x32], (u32)shm->mixer[0x33], (u32)shm->mixer[0x34],
              (u32)shm->mixer[0x35]);
@@ -555,20 +583,52 @@ static char *arg_next(char **p)
     return s;
 }
 
+static HWAVEOUT hwo;
+static WAVEHDR hdr[NBUF];
+
+static void wave_open(WAVEFORMATEX *wfx)
+{
+    int i;
+    if (hwo) return;
+    if (waveOutOpen(&hwo, WAVE_MAPPER, wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { hwo = NULL; return; }
+    for (i = 0; i < NBUF; i++) {
+        hdr[i].dwFlags = 0;
+        waveOutPrepareHeader(hwo, &hdr[i], sizeof hdr[i]);
+        hdr[i].dwFlags |= WHDR_DONE;
+    }
+    n_wave_open++;
+}
+
+/* every block the driver had has been played */
+static int wave_drained(void)
+{
+    int i;
+    for (i = 0; i < NBUF; i++) if (!(hdr[i].dwFlags & WHDR_DONE)) return 0;
+    return 1;
+}
+
+static void wave_close(void)
+{
+    int i;
+    if (!hwo) return;
+    waveOutReset(hwo);
+    for (i = 0; i < NBUF; i++) waveOutUnprepareHeader(hwo, &hdr[i], sizeof hdr[i]);
+    waveOutClose(hwo);
+    hwo = NULL;
+}
+
 void __stdcall start(void)
 {
-    static WAVEHDR hdr[NBUF];
     static s16 buf[NBUF][BLOCK * 2];
     static char cmd[1024];
     WAVEFORMATEX wfx;
-    HWAVEOUT hwo = NULL;
     HANDLE stop, dev;
     struct w98sb_info info;
     DWORD n;
     char *p = cmd, *a;
     const char *wav_path = NULL, *devname = "none";
-    int nodev = 0, i, queued, target = TARGET;
-    u32 t0, last, now, frames_done = 0, wait = POLL_MS;
+    int i, queued, target = TARGET;
+    u32 t0, last, now, frames_done = 0, wait = POLL_MS, last_act = 0;
 
     lstrcpynA(cmd, GetCommandLineA(), sizeof cmd);
     arg_next(&p);
@@ -606,6 +666,11 @@ void __stdcall start(void)
             while (q && *q >= '0' && *q <= '9') v = v * 10 + (*q++ - '0');
             if (v > 24) v = 24;
             makeup_db = neg ? -v : v;
+        } else if (!lstrcmpiA(a, "/IDLE")) {
+            const char *q = arg_next(&p);
+            u32 m = 0;
+            while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
+            idle_ms = m;
         }
     }
     g_target = target;
@@ -639,21 +704,18 @@ void __stdcall start(void)
     memset(&wfx, 0, sizeof wfx);
     wfx.wFormatTag = WAVE_FORMAT_PCM; wfx.nChannels = 2; wfx.nSamplesPerSec = RATE;
     wfx.wBitsPerSample = 16; wfx.nBlockAlign = 4; wfx.nAvgBytesPerSec = RATE * 4;
-    if (!nodev && waveOutOpen(&hwo, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) {
-        devname = "waveOut";
-        for (i = 0; i < NBUF; i++) {
-            hdr[i].lpData = (LPSTR)buf[i];
-            hdr[i].dwBufferLength = BLOCK * 4;
-            waveOutPrepareHeader(hwo, &hdr[i], sizeof hdr[i]);
-            hdr[i].dwFlags |= WHDR_DONE;
-        }
-    } else hwo = NULL;
-    if (!nodev && midiOutOpen(&hmo, MIDI_MAPPER, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) hmo = NULL;
+    for (i = 0; i < NBUF; i++) {
+        hdr[i].lpData = (LPSTR)buf[i];
+        hdr[i].dwBufferLength = BLOCK * 4;
+    }
+    if (!nodev) devname = "waveOut";
+    if (!nodev && !idle_ms) { wave_open(&wfx); midi_open(); }     /* /IDLE 0: open for good, as before */
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 
     t0 = last = timeGetTime();
     while (WaitForSingleObject(stop, wait) != WAIT_OBJECT_0) {
-        u32 before = n_pcm_rec, gap;
+        u32 before = n_pcm_rec, before_opl = n_opl, before_midi = n_midi, gap;
+        int active, feed;
         now = timeGetTime();
         gap = now - last;
         last = now;
@@ -662,11 +724,23 @@ void __stdcall start(void)
         wait = midi_pump(timeGetTime());
         if (wait > POLL_MS) wait = POLL_MS;
         if (n_pcm_rec != before) last_pcm_ms = now;
+        /* open the devices while the DOS program uses the card, close them when it stops */
+        active = n_pcm_rec != before || n_opl != before_opl || playing || opl_quiet < OPL_IDLE;
+        if (active) last_act = now;
+        feed = !idle_ms || now - last_act <= idle_ms;      /* past the idle time: let the queue run out */
+        if (!nodev && idle_ms) {
+            if (active && !hwo) wave_open(&wfx);
+            if (hwo && !feed && wave_drained()) {
+                wave_close();
+                fifo_n = 0; playing = 0;                    /* a remainder below PREBUF never plays */
+            }
+            if (hmo && !mq_n && n_midi == before_midi && now - last_midi_ms > idle_ms * 10) midi_close();
+        }
         if (last_pcm_ms && now - last_pcm_ms < 200) {       /* while a stream runs: how regularly do we get to run? */
             if (gap > max_gap_ms) max_gap_ms = gap;
             gaps[gap <= 10 ? 0 : gap <= 20 ? 1 : gap <= 40 ? 2 : gap <= 80 ? 3 : gap <= 160 ? 4 : 5]++;
         }
-        if (hwo) {
+        if (hwo && feed) {
             queued = 0;
             for (i = 0; i < NBUF; i++) if (!(hdr[i].dwFlags & WHDR_DONE)) queued++;
             for (i = 0; i < NBUF && queued < target; i++) {
@@ -679,12 +753,14 @@ void __stdcall start(void)
         } else {                                /* no device: the clock sets the pace */
             u32 due = (u32)(((u64)(now - t0) * RATE) / 1000);
             int k = 0;
-            while (due - frames_done >= BLOCK && k++ < 50) { render(buf[0], BLOCK); frames_done += BLOCK; }
+            if (nodev || feed) {                /* idle with the device closed: nothing to mix */
+                while (due - frames_done >= BLOCK && k++ < 50) { render(buf[0], BLOCK); frames_done += BLOCK; }
+            }
             if (due - frames_done >= BLOCK) frames_done = due;      /* too far behind: skip */
         }
     }
-    if (hwo) { waveOutReset(hwo); waveOutClose(hwo); }
-    if (hmo) { midiOutReset(hmo); midiOutClose(hmo); }
+    wave_close();
+    midi_close();
     timeEndPeriod(1);
     if (wavf != INVALID_HANDLE_VALUE) { wav_header(); CloseHandle(wavf); }
     save_log(devname);

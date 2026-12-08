@@ -274,6 +274,13 @@ ahead to the newest data. Neither side locks or waits.
 - It goes to `waveOut` in blocks of 10 ms with a target queue of 60 ms
   (`/Q ms`). A driver that plays from a large DMA buffer needs about
   200 ms: Windows' ISA SB16 driver in the VM plays in bursts below that.
+- The sound devices are open only while a DOS program uses the card.
+  waveOut opens with the first PCM record or OPL write and closes when
+  nothing has played for 3 s (`/IDLE ms`) and the queue has run out.
+  midiOut opens with the first MIDI byte and closes after 30 s without
+  one. A stream that stays open keeps the card's DMA running: when
+  Windows hung once, the card looped its last buffer as noise all night.
+  Opening takes a few tens of ms, which the 50 ms pre-buffer covers.
 - Why waveOut and not DirectSound: waveOut has no focus rules (a
   full-screen DOS box has the focus, not the helper) and works on every
   driver.
@@ -405,9 +412,10 @@ then on counts until Windows ends. `W98SBH /DUMP file` calibrates the
 time stamp counter against `timeGetTime()` and writes the report.
 
 The helper's command line is `W98SBH [/WAV file] [/LOG file] [/NODEV]
-[/Q ms] [/M ms] [/V dB]`: record the mix to a WAV file, save the VxD's log
-and the statistics on exit, do not open a sound device, how much sound to
-keep queued in waveOut, the MIDI delay, the make-up gain. `W98SBH /STOP`
+[/Q ms] [/M ms] [/V dB] [/IDLE ms]`: record the mix to a WAV file, save the
+VxD's log and the statistics on exit, do not open a sound device, how much
+sound to keep queued in waveOut, the MIDI delay, the make-up gain, how long
+the devices stay open without sound (0: always). `W98SBH /STOP`
 ends the running instance, `/ZERO` and `/DUMP file` reset and report the
 profiling counters. Recording with `/WAV` is for tests, because the file
 writes disturb the timing of the DOS box.
@@ -486,4 +494,5 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 keeps its LGPL. |
 | **`IrqMode=0` stays the default** (VPICD's shared virtual IRQ, Simulate_Int only as the fallback). | Mode 2 delivers the interrupt sooner but crashed Duke Nukem 3D once and left Doom and Comanche 3 silent. The sound is not affected by mode 1's delay (section 5). |
 | **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
+| **The helper closes its sound devices when idle** (`/IDLE`, 3 s, MIDI 30 s). | With the stream always open, a hung Windows left the card looping its last buffer as noise for hours (section 4). |
 | **No game port emulation.** | DOS games in a DOS box reach the joystick through Windows' own joystick support. |

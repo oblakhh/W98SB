@@ -27,7 +27,10 @@ The first public release.
   Add/Remove Programs.
 - **The helper's options**: the queue (`/Q`, default 60 ms), the MIDI
   delay (`/M`, 40 ms), a make-up gain with a soft limiter (`/V`, 12 dB),
-  the log (`/LOG`), profiling counters (`/ZERO`, `/DUMP`).
+  the log (`/LOG`), profiling counters (`/ZERO`, `/DUMP`). The helper
+  opens the sound card only while a DOS program plays and closes it after
+  3 s of silence (`/IDLE`), so a hung Windows can't leave the card
+  looping its last buffer.
 - A check in the kit: `TEST\SBHTEST.BAT` plays SBTEST's tone in six modes.
 
 ### What you need
