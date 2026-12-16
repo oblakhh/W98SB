@@ -53,6 +53,7 @@ static struct {
     u8 opl_addr[2];
     u8 opl_t1, opl_t2, opl_ctl, opl_stat;
     u32 opl_t1_start, opl_t2_start;
+    u32 opl_t1_reads, opl_t2_reads;         /* status reads since the timer (re)started */
 
     /* MPU-401 */
     u8 mpu_q[8];
@@ -392,24 +393,41 @@ void sb_write(u32 off, u8 v, u32 now)
 /* ------------------------------------------------------------ OPL3 register interface
  * The registers go to the helper's synthesizer; here only the two timers,
  * whose overflow flags programs use to detect the chip. Timer 1 counts in
- * 80 us steps, timer 2 in 320 us steps, from the value up to 256. */
+ * 80 us steps, timer 2 in 320 us steps, from the value up to 256.
+ * A timer also runs out after enough status reads: each read since its
+ * start counts as at least OPL_READ_TICKS (2.5 us). Programs time the wait
+ * after starting timer 1 with status reads and with the VGA's retrace
+ * (Adlib Tracker II: 36 reads after each write, then a retrace wait); a VM
+ * or a windowed DOS box fakes the retrace within a few reads of 3DAh, and on
+ * a fast host 37 trapped reads take less than 80 us. On a real PC a trapped
+ * read takes about 4 us, so there the real time decides as before. */
+#define OPL_READ_TICKS 3u
 static u32 opl_period(u8 v, u32 us) { return (u32)(((u64)(256u - v) * us * HZ) / 1000000u); }
+
+static int opl_ran_out(u32 now, u32 start, u32 reads, u32 period)
+{
+    return now - start >= period || reads * OPL_READ_TICKS >= period;
+}
 
 static void opl_timers(u32 now)
 {
-    if ((s.opl_ctl & 0x01) && !(s.opl_ctl & 0x40) && now - s.opl_t1_start >= opl_period(s.opl_t1, 80)) {
+    if ((s.opl_ctl & 0x01) && !(s.opl_ctl & 0x40) && opl_ran_out(now, s.opl_t1_start, s.opl_t1_reads, opl_period(s.opl_t1, 80))) {
         s.opl_stat |= 0xC0;
         s.opl_t1_start = now;
+        s.opl_t1_reads = 0;
     }
-    if ((s.opl_ctl & 0x02) && !(s.opl_ctl & 0x20) && now - s.opl_t2_start >= opl_period(s.opl_t2, 320)) {
+    if ((s.opl_ctl & 0x02) && !(s.opl_ctl & 0x20) && opl_ran_out(now, s.opl_t2_start, s.opl_t2_reads, opl_period(s.opl_t2, 320))) {
         s.opl_stat |= 0xA0;
         s.opl_t2_start = now;
+        s.opl_t2_reads = 0;
     }
 }
 
 u8 sb_opl_read(u32 idx, u32 now)
 {
     if (idx & 1) return 0xFF;
+    s.opl_t1_reads++;
+    s.opl_t2_reads++;
     opl_timers(now);
     return s.opl_stat;                      /* bits 1-2 clear: an OPL3 */
 }
@@ -426,8 +444,8 @@ void sb_opl_write(u32 idx, u8 v, u32 now)
         case 0x03: s.opl_t2 = v; break;
         case 0x04:
             if (v & 0x80) { s.opl_stat = 0; break; }
-            if ((v & 0x01) && !(s.opl_ctl & 0x01)) s.opl_t1_start = now;
-            if ((v & 0x02) && !(s.opl_ctl & 0x02)) s.opl_t2_start = now;
+            if ((v & 0x01) && !(s.opl_ctl & 0x01)) { s.opl_t1_start = now; s.opl_t1_reads = 0; }
+            if ((v & 0x02) && !(s.opl_ctl & 0x02)) { s.opl_t2_start = now; s.opl_t2_reads = 0; }
             s.opl_ctl = v;
             break;
         default: break;

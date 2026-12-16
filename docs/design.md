@@ -492,6 +492,12 @@ This is how Windows 98 SE behaves, as we saw it in the VM:
   work before).
 - An IRQ claimed at `Device_Init` is taken before the sound card's driver
   loads: Windows' SB16 driver on the same IRQ then fails (section 5).
+- Adlib Tracker II detects the OPL by starting timer 1 (80 us) and
+  reading the status after 36 status reads and a wait for the VGA's
+  retrace (`adt2opl3.pas` `detect_OPL3`, `txtscrio.pas` `WaitRetrace`).
+  In a windowed DOS box the retrace wait takes about two reads of 3DAh,
+  in QEMU with dumb and precise retrace alike (`FMTEST /R`). The timing
+  then rests on 37 trapped reads, about 4 us each on the real PC.
 
 ## 10. Decisions
 
@@ -512,4 +518,5 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
 | **The helper closes its sound devices when idle** (`/IDLE`, 3 s, MIDI 30 s). | With the stream always open, a hung Windows left the card looping its last buffer as noise for hours (section 4). |
 | **The IRQ is claimed when a DOS program first uses the card**, not at `Device_Init`. | Claimed early, it made a sound card driver on the same IRQ fail. Claimed late, the real card keeps its IRQ and W98SB shares it or falls back to mode 2 (section 5). |
+| **An OPL timer also runs out after its share of status reads** (2.5 us each, `OPL_READ_TICKS`), not only after its real time. | Programs time the wait with status reads and the VGA's retrace, which VMs and windowed DOS boxes fake. Adlib Tracker II was reported not to find the OPL in VMware. On a real PC the real time still decides. |
 | **No game port emulation.** | DOS games in a DOS box reach the joystick through Windows' own joystick support. |

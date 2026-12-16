@@ -5,7 +5,11 @@ there an OPL chip and an MPU-401? It runs the two-timer detection every
 AdLib driver uses at `/A` (hex, default 388, or 220 or 228 for the Sound
 Blaster's own ports), tells OPL2 from OPL3 and plays a note on each
 register array. Then it tries the MPU-401's reset and UART mode at `/P`
-(default 330) and plays one MIDI note. With `/N` it plays no notes. The
+(default 330) and plays one MIDI note. With `/N` it plays no notes. With
+`/R` it detects the OPL the way Adlib Tracker II does: it waits for the
+VGA's vertical retrace instead of two clock ticks and prints how many
+reads of port 3DAh those waits took (a faked retrace answers within a
+few). The
 exit code is 0 when both are found (1 OPL missing, 2 MPU missing, 3
 both). The kit carries it in `TEST\`.
 

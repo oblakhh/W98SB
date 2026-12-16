@@ -3,7 +3,7 @@
 /*
  * fmtest.c - FMTEST.EXE: is there an OPL chip and an MPU-401, and a note on each.
  *
- *   FMTEST [/A388] [/P330] [/N]
+ *   FMTEST [/A388] [/P330] [/N] [/R]
  *
  * OPL at /A (hex, default 388; 220 or 228 for the Sound Blaster's own
  * ports): the two-timer detection every AdLib driver uses (status E0h bits
@@ -12,6 +12,10 @@
  * then E (660 Hz) through the second register array's port when the chip
  * is an OPL3. MPU-401 at /P (default 330): reset (FFh -> FEh), UART mode
  * (3Fh -> FEh), then note on / off of middle C on channel 1. /N: no notes.
+ * /R: the OPL detection as Adlib Tracker II does it, waiting for the VGA's
+ * vertical retrace (port 3DAh bit 3) after each register write instead of
+ * two BIOS ticks, with 36 status reads after each data write; it prints how
+ * many 3DAh reads the waits took (a faked retrace answers within a few).
  * Exit code 0: both found, 1: OPL missing, 2: MPU missing, 3: both.
  * Real mode, Open Watcom: wcl -bt=dos -ms.
  */
@@ -32,13 +36,23 @@ static u16 opl = 0x388, mpu = 0x330;
 static u32 ticks(void) { return *(volatile u32 __far *)MK_FP(0x40, 0x6c); }
 static void wait_ticks(u32 n) { u32 t = ticks(); while (ticks() - t < n) ; }
 
+static int at2;                             /* /R */
+static u32 rt_reads;
+
+static void wait_retrace(void)              /* Adlib Tracker II's WaitRetrace */
+{
+    while (rt_reads++, inp(0x3da) & 8) ;
+    while (rt_reads++, !(inp(0x3da) & 8)) ;
+}
+
 static void opl_write(u16 base, u8 reg, u8 val)
 {
     int i;
     outp(base, reg);
     for (i = 0; i < 6; i++) inp(base);       /* 3.3 us */
     outp(base + 1, val);
-    for (i = 0; i < 35; i++) inp(base);      /* 23 us */
+    for (i = 0; i < (at2 ? 36 : 35); i++) inp(base);      /* 23 us */
+    if (at2) wait_retrace();
 }
 
 static int mpu_wait_out(void) { u32 n = 60000UL; while (n-- && (inp(mpu + 1) & 0x40)) ; return !(inp(mpu + 1) & 0x40); }
@@ -53,17 +67,19 @@ int main(int argc, char **argv)
         if (!strnicmp(argv[i], "/A", 2)) opl = (u16)strtoul(argv[i] + 2, NULL, 16);
         else if (!strnicmp(argv[i], "/P", 2)) mpu = (u16)strtoul(argv[i] + 2, NULL, 16);
         else if (!stricmp(argv[i], "/N")) notes = 0;
-        else { printf("usage: FMTEST [/A388] [/P330] [/N]\n"); return 3; }
+        else if (!stricmp(argv[i], "/R")) at2 = 1;
+        else { printf("usage: FMTEST [/A388] [/P330] [/N] [/R]\n"); return 3; }
     }
     opl_write(opl, 4, 0x60); opl_write(opl, 4, 0x80);
     s1 = inp(opl);
     opl_write(opl, 2, 0xff); opl_write(opl, 4, 0x21);
-    wait_ticks(2);
+    if (!at2) wait_ticks(2);
     s2 = inp(opl);
     opl_write(opl, 4, 0x60); opl_write(opl, 4, 0x80);
     if ((s1 & 0xe0) == 0 && (s2 & 0xe0) == 0xc0) type = (s2 & 0x06) ? 2 : 3;
     printf("fmtest: OPL at %x: status %02x then %02x: %s\n", opl, s1, s2,
            type == 3 ? "OPL3" : type == 2 ? "OPL2" : "none");
+    if (at2) printf("fmtest: Adlib Tracker II's detection: %lu reads of 3DAh in 6 retrace waits\n", rt_reads);
     if (!type) rc |= 1;
     if (type && notes) {
         if (type == 3) opl_write(opl + 2, 5, 1);        /* OPL3 mode */

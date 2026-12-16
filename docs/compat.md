@@ -35,6 +35,14 @@ no sound. Keep `IrqMode=0`.
 | `SBTEST`, `SBTEST32` (`SBHTEST.BAT`), all three modes | the real PC, and the VM in both interrupt modes | PASS (1, 12 and 45 interrupts) |
 | `FMTEST` | the VM | OPL3 at 388h, 220h and 228h, MPU-401 at 330h |
 | Duke Nukem 3D's demo loop | the VM, with and without Windows' SB16 driver | effects and FM music for 75 s |
+| `FMTEST /R` (Adlib Tracker II's detection) | the VM | OPL3 at 388h and 220h |
+| Adlib Tracker II 2.3.58 (G3, DOS) | the VM | finds the OPL3 and starts. Reported not to find it in VMware: see the note below |
+
+Adlib Tracker II waits for the VGA's vertical retrace instead of a clock
+while it checks the OPL's timer. A VM, and a windowed DOS box, fake the
+retrace within a few reads, so on a fast host the timer had not run out
+yet when Adlib Tracker II looked. The emulated OPL3 now also counts its
+status reads toward the timers, but this is not yet confirmed in VMware.
 
 ## Notes for every game
 

@@ -158,6 +158,17 @@ int main(void)
     sb_opl_write(0, 4, now); sb_opl_write(1, 0x60, now);
     sb_opl_write(0, 4, now); sb_opl_write(1, 0x80, now);
     CHECK((sb_opl_read(0, now) & 0xE0) == 0);
+    /* Adlib Tracker II on a fast host with a faked retrace: no time passes,
+       but 36 status reads after the write that starts timer 1 */
+    sb_opl_write(0, 2, now); sb_opl_write(1, 0xFF, now);
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x21, now);
+    for (i = 0; i < 30; i++) sb_opl_read(0, now);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0);           /* 31 reads: 77 us */
+    for (i = 0; i < 6; i++) sb_opl_read(0, now);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0xC0);        /* 38 reads */
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x60, now);
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x80, now);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0);
     sb_opl_write(2, 5, now); sb_opl_write(3, 1, now);
     CHECK(last_opl[0] == 1 && last_opl[1] == 5 && last_opl[2] == 1);
     sb_write(8, 0xB0, now); sb_write(9, 0x2A, now);

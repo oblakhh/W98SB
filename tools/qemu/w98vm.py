@@ -20,6 +20,8 @@ Options of run/start:
     --ini SEC:K=V    set a SYSTEM.INI entry (several), e.g. W98SB:IrqMode=1
     --sound sb16|sb16-240|none  QEMU's sb16 (220h/IRQ 5/DMA 1/5, or 240h/IRQ 10/
                      DMA 3/7) for Windows' own sound driver, writing OUT/out.wav
+    --retrace dumb|precise  QEMU's VGA retrace bit (port 3DAh): dumb (QEMU's
+                     default) flips on every read, precise follows a frame
     --seconds N      give up after N seconds (default 240) and quit QEMU
     --shot-every S   screenshot period (default 10 s; OUT/shotNNN.png)
     --keys "T:key key;T:key"   sendkey at T seconds after start
@@ -229,7 +231,8 @@ def prepare(a, out):
 def qemu(a, out, c):
     mon = os.path.join(out, "mon.sock")
     q = ["qemu-system-x86_64", "-machine", "pc,accel=kvm", "-cpu", "pentium3,+sse2", "-smp", "1",
-         "-m", str(a.mem), "-rtc", "base=localtime", "-nodefaults", "-vga", "std", "-display", "none",
+         "-m", str(a.mem), "-rtc", "base=localtime", "-nodefaults",
+         "-vga", "std" + (",retrace=precise" if a.retrace == "precise" else ""), "-display", "none",
          "-drive", "file=%s,format=raw,if=ide,index=0" % c,
          "-monitor", "unix:%s,server,nowait" % mon,
          "-debugcon", "file:%s" % os.path.join(out, "debugcon.log"),
@@ -350,6 +353,7 @@ def main():
         s.add_argument("--vxd", action="append", default=[])
         s.add_argument("--ini", action="append", default=[])
         s.add_argument("--sound", default="sb16", choices=["sb16", "sb16-240", "none"])
+        s.add_argument("--retrace", default="dumb", choices=["dumb", "precise"])
         s.add_argument("--seconds", type=float, default=240)
         s.add_argument("--shot-every", type=float, default=10)
         s.add_argument("--keys", default="")
