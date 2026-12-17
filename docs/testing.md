@@ -33,6 +33,11 @@ single-cycle and auto-init transfers with their block-end interrupts at
 the right times, a stalled (masked) channel, a late poll that owes
 several interrupts, the OPL timers of the AdLib detection, and the
 MPU-401's reset and UART mode. It prints `test_sbcore: all checks pass`.
+`win98/tests/test_latency.c` checks the helper's delay control
+(`win98/helper/latency.h`): the decision per window, and a model of the
+digital sound's path through a pause of the helper, which must end with
+the delay back at its target, drained or skipped. It prints
+`test_latency: all checks pass`.
 Then `tools/check_version.py` runs ([build.md](build.md) "The version").
 
 ## The test bed
@@ -133,7 +138,9 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
     tools/qemu/wavtone.py tmp/vm/helper/res/MIX.WAV
 
 The helper's recording of the suite holds six stretches of SBTEST's
-square wave at 460-480 Hz: 1.05 s, 2.25 s, 2.10 s, twice. Recording
+square wave at 450 to 500 Hz (wavtone's estimate), 1 to 2.5 s each.
+`/NODEV` plays the queue as a card would, so a pause of the helper
+shortens a stretch. Recording
 slows the DOS box (the file writes), so these runs are not timing
 evidence. On `golden-snd.img` with `--sound sb16` QEMU records what
 Windows played (`OUT/out.wav`). Windows' SB16 driver there needs the

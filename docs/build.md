@@ -49,7 +49,8 @@ build container" below).
 For a given Open Watcom and MinGW build the output is reproducible.
 
 `make test` builds and runs `win98/tests/test_sbcore.c` against
-`win98/core/sbcore.c` with the host's gcc (no Windows, no VM), then
+`win98/core/sbcore.c` and `win98/tests/test_latency.c` against
+`win98/helper/latency.h` with the host's gcc (no Windows, no VM), then
 `tools/check_version.py` ("The version" below).
 
 `make kit` runs `install/kit.sh`, which gathers the kit for users:

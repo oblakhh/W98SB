@@ -277,7 +277,10 @@ ahead to the newest data. Neither side locks or waits.
 **The helper** turns records into sound:
 
 - PCM is converted to 44.1 kHz 16-bit stereo (linear interpolation) into
-  a short FIFO.
+  a FIFO, where it waits about 30 ms (`/P ms`) before the mix. The FIFO
+  covers late input: the VxD writes PCM on its 1 ms time-out, which on a
+  real PC came up to 53 ms late in game sessions. A later one makes a
+  short gap instead of delaying all the sound for the rest of the session.
 - OPL writes drive a software OPL3 (Nuked OPL3, LGPL 2.1 or later,
   compiled into the helper) 20 ms after their time stamps.
 - MIDI bytes wait in a queue and are assembled into messages for
@@ -299,16 +302,45 @@ ahead to the newest data. Neither side locks or waits.
   midiOut opens with the first MIDI byte and closes after 30 s without
   one. A stream that stays open keeps the card's DMA running: when
   Windows hung once, the card looped its last buffer as noise all night.
-  Opening takes a few tens of ms, which the 50 ms pre-buffer covers.
+  Opening takes a few tens of ms. The sound that arrives meanwhile waits
+  in the ring, and the delay control below takes the excess out again.
 - Why waveOut and not DirectSound: waveOut has no focus rules (a
   full-screen DOS box has the focus, not the helper) and works on every
   driver.
-- The latency is the helper's poll (the System VM runs in the background
-  of a full-screen DOS VM, in time slices of tens of ms) plus the FIFO
-  plus the waveOut queue.
+- **The delay** from the game to the speaker: the game's own DMA buffer
+  (its business), then for digital sound the FIFO (30 ms, `/P`), for FM
+  the 20 ms after the time stamp, for MIDI `/M` (40 ms) and the MIDI
+  synthesizer. Digital sound and FM then go through the waveOut queue
+  (`/Q`, 60 ms) and the sound card driver's own buffer.
+- **Keeping the delay there** (`win98/helper/latency.h`). When the
+  helper does not get to run for longer than the waveOut queue lasts (the
+  System VM runs in the background of a full-screen DOS VM, in time slices
+  of tens of ms, and a time-critical DOS VM can hold it off longer), the
+  sound card runs dry. That time is lost for the output, while the game
+  goes on. Afterwards the FIFO holds the backlog, and the FM render cursor
+  lags its time stamps by the same amount. Input and output then run at
+  the same rate, so up to 0.5.0 that delay stayed: up to 400 ms (the FIFO's
+  old limit) for digital sound, and for FM up to its queue of about 20 s
+  (section 9). Now each path measures its delay once per 250 ms of output
+  and takes the excess out: digital sound by the FIFO's lowest level after
+  a block against its target, FM by the least an arriving register write
+  lands ahead of the render cursor against the 20 ms. Jitter only lowers
+  these (a block just taken, a write read late), so the lowest value is
+  the delay for sure. When the card ran dry (all queued blocks played),
+  the helper decides at once, before it fills the queue again: what the
+  FIFO holds beyond that refill, and how far the newest register write
+  will land ahead of the cursor after it, are the delays. So the refill
+  already plays the present. Up to 10 ms over the target stay. Up to 70 ms are drained 2 % faster: the FIFO is read 2 % faster
+  with linear interpolation (a third of a semitone, for a few seconds,
+  hardly noticeable in effects and speech), the FM cursor moves 5 ms ahead per 250 ms without dropping
+  samples (only the register writes in between come together). More than
+  70 ms goes at once: the FIFO drops it, the FM cursor jumps. Digital sound
+  and FM follow the same rule with the same numbers, so neither moves
+  against the other. The helper's `/LOG` shows both delays.
 - The two clocks drift (the PIT for the SB, the sound card's crystal for
-  the output). The FIFO absorbs the drift and drops or repeats a few ms
-  when it runs over or dry.
+  the output). A card slower than the PIT fills the FIFO slowly, and the
+  2 % drain takes it out. A faster one empties it, which ends in a short
+  gap and 30 ms of new buffer.
 
 ## 5. The interrupt
 
@@ -442,9 +474,11 @@ then on counts until Windows ends. `W98SBH /DUMP file` calibrates the
 time stamp counter against `timeGetTime()` and writes the report.
 
 The helper's command line is `W98SBH [/WAV file] [/LOG file] [/NODEV]
-[/Q ms] [/M ms] [/V dB] [/IDLE ms]`: record the mix to a WAV file, save the
-VxD's log and the statistics on exit, do not open a sound device, how much
-sound to keep queued in waveOut, the MIDI delay, the make-up gain, how long
+[/Q ms] [/P ms] [/M ms] [/V dB] [/IDLE ms]`: record the mix to a WAV file,
+save the VxD's log and the statistics on exit, do not open a sound device
+(the clock then plays the queue as a card would: a pause of the helper
+longer than the queue loses that time, as with a card), how much sound to keep queued in waveOut, how long digital sound waits
+before the mix (5 to 300, default 30), the MIDI delay, the make-up gain, how long
 the devices stay open without sound (0: always). `W98SBH /STOP`
 ends the running instance, `/ZERO` and `/DUMP file` reset and report the
 profiling counters. Recording with `/WAV` is for tests, because the file
@@ -477,9 +511,16 @@ profiling counters (section 7).
   follows the helper's scheduling pauses.
 - **Level**: without the make-up gain games sit about 16 dB below
   Windows' own sounds.
-- **Dropped sound** in the VM: in Duke Nukem 3D's demo loop 0.9 % of the
-  PCM frames are dropped, when the FIFO runs over after two pauses of the
-  helper of up to 1 s (level loads).
+- **The helper's delay** in the VM, Duke Nukem 3D's demo loop for 90 s
+  with `/NODEV /Q 60` (the clock plays the queue as a card would): the
+  helper does not get to run in time 59 to 71 times, 23 to 40 s in all
+  (level loads, up to 1.4 s at once). The helper of 0.5.0 then kept
+  digital sound at its old limit of 400 ms and FM up to 10 s behind. Now
+  digital sound waits 34 to 36 ms on average (30 wanted), 90 % of the
+  blocks within 40 ms, at most 345 ms just after such a pause, and FM is
+  back within 250 ms of output. The VM's own sound card (Windows' SB16
+  driver on QEMU's SB16) plays slower than real time, so its waveOut
+  cannot measure a delay.
 
 ## 9. Findings that shaped the design
 
@@ -506,6 +547,11 @@ This is how Windows 98 SE behaves, as we saw it in the VM:
   shared memory in the shared arena are all granted at `Device_Init` with
   `Undefined_Init_Order` (VDMAD's own init order is later, its services
   work before).
+- The helper's FM resync compared only the oldest queued register write
+  with the render cursor. After pauses of the helper the cursor and the
+  whole queue fell behind together, so FM played up to 10 s late in Duke
+  Nukem 3D's demo loop in the VM (the queue holds 4096 writes, about
+  20 s), without a resync.
 - An IRQ claimed at `Device_Init` is taken before the sound card's driver
   loads: Windows' SB16 driver on the same IRQ then fails (section 5).
 - `StaticVxD` takes a full path (Windows' own entries do too, for example
@@ -544,6 +590,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **MIDI bytes are sent 40 ms after their time stamp** (`/M`). | Sent as read, the music's rhythm follows the helper's scheduling pauses. With the fixed delay 94 to 97 % of the bytes leave within 5 ms of their due time (section 8). |
 | **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 keeps its LGPL. |
 | **`IrqMode=0` stays the default** (VPICD's shared virtual IRQ, Simulate_Int only as the fallback). | Mode 2 delivers the interrupt sooner but crashed Duke Nukem 3D once and left Doom and Comanche 3 silent. The sound is not affected by mode 1's delay (section 5). |
+| **The helper keeps its delay where it belongs**: digital sound 30 ms before the mix, FM 20 ms after its time stamp, an excess drained 2 % faster up to 70 ms and skipped beyond, the same rule for both. | A pause of the helper used to leave its backlog for the rest of the session: 200 to 500 ms between picture and sound in Duke Nukem 3D on a real PC with `IrqMode=2`. A skipped burst is better than sound that comes late, and the same rule keeps digital sound and FM together (section 4). |
 | **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
 | **The helper closes its sound devices when idle** (`/IDLE`, 3 s, MIDI 30 s). | With the stream always open, a hung Windows left the card looping its last buffer as noise for hours (section 4). |
 | **The IRQ is claimed when a DOS program first uses the card**, not at `Device_Init`. | Claimed early, it made a sound card driver on the same IRQ fail. Claimed late, the real card keeps its IRQ and W98SB shares it or falls back to mode 2 (section 5). |

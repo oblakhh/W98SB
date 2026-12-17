@@ -63,7 +63,7 @@ $(OUT)/W98RUN.EXE: win98/w98run/w98run.c
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) $< $(MLDFLAGS) -Wl,--subsystem,windows -lkernel32 -luser32 -o $@
 
-$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/nuked/opl3.c win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/version.h
+$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h win98/helper/nuked/opl3.c win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/version.h
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) -Iwin98/helper win98/helper/w98sbh.c win98/helper/nuked/opl3.c $(MLDFLAGS) \
 	    -Wl,--subsystem,windows -lkernel32 -luser32 -lwinmm -lgcc -o $@
@@ -76,6 +76,8 @@ test:
 	@mkdir -p $(OUT)
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_sbcore.c win98/core/sbcore.c -o $(OUT)/test_sbcore
 	$(OUT)/test_sbcore
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_latency.c -o $(OUT)/test_latency
+	$(OUT)/test_latency
 	python3 -I tools/check_version.py
 
 kit: all

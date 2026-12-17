@@ -6,7 +6,10 @@ PCM is resampled to 44.1 kHz 16-bit stereo, OPL register writes drive
 Nuked OPL3 20 ms after their time stamps, MIDI bytes go to `midiOut` a
 fixed delay after theirs (`/M`), the mix gets the SB16 mixer's volumes and
 a make-up gain with a soft limiter (`/V`) and leaves through `waveOut` in
-10 ms blocks with a queue of `/Q` ms. It also writes the log (`/LOG`) and
+10 ms blocks with a queue of `/Q` ms. Digital sound waits about `/P` ms
+(default 30) before the mix, and a delay beyond that, from a time the
+helper did not get to run, is taken out again (`latency.h`). It also
+writes the log (`/LOG`) and
 the profiling report (`/ZERO`, `/DUMP`). The protocol is in
 [docs/design.md](../../docs/design.md) sections 4 and 7, the options in
 the root `README.md` under "Settings".
@@ -14,6 +17,7 @@ the root `README.md` under "Settings".
 | File | What |
 | --- | --- |
 | `w98sbh.c` | the helper |
+| `latency.h` | the delay control: the decision once per 250 ms, the same for digital sound and FM, checked on the host by `win98/tests/test_latency.c` |
 | `nuked/` | Nuked OPL3 1.8 (`opl3.c`, `opl3.h`), unmodified, LGPL 2.1 or later, with its origin and hashes in `nuked/README.md` |
 
 ## Build

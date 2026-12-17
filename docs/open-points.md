@@ -64,11 +64,22 @@ row in [design.md](design.md) section 10 as well.
   VxD could boost the System VM when the ring fills
   (`Adjust_Exec_Priority`, or a Win32 event set through VWIN32). It
   takes a game that drops sound because of it, and then that change.
-- **PCM dropped during long pauses.** In Duke Nukem 3D's demo in the VM
-  0.9 % of the PCM frames were dropped (the FIFO ran over after two
-  pauses of the helper of up to 1 s, level loads). The boost above or a
-  larger FIFO would settle it, measured with the helper's `/LOG`
-  statistics.
+- **Sound skipped after long pauses.** A pause of the helper longer than
+  its waveOut queue now costs that much sound, skipped or drained 2 %
+  faster, instead of a lasting delay (design.md section 4). In the VM
+  Duke Nukem 3D's level loads hold the helper off for up to 1.4 s. The
+  boost above would shorten such gaps. The helper's `/LOG` shows how often
+  it caught up and by how much, and a real PC's numbers would tell
+  whether it matters there.
+- **Frame pacing in mode 1 on a real PC.** On the test PC (Core i3,
+  Audigy, `Irq=7`) Duke Nukem 3D stuttered visibly with `IrqMode` 1 and ran
+  more evenly with mode 2. Our suspects: VPICD's delivery waits about one
+  block for the DOS VM's next time slice (above), the helper's 5 ms loop
+  and Nuked OPL3 taking time slices from the game (Windows' default
+  `MinTimeSlice` is 20 ms), and the game's PIF (idle sensitivity). Frame
+  intervals from the capture card and the helper's loop gaps in both
+  modes, then with a smaller `MinTimeSlice` and a low idle sensitivity,
+  would tell which.
 
 ## Installer
 
