@@ -29,8 +29,11 @@ and why".
 
 ## Use and test
 
-Windows loads it from `device=C:\W98SB\W98SB.VXD` in `SYSTEM.INI`'s
-`[386Enh]` (the installer writes the line). Its settings are the
+Windows loads it from the registry: the installer writes
+`StaticVxD=C:\W98SB\W98SB.VXD` under
+`HKLM\System\CurrentControlSet\Services\VxD\W98SB`. A
+`device=C:\W98SB\W98SB.VXD` line in `SYSTEM.INI`'s `[386Enh]` does the
+same, and with both it still loads once. Its settings are the
 `[W98SB]` keys described in the root `README.md` under "Settings". It is
 a static VxD, so it loads when Windows starts and not later.
 `tools/qemu/vmtest.sh` and `insttest.sh` test it in the test VM ([docs/testing.md](../../docs/testing.md)).

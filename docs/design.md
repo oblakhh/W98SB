@@ -73,9 +73,26 @@ There are three parts, each with its own toolchain:
 | `W98SBH.EXE` | `win98/helper/` | MinGW (`i686-w64-mingw32-gcc`), no CRT | System VM, Win32 |
 | tests | `win98/tests/`, `tests/vm/`, `tools/qemu/` | gcc, Open Watcom (DOS programs) | the host, the test VM |
 
-The VxD is **static** (`device=` in SYSTEM.INI `[386Enh]`): it traps the
-ports and claims the DMA channels during initialisation, before a DOS VM
-exists. That is the simple way, not the only one. Windows 95 and later
+The VxD is **static**: Windows loads it at the start, from the registry
+value `StaticVxD` under `HKLM\System\CurrentControlSet\Services\VxD\W98SB`
+(what the installer writes), or from a `device=` line in SYSTEM.INI's
+`[386Enh]`. It traps the ports and claims the DMA channels during
+initialisation, before a DOS VM exists. W98SB has no registered device
+ID, so VMM loads it once for each of the two. The copy whose DDB
+`Get_DDB` does not return by name fails its `Device_Init` before it
+claims anything, and VMM removes it.
+
+Device Manager lists W98SB as a root device the installer writes into
+the registry (`Enum\Root\W98SB\0000`, class `MEDIA`). The device loads
+nothing (`DevLoader=*CONFIGMG`) and claims no resources. The VxD stays
+static and asks the registry at `Device_Init`: when the VxD's key names
+the device (`Enum`) and the device is gone (Device Manager's Remove) or
+disabled in the current hardware profile (`CSConfigFlags` bit 0 or 1
+under `Config\<CurrentConfig>\Enum\`, `CurrentConfig` from
+`IDConfigDB`), it fails its `Device_Init` and stays off. Windows asks
+for the restart after either change. A VxD loaded by the device itself,
+the way a sound card's driver is, would switch on and off without one,
+but it costs more (open-points.md). That is the simple way, not the only one. Windows 95 and later
 also accept `Install_IO_Handler` after initialisation, and the IRQ is
 claimed only when a DOS program first uses the card (section 5).
 
@@ -351,10 +368,7 @@ the core's. Acknowledging drops the request (mode 1).
 
 ## 6. Configuration
 
-SYSTEM.INI:
-
-    [386Enh]
-    device=C:\...\W98SB.VXD
+The registry loads the driver (section 2), SYSTEM.INI holds its settings:
 
     [W98SB]
     Port=220      ; hex
@@ -369,8 +383,10 @@ SYSTEM.INI:
 A missing key takes the default shown. The DOS program gets
 `SET BLASTER=A220 I5 D1 H5 P330 T6`. The installer
 (`install/W98SB.INF`, [build.md](build.md) "The installer and the kit")
-writes the `device=` line, the keys from `Port` to `IrqMode` with these
-values, the helper's Run entry and the `BLASTER` line.
+writes `StaticVxD`, the keys from `Port` to `IrqMode` with these values,
+the helper's Run entry and the `BLASTER` line. The settings stay in
+SYSTEM.INI because `Get_Profile_*` is the simple way to read them at
+`Device_Init`.
 
 The log goes to a 16 KB ring in the shared memory, which the helper
 saves. When port E9h reads back E9h, the log also goes to that port.
@@ -492,12 +508,24 @@ This is how Windows 98 SE behaves, as we saw it in the VM:
   work before).
 - An IRQ claimed at `Device_Init` is taken before the sound card's driver
   loads: Windows' SB16 driver on the same IRQ then fails (section 5).
+- `StaticVxD` takes a full path (Windows' own entries do too, for example
+  `C:\WINDOWS\SYSTEM\vfixd.vxd`). A `device=` line naming the same file
+  beside it loaded W98SB twice: the second copy trapped no port and got no
+  DMA channel, but it still allocated shared memory and claimed the IRQ
+  at the first DOS access. Measured in the VM before the `Get_DDB` check.
 - Adlib Tracker II detects the OPL by starting timer 1 (80 us) and
   reading the status after 36 status reads and a wait for the VGA's
   retrace (`adt2opl3.pas` `detect_OPL3`, `txtscrio.pas` `WaitRetrace`).
   In a windowed DOS box the retrace wait takes about two reads of 3DAh,
   in QEMU with dumb and precise retrace alike (`FMTEST /R`). The timing
   then rests on 37 trapped reads, about 4 us each on the real PC.
+
+- Device Manager writes `CSConfigFlags=1` under
+  `Config\0001\Enum\ROOT\<device>\0000` for "Disable in this hardware
+  profile" and deletes the `Enum` key and the driver key for Remove,
+  then asks for a restart. A root device made from the registry alone,
+  with `DevLoader=*CONFIGMG` and no `LogConfig`, runs without a problem
+  code ("This device is working properly"). Measured in the VM.
 
 ## 10. Decisions
 
@@ -506,7 +534,8 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | Decision | Reason |
 | --- | --- |
 | **A VxD of our own** for Windows 98 DOS prompts. | A VxD owns the ports, DMA and IRQ virtualisation of every DOS VM, so games run from the desktop with any sound card Windows has a driver for. Emulators for pure DOS need a memory manager Windows 98 cannot start on (section 1). |
-| **A static VxD** (`device=` in SYSTEM.INI), loaded at Windows' start. | The ports, the DMA channels and the IRQ have to be claimed during initialisation, before a DOS VM exists (section 2). |
+| **A Device Manager entry with no resources, honoured at the next start** (Disable, Remove). | It shows the user what is installed and gives a familiar off switch. Resources would show the shared IRQ as a conflict. A VxD loaded by the entry itself would need its settings from the registry, another moment than `Init_Complete` for the DMA ports, and clean unloading (open-points.md). |
+| **A static VxD**, loaded at Windows' start from the registry (`StaticVxD`). A `device=` line still works, and a second copy unloads itself. | The ports, the DMA channels and the IRQ have to be claimed during initialisation, before a DOS VM exists (section 2). |
 | **A Win32 helper plays the sound.** The VxD leaves the real card alone. | The output goes through Windows' own drivers like any program's. The emulation's timing depends on the PC's timer only, not on the helper (section 4). |
 | **waveOut, not DirectSound.** | No focus rules (a full-screen DOS box has the focus, not the helper), and every driver offers it. |
 | **Nuked OPL3 for FM**, compiled into the helper unmodified (LGPL 2.1 or later). | An exact OPL3 emulation. The helper's source is public, as the LGPL asks. |

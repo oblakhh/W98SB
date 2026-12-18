@@ -79,6 +79,18 @@ row in [design.md](design.md) section 10 as well.
   An update path that keeps the user's settings would settle it (for
   example a second INF section that only copies the files), or a
   documented "remove first".
+- **W98SB loaded by its Device Manager entry.** Today the entry only
+  switches the static VxD off at the next start. Loaded by the entry, the
+  way a sound card's VxD is loaded (`DevLoader`), W98SB could be switched
+  on and off without a restart and keep its settings there. That needs
+  three things: the settings from the registry (`Get_Profile_*` works
+  only during initialisation), another moment than `Init_Complete` to
+  take over VDMAD's DMA ports (a VxD loaded later probably never gets
+  it), and undoing every hook, trap and time-out when Windows unloads it.
+- **More than one hardware profile.** The VxD checks the profile named by
+  `IDConfigDB`'s `CurrentConfig`, and the removal deletes Device
+  Manager's setting in profile `0001` only. Untested with several
+  profiles.
 - **The restart prompt.** The INF's `Reboot` line does not make setupx
   ask for a restart, neither from right-click > Install's command line
   (flag 132) nor in the removal (flag 4). For now the install document

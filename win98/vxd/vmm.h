@@ -157,6 +157,11 @@ u32 vmm_remove_io_handler(u32 port);
     0x0F 0x93 0xC0 0x0F 0xB6 0xC0 \
     parm [edx] value [eax] modify exact [eax];
 
+/* Get_DDB 0146h: EAX device ID (0: by name), EDI the 8-character name,
+ * padded with blanks -> ECX the first DDB of that name, 0 when none. */
+void *vmm_get_ddb(u32 id, const char *name);
+#pragma aux vmm_get_ddb = 0xCD 0x20 0x46 0x01 0x01 0x00 parm [eax] [edi] value [ecx] modify exact [ecx];
+
 /* Get_Profile_Decimal_Int 00ABh / Get_Profile_Hex_Int 00AFh: EAX default,
  * ESI section (0: [386Enh]), EDI key -> EAX. Initialisation only. */
 u32 vmm_get_profile_decimal_int(u32 def, const char *section, const char *key);
@@ -189,6 +194,15 @@ u32 __cdecl vmm_page_reserve(u32 page, u32 npages, u32 flags);                  
 u32 __cdecl vmm_page_commit(u32 page, u32 npages, u32 hpd, u32 pagerdata, u32 flags); /* 011Eh: nonzero ok */
 u32 __cdecl vmm_lin_page_lock(u32 page, u32 npages, u32 flags);                     /* 0063h: nonzero ok */
 u32 __cdecl vmm_lin_page_unlock(u32 page, u32 npages, u32 flags);                   /* 0064h */
+
+/* The registry, C convention (vmm.c), ERROR_SUCCESS (0) or an error code:
+ * _RegOpenKey 0148h (an existing key), _RegCloseKey 0149h, _RegQueryValueEx
+ * 0151h (Win32's arguments). During initialisation only HKEY_LOCAL_MACHINE
+ * and HKEY_DYN_DATA are there (Win95 DDK). */
+#define HKEY_LOCAL_MACHINE 0x80000002u
+u32 __cdecl vmm_reg_open_key(u32 hkey, const char *sub, u32 *out);
+u32 __cdecl vmm_reg_close_key(u32 hkey);
+u32 __cdecl vmm_reg_query_value_ex(u32 hkey, const char *name, u32 *reserved, u32 *type, void *data, u32 *cb);
 
 /* ------------------------------------------------------------ VPICD (device 0003h) */
 #pragma pack(push, 1)

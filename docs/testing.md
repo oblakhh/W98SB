@@ -118,6 +118,7 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 | Variant | Command | Shows |
 | --- | --- | --- |
 | Simulate_Int | `vmtest.sh sim --ini W98SB:IrqMode=2` | the fallback interrupt path |
+| loaded twice | `REG=tests/vm/twice.reg vmtest.sh twice --keep-disk`, then `vmtest.sh twice --keep --keep-disk` | the second boot has the registry's `StaticVxD` and the `device=` line: one copy logs `another W98SB.VXD is loaded already ... this copy unloads`, the other passes SBTEST |
 | the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | the fallback chosen by itself (`IRQHOG: IRQ 05 (exclusive)`, then `irq: IRQ 5 by Simulate_Int`) |
 | the IRQ owned, shared | the same with `--ini IRQHOG:Share=1` | the shared virtual IRQ beside another owner |
 | a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB falls back to `Simulate_Int` and SBTEST passes on IRQ 5 |
@@ -153,25 +154,37 @@ The VxD's statistics count blocks and OPL writes.
     make kit
     tools/qemu/insttest.sh                                       # -> tmp/vm/inst/
 
-This is four boots of one disk. Every step is checked on the disk with
-mtools and with `REGEDIT /E` exports of the Run key and the uninstall
-key (`resN/` per boot). It exits 0 when every check passes:
+This is seven boots of one disk. Every step is checked on the disk with
+mtools and with `REGEDIT /E` exports of the Run key, the uninstall key,
+the VxD's key and the Device Manager entry's keys (`resN/` per boot). It exits 0 when every check passes:
 
-1. Install twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
+1. Install W98SB 0.5.0's INF (taken from git, it writes a `device=`
+   line), then this one twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
    DefaultInstall 128 C:\SB\W98SB.INF` (128 means no restart), then once
    with right-click > Install's flag 132. Checks: the two files in
-   `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, the device
-   line and each `[W98SB]` key once, the last `SET BLASTER` line the
-   INF's, the Run value and the uninstall entry.
-2. Without `vmtest`'s device line: `W98SB.VXD 0.5.0` in the VxD's log
-   from the installed line. The kit's `TEST\SBHTEST.BAT /NOPAUSE` passes
+   `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, no W98SB
+   device line left, `StaticVxD` in the registry, each `[W98SB]` key
+   once, the last `SET BLASTER` line the INF's, the Run value, the
+   uninstall entry and the Device Manager entry (class `MEDIA`, named in
+   the VxD's key, `DevLoader` `*CONFIGMG`).
+2. Without `vmtest`'s device line: `W98SB.VXD 0.5.0` in the VxD's log,
+   loaded from the registry and only once. The kit's `TEST\SBHTEST.BAT /NOPAUSE` passes
    six times with `BLASTER from the environment` (`AUTOEXEC.BAT`). The
-   helper started from the Run key (its log, written at `/STOP`).
-3. Removal with the `UninstallString` as Add/Remove Programs runs it,
+   helper started from the Run key (its log, written at `/STOP`). Config
+   Manager runs the entry with no problem (`HKEY_DYN_DATA`). Then
+   `CSConfigFlags=1` is imported, as Device Manager's Disable writes it.
+3. Disabled: the VxD logs `disabled in Device Manager` and traps no port,
+   the helper ends with `no W98SB.VXD` in its log. Then the flag is
+   cleared and the entry deleted, as Device Manager's Remove does.
+4. Removed: the VxD logs `removed in Device Manager` and traps no port.
+   Then the INF is installed again.
+5. Reinstalled: the VxD traps its 22 ports again.
+6. Removal with the `UninstallString` as Add/Remove Programs runs it,
    while the helper runs: `WININIT.INI` gets `NUL=C:\W98SB\W98SBH.EXE`.
-4. Windows starts. The VxD is not loaded, the four files are gone, and
+7. Windows starts. The VxD is not loaded, the four files are gone, and
    there is no device line, no `[W98SB]` key, no active `SET BLASTER`
-   line (they are `REM` lines), no Run value and no uninstall key.
+   line (they are `REM` lines), no Run value, no VxD key, no Device
+   Manager entry and no uninstall key.
 
 What setupx does with each INF entry is in [build.md](build.md) "The
 installer and the kit".

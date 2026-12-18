@@ -630,10 +630,71 @@ static u32 shm_alloc(void)
     return 1;
 }
 
+/* ------------------------------------------------------------ Device Manager
+ * The installer makes a root device (Enum\Root\W98SB\0000) that Device
+ * Manager shows and names it in the VxD's key (value Enum). The device
+ * loads nothing itself (DevLoader *CONFIGMG): W98SB.VXD is static and asks
+ * at Device_Init whether the device is still there and not disabled in the
+ * current hardware profile (CSConfigFlags bit 0 disabled, bit 1 removed
+ * from the profile). Device Manager asks for a restart after either. */
+static u32 reg_read(const char *key, const char *value, void *buf, u32 size)
+{
+    u32 h, cb = size, r;
+    if (vmm_reg_open_key(HKEY_LOCAL_MACHINE, key, &h)) return 0;
+    r = vmm_reg_query_value_ex(h, value, 0, 0, buf, &cb);
+    vmm_reg_close_key(h);
+    return r ? 0 : cb;                  /* the bytes read, 0 when absent */
+}
+
+static char *str_add(char *d, char *end, const char *s)
+{
+    while (*s && d < end) *d++ = *s++;
+    *d = 0;
+    return d;
+}
+
+/* 1 when Device Manager switched W98SB off */
+static u32 device_manager_off(void)
+{
+    char enm[64], cc[8], key[112], *p, *e = key + sizeof key - 1;
+    u32 h, flags = 0, i;
+    for (i = 0; i < sizeof enm; i++) enm[i] = 0;
+    for (i = 0; i < sizeof cc; i++) cc[i] = 0;
+    if (!reg_read("System\\CurrentControlSet\\Services\\VxD\\W98SB", "Enum", enm, sizeof enm - 1))
+        return 0;                       /* installed by hand: no device */
+    p = str_add(key, e, "Enum\\");
+    str_add(p, e, enm);
+    if (vmm_reg_open_key(HKEY_LOCAL_MACHINE, key, &h)) {
+        sbh_log("init: removed in Device Manager (%s is gone): not loaded", key);
+        return 1;
+    }
+    vmm_reg_close_key(h);
+    if (!reg_read("System\\CurrentControlSet\\control\\IDConfigDB", "CurrentConfig", cc, sizeof cc - 1))
+        return 0;
+    p = str_add(key, e, "Config\\");
+    p = str_add(p, e, cc);
+    p = str_add(p, e, "\\Enum\\");
+    str_add(p, e, enm);
+    if (reg_read(key, "CSConfigFlags", &flags, sizeof flags) && (flags & 3)) {
+        sbh_log("init: disabled in Device Manager (%s CSConfigFlags %x): not loaded", key, flags);
+        return 1;
+    }
+    return 0;
+}
+
 static u32 device_init(void)
 {
     struct sb_cfg cfg;
     u32 n;
+    /* W98SB has no registered device ID, so VMM loads it once per mention:
+     * a device= line left in SYSTEM.INI beside the registry's StaticVxD
+     * loads two copies. The one whose DDB Get_DDB does not return fails
+     * its Device_Init before claiming anything, and VMM removes it. */
+    if (vmm_get_ddb(0, W98SB_DDB.name) != &W98SB_DDB) {
+        sbh_log("init: another W98SB.VXD is loaded already (a device= line beside the registry?): this copy unloads");
+        return 1;
+    }
+    if (device_manager_off()) return 1;
     g.sys_vm = vmm_get_sys_vm_handle();
     g.port = vmm_get_profile_hex_int(0x220, sect, "Port");
     g.irq = vmm_get_profile_decimal_int(5, sect, "Irq");

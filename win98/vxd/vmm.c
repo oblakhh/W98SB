@@ -32,3 +32,23 @@ __declspec(naked) u32 __cdecl vmm_lin_page_unlock(u32 page, u32 npages, u32 flag
     (void)page; (void)npages; (void)flags;
     VMM_JMP(0x0064)
 }
+
+__declspec(naked) u32 __cdecl vmm_reg_open_key(u32 hkey, const char *sub, u32 *out)
+{
+    (void)hkey; (void)sub; (void)out;
+    VMM_JMP(0x0148)
+}
+
+__declspec(naked) u32 __cdecl vmm_reg_close_key(u32 hkey)
+{
+    (void)hkey;
+    VMM_JMP(0x0149)
+}
+
+__declspec(naked) u32 __cdecl vmm_reg_query_value_ex(u32 hkey, const char *name, u32 *reserved, u32 *type,
+                                                     void *data, u32 *cb)
+{
+    (void)hkey; (void)name; (void)reserved; (void)type; (void)data; (void)cb;
+    VMM_JMP(0x0151)
+}
+
