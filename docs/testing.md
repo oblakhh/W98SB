@@ -122,11 +122,12 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 
 | Variant | Command | Shows |
 | --- | --- | --- |
-| Simulate_Int | `vmtest.sh sim --ini W98SB:IrqMode=2` | the fallback interrupt path |
+| Simulate_Int | `vmtest.sh sim --ini W98SB:IrqMode=2` | the experimental interrupt path (mode 2). SBTEST's line `the PIC showed IRQ 5 in service at 0 of N interrupts` is expected there (N of N in mode 1) |
 | loaded twice | `REG=tests/vm/twice.reg vmtest.sh twice --keep-disk`, then `vmtest.sh twice --keep --keep-disk` | the second boot has the registry's `StaticVxD` and the `device=` line: one copy logs `another W98SB.VXD is loaded already ... this copy unloads`, the other passes SBTEST |
-| the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | the fallback chosen by itself (`IRQHOG: IRQ 05 (exclusive)`, then `irq: IRQ 5 by Simulate_Int`) |
+| the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | W98SB leaves the IRQ alone: `IRQHOG: IRQ 05 (exclusive)`, then `irq: IRQ 5 is taken by a driver that does not share it`. SBTEST fails with 0 interrupts and does not hang, so `vmtest` reports rc=1 here |
+| the IRQ owned exclusively, mode 2 | the same with `vmtest.sh hog2 ... --ini W98SB:IrqMode=2` | `irq: IRQ 5 by Simulate_Int (IrqMode=2, experimental)`, SBTEST passes |
 | the IRQ owned, shared | the same with `--ini IRQHOG:Share=1` | the shared virtual IRQ beside another owner |
-| a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB falls back to `Simulate_Int` and SBTEST passes on IRQ 5 |
+| a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB logs that IRQ 5 is taken (with `--ini W98SB:IrqMode=2`: `Simulate_Int`, and SBTEST passes on IRQ 5) |
 | FM and MPU-401 | `BAT=tests/vm/fmtest.bat vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
 | Adlib Tracker II's detection | `BAT=tests/vm/at2.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh at2 --retrace precise` (or `dumb`, QEMU's default) | `FMTEST /R` finds the OPL3 at 388h and 220h and prints how many reads of 3DAh the retrace waits took |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |
@@ -214,7 +215,9 @@ driver, and the kit (`make kit`) copied over. Install, check and set it
 up the way a user does ([INSTALL.md](../INSTALL.md)): the kit's
 `TEST\SBHTEST.BAT` (six PASS lines, six beeps), then games by ear. Write
 what each game needs into [compat.md](compat.md). For numbers, use the
-helper's `/LOG` (stop it with `/STOP` first) and the profiling counters:
+helper's `/LOG` (stop it with `/STOP` first. Its `vxd: interrupts` line
+shows how quickly interrupts were delivered and acknowledged, the line
+after it how mode 2 delivered them, [design.md](design.md) section 7) and the profiling counters:
 `W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file` ([design.md](design.md)
 section 7).
 

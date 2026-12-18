@@ -255,7 +255,7 @@ copy in `WINDOWS\INF`.
 | Section | Install | Removal |
 | --- | --- | --- |
 | files | `W98SB.VXD`, `W98SBH.EXE` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of the three and of `W98SBH.LOG`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the running helper |
-| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `IrqMode` at their defaults, and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | every `[W98SB]` key the driver reads, and that device line |
+| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu` at their defaults, `IrqMode` removed (its default is 0), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | every `[W98SB]` key the driver reads, and that device line |
 | registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them, and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
 | `AUTOEXEC.BAT` | `CmdAdd`: `SET BLASTER=A220 I5 D1 H5 P330 T6` | `UnSet=BLASTER` |
 

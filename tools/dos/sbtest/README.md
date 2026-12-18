@@ -16,7 +16,10 @@ carries them in `TEST\`.
 `SBTEST [/S8|/A8|/A16]` takes port, IRQ and DMA channels from `BLASTER`,
 resets the DSP (expects AAh), reads its version (E1h) and plays a quiet
 square wave of about 460 Hz. It prints the DMA count and address every
-110 ms and ends with `sbtest: PASS` or `sbtest: FAIL`. Exit code 0 is a
+110 ms and ends with `sbtest: PASS` or `sbtest: FAIL`. A last line says at how
+many interrupts the PIC showed the IRQ in service when the handler began
+(it reads the in-service register, as a game does that checks for a
+spurious IRQ 7). It does not decide the result. Exit code 0 is a
 pass, 1 a fail, 2 means no DSP.
 
 | Mode | Transfer | DSP commands | Pass |

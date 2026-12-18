@@ -24,6 +24,7 @@ static void dma_notify_entry(void);
 static void irq_hw_entry(void);
 static void irq_virt_entry(void);
 static void irq_event_entry(void);
+static void irq_ret_entry(void);
 static void irq_iret_entry(void);
 
 /* Exported as ordinal 1 (Makefile: export W98SB_DDB.1). */
@@ -54,6 +55,10 @@ static struct {
     u32 port, irq, dma, hdma, mpu, irq_mode_cfg, verbose;
     u32 sys_vm, owner;
     u32 irq_handle, irq_mode, irq_event, ev_flags, ev_boost;
+    u32 in_service, irq_pending, service_vm; /* Simulate_Int mode: the game's handler runs (in that VM), a block ended meanwhile */
+    u32 boosted;                            /* Simulate_Int mode: service_vm keeps the event's boost until the IRET */
+    u32 wait_pm;                            /* Simulate_Int mode: an interrupt waits for the owner's protected-mode program */
+    u32 pm_flags, ev_pm;                    /* the event flags that wait for protected mode ([W98SB] PmWait), the pending event has them */
     struct dma_chan ch[8];
     u32 tick, fast, idle;
     u32 last_tick_ms;
@@ -182,6 +187,24 @@ void copy_bytes(void *dst, const void *src, u32 n);
 #pragma aux copy_bytes = "rep movsb" parm [edi] [esi] [ecx] modify exact [edi esi ecx];
 
 static u32 now_ticks(void) { return (u32)vtd_get_real_time(); }
+
+/* interrupt timing (struct w98sb_diag): request and delivery times in ticks, 0 = none */
+static struct { u32 t_req, t_dlv, t_def, dlv[W98SB_DIAG_BUCKETS], isr[W98SB_DIAG_BUCKETS], def[W98SB_DIAG_BUCKETS],
+                 coalesced, masked, higher, lower, v86, v86_pm, deferred, pm_miss; } dg;
+
+static void dg_delivered(void)
+{
+    u32 now = now_ticks();
+    if (dg.t_req) dg.dlv[sb_ms_bucket(now - dg.t_req)]++;
+    dg.t_req = 0;
+    dg.t_dlv = now | 1;
+}
+
+static void dg_returned(void)
+{
+    if (dg.t_dlv) dg.isr[sb_ms_bucket(now_ticks() - dg.t_dlv)]++;
+    dg.t_dlv = 0;
+}
 
 /* ------------------------------------------------------------ the ring */
 void sbh_out(u8 type, u8 flags, u32 time, const void *a, u32 alen, const void *b, u32 blen)
@@ -363,12 +386,14 @@ void sbh_irq(int level)
 {
     if (!g.owner) return;
     if (prof_on && level && !pf.t_req) { pf.t_req = rdtsc(); pf.irq_req++; }
+    if (level && !dg.t_req) dg.t_req = now_ticks() | 1;
     if (g.verbose > 1 && level) sbh_log("irq: request at %u ms, tick %x", vmm_get_system_time(), now_ticks());
     if (g.irq_mode == 1) {
         if (level) vpicd_set_int_request(g.irq_handle, g.owner);
         else vpicd_clear_int_request(g.irq_handle, g.owner);
-    } else if (level && !g.irq_event) {
-        g.irq_event = vmm_call_priority_vm_event(g.ev_boost, g.owner, g.ev_flags, 0, irq_event_entry, 0);
+    } else if (g.irq_mode == 2 && level && !g.irq_event && !g.wait_pm) {  /* waiting for protected mode: the tick delivers it */
+        g.ev_pm = 0;
+        g.irq_event = vmm_call_priority_vm_event(g.ev_boost, g.owner, g.ev_flags | PEF_DONT_UNBOOST, 0, irq_event_entry, 0);
         if (g.verbose) sbh_log("irq: event %x scheduled for VM %x", g.irq_event, g.owner);
     }
     if (level && g_shm) g_shm->stat_irqs++;
@@ -381,22 +406,142 @@ void sbh_irq(int level)
 void __cdecl w98sb_irq_virt(u32 handle, u32 vm)
 {
     prof_delivered();
+    dg_delivered();
     if (g.verbose > 1) sbh_log("irq: simulated in VM %x, status %x", vm, vpicd_get_complete_status(handle, vm));
     vpicd_clear_int_request(handle, vm);
 }
 
-/* Simulate_Int mode: in the owner's context, interrupts enabled, not in a
- * critical section. */
-void __cdecl w98sb_irq_event(u32 vm)
+/* Simulate_Int mode (no VPICD handle): in the owner's context, interrupts
+ * enabled, not in a critical section. Delivered the way VPICD delivers one,
+ * without waiting in ring 0: Call_When_VM_Returns, then Simulate_Int. The
+ * interrupt is in service until its IRET (the callback), and a block that
+ * ends meanwhile waits as irq_pending, like an IRQ held back by the PIC's
+ * in-service bit. The event is scheduled with PEF_Dont_Unboost, so the
+ * handler keeps the time-critical boost until its IRET, as VPICD's do:
+ * unboosted, Duke Nukem 3D got half the interrupts. A DOS box closed or
+ * killed while its handler runs leaves nothing behind: VM_Not_Executeable
+ * clears the state. Plain Simulate_Int
+ * without the in-service state let Duke Nukem 3D's handler be interrupted
+ * again and again ("transfer stack overflow on interrupt 0Dh"), and running
+ * the handler in a nested execution block kept a DOS box killed meanwhile
+ * from ever ending (docs/design.md section 5). */
+/* An IRQ of higher priority than ours is in service in the VM's virtual PIC
+ * (a real PIC would hold ours back until its EOI). */
+static u32 higher_in_service(u32 vm)
 {
-    u32 vec;
+    u32 i, top = g.irq < 8 ? g.irq : 8 + (g.irq - 8);
+    for (i = 0; i < top; i++) {
+        if (g.irq >= 8 && i == 2) continue;                 /* the cascade: its own state is the slave's */
+        if (g.irq >= 8 && i >= 8 && i >= g.irq) break;
+        if (vpicd_get_irq_complete_status(i, vm) & VPICD_STAT_IN_SERVICE) return 1;
+    }
+    return 0;
+}
+
+/* An IRQ of lower priority than ours is in service: the game's non-specific
+ * EOI, meant for ours, would end that one instead (the PICs' order: 0, 1,
+ * 8-15 on the cascade, 3-7). */
+static u32 lower_in_service(u32 vm)
+{
+    static const u8 order[15] = { 0, 1, 8, 9, 10, 11, 12, 13, 14, 15, 3, 4, 5, 6, 7 };
+    u32 i, seen = 0;
+    for (i = 0; i < 15; i++) {
+        if (seen && (vpicd_get_irq_complete_status(order[i], vm) & VPICD_STAT_IN_SERVICE)) return 1;
+        if (order[i] == g.irq) seen = 1;
+    }
+    return 0;
+}
+
+/* Mode 2 and a protected-mode program (DOS/4GW) that runs real-mode code
+ * just now (a DOS call, a real-mode callback): Simulate_Int would run the
+ * V86 interrupt routine, not the program's handler, and the program would
+ * miss a block (crackling in Doom and Comanche 3). VPICD reflects such an
+ * interrupt to the protected-mode handler, which W98SB cannot do without a
+ * nested execution block. So the interrupt waits until the VM is back in
+ * protected mode: an event with PEF_Wait_In_PM and a 20 ms time-out
+ * ([W98SB] PmWait, 0 = none), and the 1 ms tick as well, which checks the
+ * mode and schedules the event again (docs/design.md section 5). The event
+ * checks the mode itself in any case. A real-mode program gets the
+ * interrupt at once, as before. */
+static void tick_arm(void);
+
+static int pm_app_in_v86(u32 vm)
+{
+    u32 st = ((const struct vm_cb *)vm)->status;
+    return (st & VMSTAT_PM_APP) && !(st & VMSTAT_PM_EXEC);
+}
+
+static void irq_wait_pm_check(void)
+{
+    if (!g.owner) { g.wait_pm = 0; return; }
+    if (pm_app_in_v86(g.owner)) return;
+    g.wait_pm = 0;
+    if (g.in_service) g.irq_pending = 1;
+    else if (!g.irq_event) {
+        g.ev_pm = 0;
+        g.irq_event = vmm_call_priority_vm_event(g.ev_boost, g.owner, g.ev_flags | PEF_DONT_UNBOOST, 0, irq_event_entry, 0);
+    }
+}
+
+void __cdecl w98sb_irq_event(u32 vm, u32 crs)
+{
+    u32 vec, st;
     g.irq_event = 0;
     prof_delivered();
     if (g.verbose) sbh_log("irq: event callback, VM %x, status %x", vm, g_shm ? g_shm->mixer[0x82] : 0xEE);
-    if (vm != g.owner || !g_shm || !(g_shm->mixer[0x82] & 3)) return;
+    if (g.in_service) { g.irq_pending = 1; dg.coalesced++; goto unboost; }
+    if (vm != g.owner || !g_shm || !(g_shm->mixer[0x82] & 3)) { dg.t_req = 0; goto unboost; }
     vec = vpicd_convert_irq_to_int(g.irq, vm);
-    if (g.verbose) sbh_log("irq: event in VM %x, vector %x", vm, vec);
-    if (vec) vmm_simulate_int(vec);
+    if (g.verbose) sbh_log("irq: event in VM %x, vector %x, PIC status IRQ %u %x, IRQ 0 %x", vm, vec, g.irq,
+                           vpicd_get_irq_complete_status(g.irq, vm), vpicd_get_irq_complete_status(0, vm));
+    if (!vec) { dg.t_req = 0; goto unboost; }
+    if (pm_app_in_v86(vm)) {
+        g.wait_pm = 1;
+        dg.deferred++;
+        if (g.ev_pm) dg.pm_miss++;
+        if (!dg.t_def) dg.t_def = now_ticks() | 1;
+        tick_arm();
+        vmm_adjust_exec_priority(-(s32)g.ev_boost, vm);
+        g.ev_pm = 0;
+        if (g.pm_flags) {
+            g.ev_pm = 1;
+            g.irq_event = vmm_call_priority_vm_event(g.ev_boost, vm, g.ev_flags | PEF_DONT_UNBOOST | g.pm_flags, 0,
+                                                     irq_event_entry, 20);
+        }
+        return;
+    }
+    g.wait_pm = 0;
+    if (dg.t_def) { dg.def[sb_ms_bucket(now_ticks() - dg.t_def)]++; dg.t_def = 0; }
+    dg_delivered();
+    if (vpicd_get_irq_complete_status(g.irq, vm) & VPICD_STAT_VIRT_MASK) dg.masked++;
+    if (higher_in_service(vm)) dg.higher++;
+    if (lower_in_service(vm)) dg.lower++;
+    st = ((const struct vm_cb *)vm)->status;
+    if (!(st & VMSTAT_PM_EXEC)) { dg.v86++; if (st & VMSTAT_PM_APP) dg.v86_pm++; }
+    g.in_service = 1;
+    g.service_vm = vm;
+    g.boosted = 1;                      /* the handler runs time-critical until its IRET, as with VPICD */
+    vmm_simulate_hw_int(vec, vm, crs, irq_ret_entry, -500);
+    return;
+unboost:                                /* scheduled with PEF_Dont_Unboost: give the boost back */
+    vmm_adjust_exec_priority(-(s32)g.ev_boost, vm);
+}
+
+/* the handler's IRET reached the point where the interrupt was simulated
+ * (carry clear), or 500 ms passed without it (carry set, called again at
+ * the IRET) */
+void __cdecl w98sb_irq_returned(u32 vm, u32 timeout)
+{
+    if (timeout || vm != g.service_vm) return;
+    dg_returned();
+    if (g.boosted) { g.boosted = 0; vmm_adjust_exec_priority(-(s32)g.ev_boost, vm); }
+    g.in_service = 0;
+    g.service_vm = 0;
+    if (g.irq_pending && vm == g.owner && !g.irq_event) {
+        g.irq_pending = 0;
+        g.ev_pm = 0;
+        g.irq_event = vmm_call_priority_vm_event(g.ev_boost, g.owner, g.ev_flags | PEF_DONT_UNBOOST, 0, irq_event_entry, 0);
+    }
 }
 
 /* ------------------------------------------------------------ the time-out */
@@ -417,6 +562,7 @@ void __cdecl w98sb_irq_iret(u32 handle, u32 vm, u32 timed_out)
 {
     u32 d;
     (void)handle; (void)vm;
+    if (!timed_out) dg_returned();
     if (!prof_on) return;
     if (timed_out) { pf.iret_to++; return; }
     pf.irq_iret++;
@@ -457,7 +603,8 @@ static void tick_body(void)
     }
     if (sb_poll(now_ticks())) g.idle = 0;
     else g.idle++;
-    if (g.idle < 2000) { tick_arm(); return; }
+    if (g.wait_pm) irq_wait_pm_check();
+    if (g.idle < 2000 || g.wait_pm) { tick_arm(); return; }
     if (g.fast) { vtd_end_min_int_period(1); g.fast = 0; }     /* two seconds without a transfer */
     g.last_tick_ms = 0;
 }
@@ -465,12 +612,29 @@ static void tick_body(void)
 /* ------------------------------------------------------------ I/O traps */
 static void stats(void)
 {
+    u32 i;
     if (!g_shm) return;
     g_shm->stat_blocks = sb_stats.blocks;
     g_shm->stat_pcm_bytes = sb_stats.pcm_bytes;
     g_shm->stat_opl = sb_stats.opl;
     g_shm->stat_midi = sb_stats.midi;
     g_shm->stat_dma_stall = sb_stats.stall;
+    g_shm->diag.late = sb_stats.late;
+    for (i = 0; i < W98SB_DIAG_BUCKETS; i++) {
+        g_shm->diag.ack_ms[i] = sb_stats.ack[i];
+        g_shm->diag.dlv_ms[i] = dg.dlv[i];
+        g_shm->diag.isr_ms[i] = dg.isr[i];
+        g_shm->diag.def_ms[i] = dg.def[i];
+    }
+    g_shm->diag.coalesced = dg.coalesced;
+    g_shm->diag.masked = dg.masked;
+    g_shm->diag.higher = dg.higher;
+    g_shm->diag.v86 = dg.v86;
+    g_shm->diag.v86_pm = dg.v86_pm;
+    g_shm->diag.deferred = dg.deferred;
+    g_shm->diag.lower = dg.lower;
+    g_shm->diag.pm_miss = dg.pm_miss;
+    g_shm->diag.ack_idle = sb_stats.ack_idle;
     prof_zero_check();
     if (prof_on) prof_publish();
 }
@@ -482,6 +646,8 @@ static void owner_release(u32 now)
     sb_stop(now);
     if (g.irq_mode == 1) vpicd_clear_int_request(g.irq_handle, g.owner);
     if (g.irq_event) { vmm_cancel_priority_vm_event(g.irq_event); g.irq_event = 0; }
+    g.irq_pending = 0;
+    g.wait_pm = 0;
     for (c = 0; c < 8; c++) {
         dma_unlock(&g.ch[c]);
         g.ch[c].have = g.ch[c].logged = g.ch[c].ff = 0;
@@ -590,8 +756,10 @@ static struct vpicd_irq_descriptor vid;
  * Device_Init: a sound card's own driver loads after the static VxDs and
  * virtualizes its IRQ, often without sharing. Claimed first, W98SB's shared
  * virtual IRQ makes that driver fail (the real card goes silent); claimed
- * later, W98SB shares with a driver that shares and otherwise uses
- * Simulate_Int, leaving the IRQ to the card (docs/design.md section 5). */
+ * later, W98SB shares with a driver that shares. When the IRQ's owner does
+ * not share, W98SB leaves the IRQ alone and raises no interrupt (mode 3):
+ * the log asks for another IRQ. Mode 2 (Simulate_Int) is an experiment,
+ * used only with IrqMode=2 (docs/design.md section 5). */
 static void irq_claim(void)
 {
     g.irq_mode = 2;
@@ -607,9 +775,21 @@ static void irq_claim(void)
         vid.hw_int_ref = 0;
         g.irq_handle = vpicd_virtualize_irq(&vid);
         if (g.irq_handle) g.irq_mode = 1;
-        else sbh_log("irq: VPICD_Virtualize_IRQ(%u, can share) refused: another driver owns it", g.irq);
+        else {
+            g.irq_mode = 3;
+            sbh_log("irq: VPICD_Virtualize_IRQ(%u, can share) refused: another driver owns it", g.irq);
+            sbh_log("irq: IRQ %u is taken by a driver that does not share it. Games get no interrupt: "
+                    "choose another IRQ (Irq= in [W98SB], I in BLASTER, the game's setup)", g.irq);
+        }
     }
-    sbh_log("irq: IRQ %u by %s", g.irq, g.irq_mode == 1 ? "VPICD virtual IRQ (shared)" : "Simulate_Int");
+    if (g.irq_mode != 3)
+        sbh_log("irq: IRQ %u by %s", g.irq, g.irq_mode == 1 ? "VPICD virtual IRQ (shared)" : "Simulate_Int (IrqMode=2, experimental)");
+    /* Mode 2 bypasses VPICD, so the VM's virtual PIC never shows the IRQ in
+     * service. Games that read the in-service register to tell a spurious
+     * IRQ 7 or 15 from a real one (DMX: Doom) then ignore every interrupt
+     * (docs/design.md section 5). */
+    if (g.irq_mode == 2 && (g.irq == 7 || g.irq == 15))
+        sbh_log("irq: on IRQ %u some games (Doom) ignore these interrupts: they check the PIC for a spurious IRQ %u", g.irq, g.irq);
     if (g_shm) g_shm->irq_mode = g.irq_mode;
 }
 
@@ -626,6 +806,7 @@ static u32 shm_alloc(void)
     g_shm->magic = W98SB_MAGIC;
     g_shm->version = W98SB_VERSION;
     g_shm->ring_bytes = W98SB_RING_BYTES;
+    g_shm->diag.magic = W98SB_DIAG_MAGIC;
     log_attach();
     return 1;
 }
@@ -706,6 +887,7 @@ static u32 device_init(void)
     g.ev_flags = vmm_get_profile_hex_int(PEF_WAIT_FOR_STI | PEF_ALWAYS_SCHED, sect, "EvFlags");
     g.ev_boost = vmm_get_profile_hex_int(TIME_CRITICAL_BOOST, sect, "EvBoost");
     g.prof_iret = vmm_get_profile_decimal_int(0, sect, "Prof");
+    g.pm_flags = vmm_get_profile_hex_int(PEF_WAIT_IN_PM | PEF_TIME_OUT, sect, "PmWait");
     sbh_log("W98SB.VXD " W98SB_VERSION_STR ": A%x I%u D%u H%u P%x, IrqMode %u, sys VM %x", g.port, g.irq,
             g.dma, g.hdma, g.mpu, g.irq_mode_cfg, g.sys_vm);
     if (g.dma > 3 || g.hdma > 7 || g.irq > 15) { sbh_log("init: bad configuration, not loaded"); return 0; }
@@ -759,6 +941,10 @@ u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi)
         }
         return 0;
     case VM_NOT_EXECUTEABLE:
+        if (vm == g.service_vm) {           /* it ended inside its handler: the IRET never comes */
+            sbh_log("irq: VM %x ends inside its interrupt handler", vm);
+            g.in_service = g.irq_pending = g.service_vm = g.boosted = 0;
+        }
         if (g.ready && vm == g.owner) { sbh_log("owner: VM %x ends", vm); owner_release(now_ticks()); }
         return 0;
     case SYSTEM_EXIT:
@@ -899,9 +1085,26 @@ __declspec(naked) static void irq_event_entry(void)
 {
     _asm {
         pushad
+        push    ebp
         push    ebx
         call    w98sb_irq_event
-        add     esp, 4
+        add     esp, 8
+        popad
+        ret
+    }
+}
+
+/* Call_When_VM_Returns callback: EBX VM, EDX reference, EBP client
+ * registers, carry set on the time-out */
+__declspec(naked) static void irq_ret_entry(void)
+{
+    _asm {
+        pushad
+        sbb     eax, eax
+        push    eax
+        push    ebx
+        call    w98sb_irq_returned
+        add     esp, 8
         popad
         ret
     }

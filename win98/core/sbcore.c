@@ -48,6 +48,8 @@ static struct {
     u32 t_last, frac;
     u8 pend8, pend16, pendmpu;
     u8 backlog;             /* block ends that came while the previous interrupt was not acknowledged yet */
+    u32 t_end[8];           /* when the block ends not acknowledged yet came (statistics) */
+    u32 t_end_rd, t_end_n;
 
     /* OPL */
     u8 opl_addr[2];
@@ -142,6 +144,7 @@ static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silen
     s.autoinit = autoinit;
     s.exit_auto = 0;
     s.backlog = 0;
+    s.t_end_n = 0;
     s.silence = silence;
     s.block_bytes = s.left = block_bytes;
     s.paused = 0;
@@ -160,10 +163,18 @@ static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silen
  * gets one interrupt for each (the next when it has acknowledged the one
  * before), so its count of blocks stays right; a card would have raised
  * them one by one. */
-static void block_irq(void)
+u32 sb_ms_bucket(u32 ticks)
+{
+    u32 ms = (u32)(((u64)ticks * 1000u) / HZ);
+    return ms <= 1 ? 0 : ms <= 3 ? 1 : ms <= 6 ? 2 : ms <= 12 ? 3 : ms <= 24 ? 4 : ms <= 48 ? 5 : 6;
+}
+
+static void block_irq(u32 now)
 {
     u8 *pend = s.irq16 ? &s.pend16 : &s.pend8;
+    if (s.t_end_n < 8) { s.t_end[(s.t_end_rd + s.t_end_n) & 7] = now; s.t_end_n++; }
     if (*pend) {
+        sb_stats.late++;
         if (s.backlog < 8) s.backlog++;
         sbh_irq(1);             /* still not acknowledged: ask again, in case the request got lost */
         return;
@@ -172,10 +183,15 @@ static void block_irq(void)
     irq_update(1);
 }
 
-static void irq_ack(int is16)
+static void irq_ack(int is16, u32 now)
 {
     u8 *pend = is16 ? &s.pend16 : &s.pend8;
-    if (!*pend) return;
+    if (!*pend) { if (s.active) sb_stats.ack_idle++; return; }
+    if (s.t_end_n && s.irq16 == (u8)is16) {
+        sb_stats.ack[sb_ms_bucket(now - s.t_end[s.t_end_rd])]++;
+        s.t_end_rd = (s.t_end_rd + 1) & 7;
+        s.t_end_n--;
+    }
     *pend = 0;
     irq_update(0);
     if (s.backlog && s.irq16 == (u8)is16) { s.backlog--; *pend = 1; irq_update(1); }
@@ -213,7 +229,7 @@ static void xfer_run(u32 now)
             sb_stats.blocks++;
             if (s.autoinit && !s.exit_auto) s.left = s.block_bytes;
             else xfer_stop(now);
-            block_irq();
+            block_irq(now);
         }
         if (got < n) {          /* the channel gives nothing: the DSP waits, as with DREQ unanswered */
             sb_stats.stall++;
@@ -240,6 +256,7 @@ static void dsp_reset(u32 now)
     s.rate = 11025;
     s.block8 = 0x7FF;
     s.pend8 = s.pend16 = s.backlog = 0;
+    s.t_end_n = 0;
     irq_update(0);
     dsp_out(0xAA);
     sbh_out(W98SB_REC_RESET, 1, now, 0, 0, 0, 0);
@@ -363,10 +380,10 @@ u8 sb_read(u32 off, u32 now)
     case 0x0C: return 0x7F;                 /* always ready for a command */
     case 0x0E:                              /* read status; acknowledges the 8-bit interrupt */
         v = (u8)(s.out_n ? 0xFF : 0x7F);
-        irq_ack(0);
+        irq_ack(0, now);
         return v;
     case 0x0F:                              /* acknowledges the 16-bit interrupt */
-        irq_ack(1);
+        irq_ack(1, now);
         return 0xFF;
     default: return 0xFF;
     }

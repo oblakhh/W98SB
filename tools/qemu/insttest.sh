@@ -93,10 +93,12 @@ dev=$(grep -c -i '^device=.*w98sb' "$OUT/res1/SYSTEM.INI.txt" || true)
 check "1: SYSTEM.INI has no W98SB device line, 0.5.0's is gone (found $dev)" test "$dev" = 0
 check "1: the registry loads the VxD (StaticVxD)" regval 1 VXD.REG '"StaticVxD"="C:\\W98SB\\W98SB.VXD"'
 regval 1 VXD.REG '"' | sed 's/^/        /' || true
-for kv in Port=220 Irq=5 Dma=1 HDma=5 Mpu=330 IrqMode=0; do
+for kv in Port=220 Irq=5 Dma=1 HDma=5 Mpu=330; do
   c=$(section W98SB | grep -c -i -x -F "$kv" || true)
   check "1: SYSTEM.INI [W98SB] $kv once (found $c)" test "$c" = 1
 done
+c=$(section W98SB | grep -c -i '^IrqMode=' || true)
+check "1: SYSTEM.INI [W98SB] has no IrqMode (0.5.0's IrqMode=0 removed, found $c)" test "$c" = 0
 c=$(grep -c -i -x -F 'SET BLASTER=A220 I5 D1 H5 P330 T6' "$OUT/res1/AUTOEXEC.BAT.txt" || true)
 last=$(grep -i '^ *set blaster=' "$OUT/res1/AUTOEXEC.BAT.txt" | tail -1)
 check "1: AUTOEXEC.BAT's last BLASTER line is the INF's ($c such lines after four installs)" \

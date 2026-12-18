@@ -347,8 +347,8 @@ ahead to the newest data. Neither side locks or waits.
 You cannot count on the SB's IRQ (default 5) being free: on a PCI
 machine IRQs 5 and 7 are commonly taken by PCI devices. Luckily the
 virtual interrupt of a DOS VM does not need the physical line at all.
-The only question is how to tell VPICD. There are two mechanisms, both
-implemented and verified in the VM:
+The only question is how to tell VPICD. W98SB uses the first of these
+two mechanisms. The second is an experiment, used only with `IrqMode=2`:
 
 1. **Shared virtual IRQ** (`irq_mode` 1, preferred):
    `VPICD_Virtualize_IRQ` with `VPICD_OPT_CAN_SHARE`. VPICD then keeps the
@@ -364,36 +364,81 @@ implemented and verified in the VM:
    runs. While a request stays unacknowledged, each further block end
    repeats it. This works when the IRQ has no other owner, or when every
    other owner also allows sharing.
-2. **Simulate_Int** (`irq_mode` 2, the fallback): when
-   `VPICD_Virtualize_IRQ` is refused (another VxD owns the IRQ without
-   `VPICD_OPT_CAN_SHARE`), the block end schedules a priority VM event
+2. **Simulate_Int** (`irq_mode` 2, the experiment, `IrqMode=2` only):
+   W98SB does not virtualize the IRQ, and the block end schedules a
+   priority VM event
    (`Time_Critical_Boost`, `PEF_Wait_For_STI | PEF_Always_Sched`, as VPICD
-   itself does), and the event calls `Simulate_Int` with the vector
-   `VPICD_Convert_IRQ_To_Int` gives for the IRQ in that VM. This reaches
-   V86 and protected-mode handlers alike. What is lost: the VM's virtual
-   mask and in-service state for that IRQ are not honoured (an interrupt
-   the game masked is delivered anyway), and the game's EOI goes to a
-   virtual PIC that has nothing in service (harmless in the tests).
+   itself does, plus `PEF_Dont_Unboost`). The event delivers the
+   interrupt the way VPICD does, without waiting in ring 0:
+   `Call_When_VM_Returns` first, then `Simulate_Int` with the vector
+   `VPICD_Convert_IRQ_To_Int` gives for the IRQ in that VM. The interrupt
+   is then in service until the handler's IRET reaches the point where it
+   was simulated (the callback). A block that ends meanwhile waits and is
+   delivered after the IRET, as the PIC's in-service bit would hold it.
+   The handler keeps the time-critical boost until that IRET, then the
+   callback gives it back (`Adjust_Exec_Priority`). If the DOS box ends
+   inside its handler, `VM_Not_Executeable` clears the state.
+   `Simulate_Int` runs the V86 interrupt routine when the VM is in V86
+   mode (Win95 DDK, `Simulate_Int`). A DOS/4GW program runs real-mode code
+   now and then (DOS calls, real-mode callbacks), and under Windows' DPMI
+   host nothing passes such an interrupt up to its protected-mode handler:
+   the program misses the block and refills the wrong half of its buffer.
+   VPICD switches such a VM to protected mode itself, which W98SB cannot
+   do outside a nested execution block. So when the VM has a
+   protected-mode program (`VMStat_PM_App`) but runs in V86 mode
+   (`VMStat_PM_Exec` clear), the event holds the interrupt back and
+   schedules itself again with `PEF_Wait_In_PM | PEF_Time_Out` (20 ms),
+   and the 1 ms time-out also checks the mode and schedules it once the
+   VM is back in protected mode. The event checks the mode itself every
+   time, so a wrong flag value could only cost time, never a delivery in
+   V86 mode. A real-mode program gets the interrupt at once, as before.
+   `PmWait=` (hex, default 90) sets those flags, 0 leaves the waiting to
+   the time-out. What is still not honoured: the VM's virtual mask for that IRQ (an interrupt
+   the game masked is delivered anyway), and the VM's virtual PIC, which
+   only VPICD keeps. It never shows the IRQ in service, so the game's EOI
+   ends nothing, and a handler that reads the in-service register ignores
+   the interrupt. DMX (Doom) does that on IRQ 7, where it must tell a
+   spurious interrupt from a real one: on IRQ 7 in mode 2 Doom's handler
+   returns without serving the card, the DMA loops over a block nobody
+   refills, and you hear a growing click instead of the effects. VPICD
+   sets the in-service bit only for the IRQ's owner, and in mode 2 another
+   driver owns it, so W98SB cannot set it. The log says so when mode 2
+   lands on IRQ 7 or 15.
 
 **When the IRQ is claimed.** Not at `Device_Init`, but when a DOS program
 first touches the card's ports. A sound card's own driver loads after the
 static VxDs and virtualizes its IRQ, often without sharing. If W98SB had
 claimed that IRQ first, VPICD would refuse the driver and the real card
 would go silent, while the emulated SB passed every test. Claimed late,
-W98SB shares the IRQ with a driver that shares and otherwise falls back to
-mode 2, so the real card always keeps its IRQ. Measured in the VM with
+W98SB shares the IRQ with a driver that shares, and otherwise leaves it
+alone (`irq_mode` 3): it raises no interrupt, and the log says
+`irq: IRQ 5 is taken by a driver that does not share it` and asks for
+another IRQ. The real card always keeps its IRQ. Measured in the VM with
 Windows' SB16 driver (a VxD, IRQ 5, not shared) and W98SB at 240h on IRQ
-5: claimed at `Device_Init`, the SB16 driver failed. Claimed late, W98SB
-ran in mode 2 and both played at the same time.
+5: claimed at `Device_Init`, the SB16 driver failed. Claimed late, the
+SB16 driver played, and so did W98SB with `IrqMode=2`. A real PC's PCI
+sound card driver (IRQ 5) shares, and there W98SB gets mode 1 on the
+card's IRQ with every game tried.
 
-`IrqMode=` in SYSTEM.INI picks the mode (1 or 2). 0, the default, tries 1
-and falls back to 2. So does 1, because the IRQ cannot be taken from
-another driver. Mode 2 delivers the interrupt in 0.05 ms instead of about
-12 ms (section 8), but on a real PC it crashed Duke Nukem 3D once and left
-Doom and Comanche 3 silent, so 0 stays the default. The VxD's log names
-the mode in use (`irq: IRQ 5 by VPICD virtual IRQ (shared)`). An SB IRQ
-that a real device also raises works in either mode and leaves the device
-alone, but a free SB IRQ gets mode 1, the one tested with the most games.
+`IrqMode=` in SYSTEM.INI picks the mode. 0, the default, and 1 use mode 1
+or, when the IRQ is taken, none. 2 uses mode 2. The installer does not
+write the key (it removes it, so a new installation means 0). Mode 2 is
+not the automatic fallback any more, because on a real PC it stays behind
+mode 1 even with the fixes below: Doom and Comanche 3 ignore its
+interrupts on IRQ 7, Doom still crackles lightly on IRQ 5 (18 late
+acknowledgements in a session where mode 1 had none audible), and Doom II
+under FastDoom crashed in it with loud, high-pitched noise. A clear "the
+IRQ is taken" lets the user choose a free IRQ instead (section 10). Mode 2
+as it was in 0.5.0
+(`Simulate_Int` alone) crashed Duke Nukem 3D once on a real PC and left
+Doom and Comanche 3 silent. In the VM it crashed Duke within seconds,
+every run, with DOS/4GW's "transfer stack overflow on interrupt 0Dh": the
+handler was interrupted again and again. With the in-service state and
+the boost, Duke's demo loop plays in mode 2 with as many blocks and as
+much sound as in mode 1 (section 9). The VxD's log names
+the mode in use (`irq: IRQ 5 by VPICD virtual IRQ (shared)`, or
+`... by Simulate_Int (IrqMode=2, experimental)`). An SB IRQ that a real
+device also raises works and leaves the device alone.
 
 The interrupt status (mixer 82h) and the acknowledge ports (22Eh, 22Fh) are
 the core's. Acknowledging drops the request (mode 1).
@@ -408,14 +453,15 @@ The registry loads the driver (section 2), SYSTEM.INI holds its settings:
     Dma=1
     HDma=5
     Mpu=330       ; hex
-    IrqMode=0     ; 0 auto, 1 VPICD shared virtual IRQ, 2 Simulate_Int
+    IrqMode=0     ; 0 and 1: VPICD shared virtual IRQ, none when taken. 2: Simulate_Int (experiment)
     Verbose=0     ; 1 transfers and DMA programming, 2 every port access and interrupt
     Prof=0        ; 1: a VPICD IRET procedure times the DOS program's handler
 
 A missing key takes the default shown. The DOS program gets
 `SET BLASTER=A220 I5 D1 H5 P330 T6`. The installer
 (`install/W98SB.INF`, [build.md](build.md) "The installer and the kit")
-writes `StaticVxD`, the keys from `Port` to `IrqMode` with these values,
+writes `StaticVxD`, the keys from `Port` to `Mpu` with these values
+(`IrqMode` it only removes),
 the helper's Run entry and the `BLASTER` line. The settings stay in
 SYSTEM.INI because `Get_Profile_*` is the simple way to read them at
 `Device_Init`.
@@ -425,7 +471,8 @@ saves. When port E9h reads back E9h, the log also goes to that port.
 That is QEMU's debug console, and no PC answers there.
 
 `EvFlags` and `EvBoost` (hex) override the priority event's flags and boost
-in Simulate_Int mode. They exist for experiments only.
+in Simulate_Int mode, `PmWait` (hex) the flags of the event that waits for
+protected mode (section 5). They exist for experiments only.
 
 DOS/4GW programs on a machine with a lot of RAM need the PIF's DPMI memory
 set to a fixed value (65535) instead of Auto. Otherwise they stop with
@@ -449,8 +496,36 @@ is not paged out, because the VxD writes it at event time.
 `rd` and `helper` (the helper's position and heartbeat, for diagnosis
 only), the log's write position, the emulated resources, statistics
 (`stat_*`), the profiling counters, the 256 mixer registers, the log
-ring, the ring. Nothing the helper writes there is something the
+ring, the ring, and at the end the interrupt counters (`struct
+w98sb_diag`). Nothing the helper writes there is something the
 emulation depends on.
+
+The interrupt counters are always on and cost a time stamp per request,
+delivery and acknowledgement. They sit behind the ring so that a helper
+built without them reads everything else where it was. The helper's
+`/LOG` prints them as one `vxd: interrupts` line, delays in ms in the
+buckets <=1, <=3, <=6, <=12, <=24, <=48 and more:
+
+- block end to the program's acknowledgement (DSP 0Eh/0Fh read), and the
+  block ends that came before the previous interrupt was acknowledged,
+- request to delivery (VPICD's virtual-interrupt procedure, or the
+  priority event in Simulate_Int mode),
+- delivery to the handler's IRET (Simulate_Int mode, and mode 1 with
+  `Prof=1`),
+- in Simulate_Int mode: requests that found the handler still running,
+  deliveries while the VM had the IRQ masked in its virtual PIC, while an
+  IRQ of higher priority was in service there (`VPICD_Get_IRQ_Complete_Status`,
+  0003000Bh, bits 10h and 02h), or one of lower priority (the game's
+  non-specific EOI would end that one), and while the VM ran in V86 mode
+  (and of those, with a protected-mode program present: 0 since the
+  interrupt waits for protected mode),
+- in Simulate_Int mode, interrupts held back until a protected-mode
+  program was back in protected mode, how long they waited, and how often
+  an event that waited for protected mode still found the VM in V86 mode
+  (its time-out ran out, or `PEF_Wait_In_PM` is not what we think),
+- acknowledgements while a transfer ran but no interrupt was pending, as
+  from a handler that ran for an interrupt the emulated card did not
+  raise.
 
 The 42 words before the mixer hold the profiling counters (`struct
 w98sb_prof`). The VxD counts with the time stamp counter:
@@ -552,6 +627,30 @@ This is how Windows 98 SE behaves, as we saw it in the VM:
   whole queue fell behind together, so FM played up to 10 s late in Duke
   Nukem 3D's demo loop in the VM (the queue holds 4096 writes, about
   20 s), without a resync.
+- Mode 2 delivered into V86 mode whenever a DOS/4GW program was running
+  real-mode code, and the program's protected-mode handler missed that
+  block. On the real PC with Doom and then Comanche 3 on IRQ 5 (both
+  crackling in mode 2, clean in mode 1): 175 of 2489 deliveries came in
+  V86 mode, and about as many blocks were acknowledged a block or more
+  late (99 after 12 to 24 ms, 63 after 24 to 48 ms, 23 later). Mode 1 on
+  the same PC and games: 0 in V86 mode. Late acknowledgements alone are
+  harmless, mode 1 had 1069 after more than 48 ms. In the VM, Doom's demo
+  in mode 2 on IRQ 5 had 11 such deliveries in 90 s and did not crackle
+  audibly. Since the interrupt waits for protected mode: 0 deliveries in
+  V86 mode to a protected-mode program, 7 and 9 held back per 90 s of
+  Doom (most for under 1 ms), 25 and 30 per Duke Nukem 3D run, and an
+  event that waited for protected mode never found the VM in V86 mode
+  (71 times), which supports 80h as `PEF_Wait_In_PM`. On the real PC
+  (Comanche 3, then Doom, mode 2 on IRQ 5): 0 deliveries in V86 mode
+  (175 before), 195 held back (192 for under 1 ms, none longer than
+  6 ms), never still in V86 mode when the wait ended, acknowledgements
+  12 ms or more late 18 (185 before). Comanche 3 played clean, Doom with
+  a light crackle left.
+- Duke Nukem 3D in mode 2 on IRQ 7 (`IrqMode=2`, the VM, 90 s of its demo
+  loop): before the interrupt waited for protected mode, 1 of 3 runs
+  ended with "illegal operation" (4 of 6 earlier), with 20 to 40
+  deliveries in V86 mode per run. Since, 0 of 3 (the third run's logs
+  were lost at its end, its screens show the demo and SBTEST through).
 - An IRQ claimed at `Device_Init` is taken before the sound card's driver
   loads: Windows' SB16 driver on the same IRQ then fails (section 5).
 - `StaticVxD` takes a full path (Windows' own entries do too, for example
@@ -559,12 +658,32 @@ This is how Windows 98 SE behaves, as we saw it in the VM:
   beside it loaded W98SB twice: the second copy trapped no port and got no
   DMA channel, but it still allocated shared memory and claimed the IRQ
   at the first DOS access. Measured in the VM before the `Get_DDB` check.
+- `Call_When_VM_Returns` hooks the VM where it is now ("call when the VM
+  returns to where it is now", Win95 DDK). Called after `Simulate_Int`,
+  it fires at the handler's entry, not at its IRET.
+- A DOS box killed while a VxD runs its handler in a nested execution
+  block (`Begin_Nest_Exec`, `Exec_Int`) never ends: no
+  `VM_Not_Executeable`, and Windows' shutdown waits for it forever.
 - Adlib Tracker II detects the OPL by starting timer 1 (80 us) and
   reading the status after 36 status reads and a wait for the VGA's
   retrace (`adt2opl3.pas` `detect_OPL3`, `txtscrio.pas` `WaitRetrace`).
   In a windowed DOS box the retrace wait takes about two reads of 3DAh,
   in QEMU with dumb and precise retrace alike (`FMTEST /R`). The timing
   then rests on 37 trapped reads, about 4 us each on the real PC.
+- In mode 2 the VM's virtual PIC never shows the IRQ in service. SBTEST
+  reads the in-service register in its handler: mode 1 on IRQ 7, 31 of 31
+  interrupts in service (`SBTEST32`: 12 of 12), mode 2 on IRQ 7 and on IRQ
+  5, 0 of all. Doom 1.9 (`-playdemo demo1`, 120 s in the VM): mode 1 on
+  IRQ 7 and mode 2 on IRQ 5 play its effects (port accesses per interrupt
+  1.7 and 2.7), mode 2 on IRQ 7 serves none of 10,611 interrupts (380
+  port accesses in all) and records one block looping. On the real PC
+  Doom and Comanche 3 played no effects in mode 2 on IRQ 7, with MIDI
+  music working, and all games played in mode 1 on IRQ 7.
+- Mode 2 without the boost until the IRET: Duke Nukem 3D got 3,000 to
+  7,700 interrupts in 90 s instead of about 23,000, with gaps in the
+  sound. With it, as many blocks as in mode 1. Measured in the VM with
+  Duke's demo loop, the box killed after 90 s, then SBTEST in a new box
+  (PASS every time).
 
 - Device Manager writes `CSConfigFlags=1` under
   `Config\0001\Enum\ROOT\<device>\0000` for "Disable in this hardware
@@ -589,10 +708,12 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **Mixer reset with voice and FM at full, a 12 dB make-up gain with a soft limiter** (`/V`). | A game that does not set the mixer at all (Comanche 3) was nearly silent, and games sat about 16 dB below Windows' own sounds (section 8). |
 | **MIDI bytes are sent 40 ms after their time stamp** (`/M`). | Sent as read, the music's rhythm follows the helper's scheduling pauses. With the fixed delay 94 to 97 % of the bytes leave within 5 ms of their due time (section 8). |
 | **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 keeps its LGPL. |
-| **`IrqMode=0` stays the default** (VPICD's shared virtual IRQ, Simulate_Int only as the fallback). | Mode 2 delivers the interrupt sooner but crashed Duke Nukem 3D once and left Doom and Comanche 3 silent. The sound is not affected by mode 1's delay (section 5). |
+| **Mode 1 only by default, no automatic fallback** (`IrqMode=0`: VPICD's shared virtual IRQ, or no interrupt and a clear log message when the IRQ is taken). Mode 2 (`Simulate_Int`) only with `IrqMode=2`, as an experiment, documented here and not in the user documents. | Mode 1 is VPICD's own path and played every game tried on a real PC, also on a PCI sound card's shared IRQ. Mode 2 on a real PC: Doom and Comanche 3 ignore it on IRQ 7, Doom still crackles lightly on IRQ 5, FastDoom crashed in it with loud noise. A free IRQ is an easier fix for the user than a half-working emulation (section 5). |
 | **The helper keeps its delay where it belongs**: digital sound 30 ms before the mix, FM 20 ms after its time stamp, an excess drained 2 % faster up to 70 ms and skipped beyond, the same rule for both. | A pause of the helper used to leave its backlog for the rest of the session: 200 to 500 ms between picture and sound in Duke Nukem 3D on a real PC with `IrqMode=2`. A skipped burst is better than sound that comes late, and the same rule keeps digital sound and FM together (section 4). |
 | **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
 | **The helper closes its sound devices when idle** (`/IDLE`, 3 s, MIDI 30 s). | With the stream always open, a hung Windows left the card looping its last buffer as noise for hours (section 4). |
-| **The IRQ is claimed when a DOS program first uses the card**, not at `Device_Init`. | Claimed early, it made a sound card driver on the same IRQ fail. Claimed late, the real card keeps its IRQ and W98SB shares it or falls back to mode 2 (section 5). |
+| **The IRQ is claimed when a DOS program first uses the card**, not at `Device_Init`. | Claimed early, it made a sound card driver on the same IRQ fail. Claimed late, the real card keeps its IRQ, and W98SB shares it or, when the driver does not share, leaves it and asks for another IRQ (section 5). |
+| **Mode 2 delivers like VPICD, without waiting in ring 0** (`Call_When_VM_Returns`, then `Simulate_Int`, in service until the IRET, boosted until then). | `Simulate_Int` alone let DOS/4GW games' handlers be interrupted until DOS/4GW's stack overflowed. A nested execution block (`Exec_Int`) played correctly, but a DOS box killed during the handler never ended and Windows could not shut down (sections 5 and 9). |
+| **In mode 2 a protected-mode program's interrupt waits until the VM is back in protected mode** (`PEF_Wait_In_PM` and the 1 ms time-out). | Delivered in V86 mode it runs the real-mode routine, the program misses the block and its sound crackles (Doom, Comanche 3). Switching the VM to protected mode as VPICD does needs a nested execution block, which section 9 rules out. |
 | **An OPL timer also runs out after its share of status reads** (2.5 us each, `OPL_READ_TICKS`), not only after its real time. | Programs time the wait with status reads and the VGA's retrace, which VMs and windowed DOS boxes fake. Adlib Tracker II was reported not to find the OPL in VMware. On a real PC the real time still decides. |
 | **No game port emulation.** | DOS games in a DOS box reach the joystick through Windows' own joystick support. |

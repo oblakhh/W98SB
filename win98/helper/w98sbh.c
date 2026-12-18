@@ -68,6 +68,7 @@ void *memset(void *d, int c, size_t n) { unsigned char *p = d; while (n--) *p++ 
 void *memcpy(void *d, const void *s, size_t n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; return d; }
 
 static struct w98sb_shm *shm;
+static u32 shm_bytes;                   /* what the VxD said the shared memory holds: older ones have no diag */
 static u32 rd;
 static HANDLE wavf = INVALID_HANDLE_VALUE;
 static u32 wav_bytes;
@@ -560,7 +561,7 @@ static void wav_header(void)
 
 static void fput(HANDLE f, const char *fmt, ...)
 {
-    char b[512];
+    char b[1100];                   /* wvsprintfA writes up to 1024 bytes */
     DWORD w;
     va_list ap;
     va_start(ap, fmt);
@@ -583,6 +584,23 @@ static void save_log(const char *dev)
              "dma stalls %lu ticks %lu longest tick gap %lu ms\r\n", shm->cfg_port, shm->cfg_irq, shm->cfg_dma,
              shm->cfg_hdma, shm->cfg_mpu, shm->irq_mode, shm->stat_irqs, shm->stat_blocks, shm->stat_pcm_bytes,
              shm->stat_opl, shm->stat_midi, shm->stat_io, shm->stat_dma_stall, shm->stat_ticks, shm->stat_late_ms);
+        if (shm_bytes >= sizeof *shm && shm->diag.magic == W98SB_DIAG_MAGIC) {
+            const struct w98sb_diag *d = &shm->diag;
+            fput(f, "vxd: interrupts (ms <=1, <=3, <=6, <=12, <=24, <=48, more): block end to acknowledgement %lu %lu %lu %lu %lu %lu %lu; "
+                 "request to delivery %lu %lu %lu %lu %lu %lu %lu; delivery to the handler's IRET %lu %lu %lu %lu %lu %lu %lu; "
+                 "block ends before the last was acknowledged %lu, requests while the handler ran %lu; "
+                 "acknowledged with nothing pending %lu\r\n",
+                 d->ack_ms[0], d->ack_ms[1], d->ack_ms[2], d->ack_ms[3], d->ack_ms[4], d->ack_ms[5], d->ack_ms[6],
+                 d->dlv_ms[0], d->dlv_ms[1], d->dlv_ms[2], d->dlv_ms[3], d->dlv_ms[4], d->dlv_ms[5], d->dlv_ms[6],
+                 d->isr_ms[0], d->isr_ms[1], d->isr_ms[2], d->isr_ms[3], d->isr_ms[4], d->isr_ms[5], d->isr_ms[6],
+                 d->late, d->coalesced, d->ack_idle);
+            fput(f, "vxd: mode 2 delivered while masked %lu, while a higher IRQ was in service %lu, while a lower one was %lu, "
+                 "in V86 mode %lu (with a protected-mode program %lu); held back until the program was in protected mode "
+                 "again %lu, for (ms as above) %lu %lu %lu %lu %lu %lu %lu, still in V86 mode when the wait ended %lu\r\n",
+                 d->masked, d->higher, d->lower, d->v86, d->v86_pm, d->deferred,
+                 d->def_ms[0], d->def_ms[1], d->def_ms[2], d->def_ms[3], d->def_ms[4], d->def_ms[5], d->def_ms[6],
+                 d->pm_miss);
+        }
         fput(f, "helper: pcm records %lu frames %lu, opl writes %lu (resyncs %lu), midi bytes %lu messages %lu, "
              "blocks %lu, lapped %lu, underruns %lu, dropped frames %lu, fifo max %lu\r\n",
              n_pcm_rec, n_pcm_frames, n_opl, n_resync, n_midi, n_midi_msgs, n_blocks, n_lapped, n_underrun, n_dropped,
@@ -838,6 +856,7 @@ void __stdcall start(void)
         ExitProcess(3);
     }
     shm = (struct w98sb_shm *)info.shm;
+    shm_bytes = info.shm_bytes;
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
 

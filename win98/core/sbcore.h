@@ -49,8 +49,14 @@ void sb_mpu_write(u32 idx, u8 v, u32 now);
 int  sb_poll(u32 now);                      /* advance the transfer; nonzero: keep polling */
 void sb_stop(u32 now);                      /* the client is gone */
 
-/* statistics the host publishes */
-struct sb_stats { u32 irqs, blocks, pcm_bytes, opl, midi, stall; };
+/* statistics the host publishes. late: block ends that came while the
+ * previous interrupt was not acknowledged yet; ack: block end to the
+ * program's acknowledgement, in ms: <=1, <=3, <=6, <=12, <=24, <=48, more;
+ * ack_idle: acknowledgements (DSP 0Eh/0Fh reads) with no interrupt pending,
+ * as from a handler that ran for an interrupt the SB did not raise */
+#define SB_ACK_BUCKETS 7
+struct sb_stats { u32 irqs, blocks, pcm_bytes, opl, midi, stall, late, ack[SB_ACK_BUCKETS], ack_idle; };
+u32 sb_ms_bucket(u32 ticks);                /* the bucket of a delay in ticks, as for ack */
 extern struct sb_stats sb_stats;
 
 #endif

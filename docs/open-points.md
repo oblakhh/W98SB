@@ -29,7 +29,7 @@ row in [design.md](design.md) section 10 as well.
 - **Why VPICD's delivery waits about one block period.** With
   `IrqMode` 1 the game's handler starts 11.6 ms after the request on
   average (Duke Nukem 3D at 22 kHz, 85 interrupts per second, on a real
-  PC, profiling counters). With Simulate_Int it is 0.05 ms. We suspect
+  PC, profiling counters). With Simulate_Int it was 0.05 ms (0.5.0's mode 2). We suspect
   the DOS VM's next time slice. The sound is not affected. A measurement
   of where the time goes (VPICD's procedures, the scheduler) would
   settle it.
@@ -44,6 +44,38 @@ row in [design.md](design.md) section 10 as well.
   it. We do not know whether the 1 ms timer period, the trap load or the
   VM's disk slows Windows' file path. The same run on a real PC would
   tell, followed by a profile if it shows there.
+- **Mode 2, the experiment (`IrqMode=2`), is not as solid as mode 1.**
+  It is no longer used unless asked for (design.md section 10). On the
+  real PC Doom still crackles lightly in it, and Doom II under FastDoom
+  crashed with loud, high-pitched noise (no log: the PC had to be
+  restarted). Duke Nukem 3D's DOS box
+  ended with "illegal operation" in mode 2 in 1 of 9 VM runs on IRQ 5
+  and 4 of 6 on IRQ 7. Since a DOS/4GW game's interrupt waits for
+  protected mode (design.md section 5), 0 of 3 runs on IRQ 7 crashed,
+  against 1 of 3 without it: too few runs to call it solved. Once, Doom
+  stopped with a general protection fault in DMX's start-up on IRQ 7 with
+  `IrqMode=2` and a build that held interrupts back without
+  `PEF_Wait_In_PM` (not seen in 3 later runs, nor without the change).
+  `PEF_Wait_In_PM` = 80h is not from a source we have, but the counters
+  confirm it in the VM and on the real PC, the event checks the mode
+  itself anyway, and `PmWait=0` switches it off. Mode 2 also ignores the game's
+  mask for the IRQ and never shows it in service in the virtual PIC, so
+  Doom and Comanche 3 ignore its interrupts on IRQ 7 (design.md section
+  5). Only VPICD keeps that state, for the IRQ's owner. A way to show the
+  interrupt in service while another driver owns the IRQ is not known.
+  Whether Comanche 3 plays in mode 2 on another IRQ is untested.
+- **The light crackle left in Doom in mode 2.** Since the interrupt
+  waits for protected mode, the real PC shows 0 deliveries in V86 mode
+  and 18 acknowledgements 12 ms or more late in a session of Comanche 3
+  and Doom (185 before, design.md section 9). Which of those 18 Doom
+  hears, and why they are late, is open. A long DOS call (a level load)
+  still holds the interrupt back, where VPICD would switch to protected
+  mode at once.
+- **A DOS box killed while it plays, then a new one.** In the VM, 2 of 12
+  runs (Duke Nukem 3D killed after 90 s, then SBTEST in a new box) hung:
+  SBTEST wrote no result and Windows did not shut down. One of the two
+  was in mode 1, so it is not mode 2's doing. The logs of both were
+  overwritten. A run that keeps its logs would show where it stops.
 
 ## Helper
 

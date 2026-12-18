@@ -35,13 +35,16 @@
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned long u32;
 
 static u16 base = 0x220; static int irq = 5, dma = 1, hdma = 5;
-static volatile u16 irqs;
+static volatile u16 irqs, insvc;
 static void (__interrupt __far *oldvec)(void);
 static u8 picport;
 
 static void __interrupt __far isr(void)
 {
-    u8 st;
+    u8 st, pic = (irq >= 8) ? 0xa0 : 0x20;
+    outp(pic, 0x0b);                        /* OCW3: read the in-service register, as a handler */
+    if (inp(pic) & (1 << (irq & 7))) insvc++; /* that tells a spurious IRQ 7 from a real one does */
+    outp(pic, 0x0a);                        /* back to the request register */
     outp(base + 0x04, 0x82);                /* mixer: interrupt status (SB16) */
     st = (u8)inp(base + 0x05);
     if (st & 2) inp(base + 0x0f);           /* ack 16-bit */
@@ -214,7 +217,7 @@ int main(int argc, char **argv)
     if (irq >= 8) { mask1 = (u8)inp(0x21); outp(0x21, mask1 & ~4); }
 
     dsp_write(0xd1);                              /* speaker on */
-    irqs = 0;
+    irqs = insvc = 0;
     if (mode == 0) {
         dma_setup(dma, phys, bytes, 0);
         dsp_write(0x40); dsp_write((u8)(256 - 1000000UL / rate));
@@ -256,5 +259,6 @@ int main(int argc, char **argv)
     else rc = ((u32)irqs * 2u >= expect) ? 0 : 1;
     printf(rc == 0 ? "sbtest: PASS, %u IRQ(s) on IRQ %d (expected %lu)\n"
                    : "sbtest: FAIL, %u IRQ(s) on IRQ %d (expected %lu)\n", irqs, irq, expect);
+    printf("sbtest: the PIC showed IRQ %d in service at %u of %u interrupts\n", irq, insvc, irqs);
     return rc;
 }

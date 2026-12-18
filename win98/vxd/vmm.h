@@ -115,7 +115,8 @@ struct vm_cb {
     u32 client_regs;
     u32 vmid;
 };
-#define VMSTAT_PM_EXEC     0x00000020u      /* doslib: bit 5 */
+#define VMSTAT_PM_EXEC     0x00000020u      /* doslib: bit 5, the VM runs in protected mode now */
+#define VMSTAT_PM_APP      0x00000040u      /* doslib: bit 6, a protected-mode program is present */
 
 /* I/O trap types (doslib, from the 3.1 DDK's VMM.INC) */
 #define IO_BYTE_INPUT      0x00u
@@ -124,7 +125,11 @@ struct vm_cb {
 /* Call_Priority_VM_Event flags and boosts (doslib: bit numbers 0-4, boost bits 22, 12) */
 #define PEF_WAIT_FOR_STI   0x01u
 #define PEF_WAIT_NOT_CRIT  0x02u
+#define PEF_DONT_UNBOOST   0x04u            /* the boost stays after the callback returns */
 #define PEF_ALWAYS_SCHED   0x08u
+#define PEF_TIME_OUT       0x10u            /* doslib: bit 4, EDI holds a time-out in ms */
+#define PEF_WAIT_IN_PM     0x80u            /* not from a source we have: bit 7 as remembered from the Win95
+                                               DDK's VMM.H. W98SB checks the VM's mode in the callback as well */
 #define TIME_CRITICAL_BOOST   0x00400000u
 #define HIGH_PRI_DEVICE_BOOST 0x00001000u
 
@@ -172,6 +177,9 @@ u32 vmm_get_profile_hex_int(u32 def, const char *section, const char *key);
 /* Call_Priority_VM_Event 0014h: EAX boost, EBX VM, ECX flags, EDX
  * reference, ESI callback, EDI time-out -> ESI handle, 0 when the
  * callback already ran. Cancel_Priority_VM_Event 0015h: ESI handle. */
+/* Adjust_Exec_Priority 001Eh: EAX boost (signed), EBX VM */
+void vmm_adjust_exec_priority(s32 boost, u32 vm);
+#pragma aux vmm_adjust_exec_priority = 0xCD 0x20 0x1E 0x00 0x01 0x00 parm [eax] [ebx] modify exact [];
 u32 vmm_call_priority_vm_event(u32 boost, u32 vm, u32 flags, u32 ref, void (*cb)(void), u32 timeout);
 #pragma aux vmm_call_priority_vm_event = 0xCD 0x20 0x14 0x00 0x01 0x00 \
     parm [eax] [ebx] [ecx] [edx] [esi] [edi] value [esi] modify exact [esi];
@@ -181,6 +189,14 @@ void vmm_cancel_priority_vm_event(u32 handle);
 /* Simulate_Int 0046h: EAX interrupt number, in the current VM (its V86 or
  * protected-mode handler, whichever mode it runs in). */
 void vmm_simulate_int(u32 n);
+
+/* vmm.c: Call_When_VM_Returns (000Dh: EAX time-out in ms, EDX reference,
+ * ESI callback), then Simulate_Int(vec). Call_When_VM_Returns hooks the VM
+ * where it is now, so it comes first and the callback runs when the
+ * handler's IRET returns there. A negative time-out also calls it once
+ * after -timeout ms. Callback: EBX VM, EDX reference, EBP client registers,
+ * carry set on the time-out. EBX/EBP set from the arguments. */
+void __cdecl vmm_simulate_hw_int(u32 vec, u32 vm, u32 crs, void (*cb)(void), s32 timeout);
 #pragma aux vmm_simulate_int = 0xCD 0x20 0x46 0x00 0x01 0x00 parm [eax] modify exact [];
 
 /* ------------------------------------------------------------ VMM, C-convention services (vmm.c) */
@@ -230,6 +246,10 @@ void vpicd_clear_int_request(u32 irq_handle, u32 vm);           /* 0003h */
 #pragma aux vpicd_clear_int_request = 0xCD 0x20 0x03 0x00 0x03 0x00 parm [eax] [ebx] modify exact [];
 u32 vpicd_get_complete_status(u32 irq_handle, u32 vm);          /* 0005h -> ECX */
 #pragma aux vpicd_get_complete_status = 0xCD 0x20 0x05 0x00 0x03 0x00 parm [eax] [ebx] value [ecx] modify exact [ecx];
+u32 vpicd_get_irq_complete_status(u32 irq, u32 vm);              /* 000Bh -> ECX, for any IRQ (number) */
+#pragma aux vpicd_get_irq_complete_status = 0xCD 0x20 0x0B 0x00 0x03 0x00 parm [eax] [ebx] value [ecx] modify exact [ecx];
+#define VPICD_STAT_IN_SERVICE   0x02u   /* in service in the VM's virtual PIC */
+#define VPICD_STAT_VIRT_MASK    0x10u   /* masked in the VM's virtual PIC */
 u32 vpicd_convert_irq_to_int(u32 irq, u32 vm);                  /* 000Dh; 0 on failure */
 #pragma aux vpicd_convert_irq_to_int = 0xCD 0x20 0x0D 0x00 0x03 0x00 \
     0x73 0x02 0x33 0xC0 \

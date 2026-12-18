@@ -78,8 +78,9 @@ system.ini,W98SB,"HDma=*",
 system.ini,W98SB,,"HDma=5"
 system.ini,W98SB,"Mpu=*",
 system.ini,W98SB,,"Mpu=330"
+; IrqMode (how the interrupt reaches the game, docs/design.md section 5) is
+; only removed: its default 0 is the one users need
 system.ini,W98SB,"IrqMode=*",
-system.ini,W98SB,,"IrqMode=0"
 
 [W98SB.Ini.Remove]
 system.ini,386Enh,"device=%30%\W98SB\W98SB.VXD",,1

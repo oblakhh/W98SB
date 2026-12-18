@@ -76,6 +76,29 @@ struct w98sb_prof {
 };
 #define W98SB_PROF_WORDS  42
 
+/* Interrupt timing, always counted. Delays in ms: <=1, <=3, <=6, <=12, <=24,
+ * <=48, more. The helper reports them when the shared memory it was given
+ * (W98SB_IOCTL_INFO's shm_bytes) reaches this far. */
+#define W98SB_DIAG_MAGIC   0x47414944u          /* "DIAG" */
+#define W98SB_DIAG_BUCKETS 7
+struct w98sb_diag {
+    u32 magic;
+    volatile u32 late;                          /* block ends before the previous interrupt was acknowledged */
+    volatile u32 ack_ms[W98SB_DIAG_BUCKETS];    /* block end -> the program's acknowledgement (DSP 0Eh/0Fh read) */
+    volatile u32 dlv_ms[W98SB_DIAG_BUCKETS];    /* request -> delivered to the VM (VPICD / Simulate_Int) */
+    volatile u32 isr_ms[W98SB_DIAG_BUCKETS];    /* delivered -> the handler's IRET (mode 2; mode 1 with Prof=1) */
+    volatile u32 coalesced;                     /* mode 2: a request came while the handler ran (delivered after its IRET) */
+    volatile u32 masked;                        /* mode 2: delivered while the VM had the IRQ masked in its virtual PIC */
+    volatile u32 higher;                        /* mode 2: delivered while a higher-priority IRQ was in service in the VM */
+    volatile u32 v86;                           /* mode 2: delivered while the VM ran in V86 mode (not protected mode) */
+    volatile u32 ack_idle;                      /* acknowledgements while a transfer ran but no interrupt was pending */
+    volatile u32 v86_pm;                        /* mode 2: of v86, while a protected-mode program was present (its handler missed it) */
+    volatile u32 deferred;                      /* mode 2: held back because a protected-mode program was in V86 mode */
+    volatile u32 def_ms[W98SB_DIAG_BUCKETS];    /* mode 2: how long such an interrupt was held back */
+    volatile u32 lower;                         /* mode 2: delivered while a lower-priority IRQ was in service (the game's EOI may end that one) */
+    volatile u32 pm_miss;                       /* mode 2: an event that waited for protected mode found the VM in V86 mode (its time-out ran out) */
+};
+
 struct w98sb_shm {
     u32 magic;              /* 0x00 W98SB_MAGIC */
     u32 version;            /* 0x04 */
@@ -85,13 +108,14 @@ struct w98sb_shm {
     volatile u32 helper;    /* 0x14 the helper's heartbeat (it counts up while it runs) */
     volatile u32 log_wr;    /* 0x18 bytes ever written to log[] */
     u32 cfg_port, cfg_irq, cfg_dma, cfg_hdma, cfg_mpu;     /* 0x1C.. what the VxD emulates */
-    u32 irq_mode;           /* 0x30 0 = not claimed yet, 1 = VPICD virtual IRQ, 2 = Simulate_Int */
+    u32 irq_mode;           /* 0x30 0 = not claimed yet, 1 = VPICD virtual IRQ, 2 = Simulate_Int, 3 = none (taken) */
     volatile u32 stat_irqs, stat_blocks, stat_pcm_bytes, stat_opl, stat_midi, stat_io;
     volatile u32 stat_dma_stall, stat_ticks, stat_late_ms;
     struct w98sb_prof prof; /* 0x58, W98SB_PROF_WORDS words: up to 0x100 */
     u8  mixer[256];         /* 0x100 the SB16 mixer registers as the DOS program set them */
     u8  log[W98SB_LOG_BYTES];
     u8  ring[W98SB_RING_BYTES];
+    struct w98sb_diag diag; /* appended: a helper that does not know it reads the rest as before */
 };
 
 #endif

@@ -25,8 +25,18 @@ Played by ear in Windows 98 SE DOS boxes on the real PC, the helper with
 | TFX | effects and music | |
 | Wolfenstein 3D | effects and music | real mode |
 
-With `IrqMode=2` Duke Nukem 3D crashed once and Doom and Comanche 3 had
-no sound. Keep `IrqMode=0`.
+In mode 2 (the experiment, `IrqMode=2` only) on IRQ 7, Doom and Comanche 3 play no sound effects: Doom only
+clicks, more and more, Comanche 3 stays silent, MIDI music works. They
+check the PIC for a spurious IRQ 7, and in mode 2 the PIC never shows the
+interrupt as theirs ([design.md](design.md) section 5). Duke Nukem 3D
+plays. In mode 1 on IRQ 7 every game in the table plays. Doom plays in
+mode 2 on IRQ 5 in the test VM. On the real PC with the Audigy on IRQ 5,
+Doom and Comanche 3 crackled in mode 2 (Comanche 3 recovered when its
+effects were switched off and on again) and play cleanly in mode 1. Since
+the interrupt waits for protected mode, Comanche 3 plays clean in mode 2
+on the real PC and Doom with a light crackle, and Doom II under FastDoom
+crashed with loud noise. That is why mode 2 is an experiment and not a
+fallback ([design.md](design.md) sections 5 and 10).
 
 ## Test programs
 
