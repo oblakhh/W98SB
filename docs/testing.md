@@ -118,8 +118,9 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 | Variant | Command | Shows |
 | --- | --- | --- |
 | Simulate_Int | `vmtest.sh sim --ini W98SB:IrqMode=2` | the fallback interrupt path |
-| the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | the fallback chosen by itself (`IRQHOG: IRQ 05 (exclusive)`, then `IRQ 5 by Simulate_Int`) |
+| the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | the fallback chosen by itself (`IRQHOG: IRQ 05 (exclusive)`, then `irq: IRQ 5 by Simulate_Int`) |
 | the IRQ owned, shared | the same with `--ini IRQHOG:Share=1` | the shared virtual IRQ beside another owner |
+| a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB falls back to `Simulate_Int` and SBTEST passes on IRQ 5 |
 | FM and MPU-401 | `BAT=tests/vm/fmtest.bat vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |
 | the DSP alone | `BAT=tests/vm/dsp.bat vmtest.sh dsp` | reset, version 4.05 |

@@ -85,7 +85,7 @@ struct w98sb_shm {
     volatile u32 helper;    /* 0x14 the helper's heartbeat (it counts up while it runs) */
     volatile u32 log_wr;    /* 0x18 bytes ever written to log[] */
     u32 cfg_port, cfg_irq, cfg_dma, cfg_hdma, cfg_mpu;     /* 0x1C.. what the VxD emulates */
-    u32 irq_mode;           /* 0x30 1 = VPICD virtual IRQ, 2 = Simulate_Int */
+    u32 irq_mode;           /* 0x30 0 = not claimed yet, 1 = VPICD virtual IRQ, 2 = Simulate_Int */
     volatile u32 stat_irqs, stat_blocks, stat_pcm_bytes, stat_opl, stat_midi, stat_io;
     volatile u32 stat_dma_stall, stat_ticks, stat_late_ms;
     struct w98sb_prof prof; /* 0x58, W98SB_PROF_WORDS words: up to 0x100 */

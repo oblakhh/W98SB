@@ -522,6 +522,8 @@ u32 __cdecl w98sb_io(u32 vm, u32 port, u32 type, u32 data)
     return v;
 }
 
+static void irq_claim(void);
+
 static u32 io_body(u32 vm, u32 port, u32 type, u32 data)
 {
     u32 now, v = 0xFF;
@@ -531,6 +533,7 @@ static u32 io_body(u32 vm, u32 port, u32 type, u32 data)
         if (out) { io_out8(port, (u8)data); return data; }
         return io_in8(port);
     }
+    if (!g.irq_mode) irq_claim();       /* the first DOS program to touch the card: Windows' drivers have their IRQs */
     now = now_ticks();
     if (vm != g.owner) {
         owner_release(now);
@@ -583,6 +586,12 @@ static void dma_claim(u32 chan)
 
 static struct vpicd_irq_descriptor vid;
 
+/* The IRQ is claimed when a DOS program first touches the card, not at
+ * Device_Init: a sound card's own driver loads after the static VxDs and
+ * virtualizes its IRQ, often without sharing. Claimed first, W98SB's shared
+ * virtual IRQ makes that driver fail (the real card goes silent); claimed
+ * later, W98SB shares with a driver that shares and otherwise uses
+ * Simulate_Int, leaving the IRQ to the card (docs/design.md section 5). */
 static void irq_claim(void)
 {
     g.irq_mode = 2;
@@ -598,9 +607,10 @@ static void irq_claim(void)
         vid.hw_int_ref = 0;
         g.irq_handle = vpicd_virtualize_irq(&vid);
         if (g.irq_handle) g.irq_mode = 1;
-        else sbh_log("init: VPICD_Virtualize_IRQ(%u, can share) failed", g.irq);
+        else sbh_log("irq: VPICD_Virtualize_IRQ(%u, can share) refused: another driver owns it", g.irq);
     }
-    sbh_log("init: IRQ %u by %s", g.irq, g.irq_mode == 1 ? "VPICD virtual IRQ (shared)" : "Simulate_Int");
+    sbh_log("irq: IRQ %u by %s", g.irq, g.irq_mode == 1 ? "VPICD virtual IRQ (shared)" : "Simulate_Int");
+    if (g_shm) g_shm->irq_mode = g.irq_mode;
 }
 
 static u32 shm_alloc(void)
@@ -648,8 +658,7 @@ static u32 device_init(void)
     n += trap_range(g.mpu, 2);
     dma_claim(g.dma);
     dma_claim(g.hdma);
-    irq_claim();
-    g_shm->irq_mode = g.irq_mode;
+    g.irq_mode = 0;                     /* claimed at the first DOS access (irq_claim) */
     g.ready = 1;
     sbh_log("init: %u of 22 ports trapped, DMA handles %x %x, shared memory at %x", n, g.ch[g.dma].handle,
             g.ch[g.hdma & 7].handle, (u32)g_shm);

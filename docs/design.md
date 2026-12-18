@@ -73,9 +73,11 @@ There are three parts, each with its own toolchain:
 | `W98SBH.EXE` | `win98/helper/` | MinGW (`i686-w64-mingw32-gcc`), no CRT | System VM, Win32 |
 | tests | `win98/tests/`, `tests/vm/`, `tools/qemu/` | gcc, Open Watcom (DOS programs) | the host, the test VM |
 
-The VxD is **static** (`device=` in SYSTEM.INI `[386Enh]`) for two
-reasons: `Install_IO_Handler` exists only during initialisation, and the
-DMA channels and the IRQ have to be claimed before a DOS VM exists.
+The VxD is **static** (`device=` in SYSTEM.INI `[386Enh]`): it traps the
+ports and claims the DMA channels during initialisation, before a DOS VM
+exists. That is the simple way, not the only one. Windows 95 and later
+also accept `Install_IO_Handler` after initialisation, and the IRQ is
+claimed only when a DOS program first uses the card (section 5).
 
 The Sound Blaster itself (`sbcore.c`) is portable C with a fixed
 interface to its environment (`sbcore.h`: `sbh_dma_read`, `sbh_irq`,
@@ -324,13 +326,25 @@ implemented and verified in the VM:
    the game masked is delivered anyway), and the game's EOI goes to a
    virtual PIC that has nothing in service (harmless in the tests).
 
-`IrqMode=` in SYSTEM.INI forces one (1 or 2). 0, the default, tries 1 and
-falls back to 2. Mode 2 delivers the interrupt in 0.05 ms instead of about
+**When the IRQ is claimed.** Not at `Device_Init`, but when a DOS program
+first touches the card's ports. A sound card's own driver loads after the
+static VxDs and virtualizes its IRQ, often without sharing. If W98SB had
+claimed that IRQ first, VPICD would refuse the driver and the real card
+would go silent, while the emulated SB passed every test. Claimed late,
+W98SB shares the IRQ with a driver that shares and otherwise falls back to
+mode 2, so the real card always keeps its IRQ. Measured in the VM with
+Windows' SB16 driver (a VxD, IRQ 5, not shared) and W98SB at 240h on IRQ
+5: claimed at `Device_Init`, the SB16 driver failed. Claimed late, W98SB
+ran in mode 2 and both played at the same time.
+
+`IrqMode=` in SYSTEM.INI picks the mode (1 or 2). 0, the default, tries 1
+and falls back to 2. So does 1, because the IRQ cannot be taken from
+another driver. Mode 2 delivers the interrupt in 0.05 ms instead of about
 12 ms (section 8), but on a real PC it crashed Duke Nukem 3D once and left
 Doom and Comanche 3 silent, so 0 stays the default. The VxD's log names
-the mode in use (`init: IRQ 5 by VPICD virtual IRQ (shared)`). An SB IRQ
-that a real device also raises still works in either mode, but it is
-better to choose an SB IRQ the real sound card does not use.
+the mode in use (`irq: IRQ 5 by VPICD virtual IRQ (shared)`). An SB IRQ
+that a real device also raises works in either mode and leaves the device
+alone, but a free SB IRQ gets mode 1, the one tested with the most games.
 
 The interrupt status (mixer 82h) and the acknowledge ports (22Eh, 22Fh) are
 the core's. Acknowledging drops the request (mode 1).
@@ -476,6 +490,8 @@ This is how Windows 98 SE behaves, as we saw it in the VM:
   shared memory in the shared arena are all granted at `Device_Init` with
   `Undefined_Init_Order` (VDMAD's own init order is later, its services
   work before).
+- An IRQ claimed at `Device_Init` is taken before the sound card's driver
+  loads: Windows' SB16 driver on the same IRQ then fails (section 5).
 
 ## 10. Decisions
 
@@ -495,4 +511,5 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **`IrqMode=0` stays the default** (VPICD's shared virtual IRQ, Simulate_Int only as the fallback). | Mode 2 delivers the interrupt sooner but crashed Duke Nukem 3D once and left Doom and Comanche 3 silent. The sound is not affected by mode 1's delay (section 5). |
 | **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
 | **The helper closes its sound devices when idle** (`/IDLE`, 3 s, MIDI 30 s). | With the stream always open, a hung Windows left the card looping its last buffer as noise for hours (section 4). |
+| **The IRQ is claimed when a DOS program first uses the card**, not at `Device_Init`. | Claimed early, it made a sound card driver on the same IRQ fail. Claimed late, the real card keeps its IRQ and W98SB shares it or falls back to mode 2 (section 5). |
 | **No game port emulation.** | DOS games in a DOS box reach the joystick through Windows' own joystick support. |
