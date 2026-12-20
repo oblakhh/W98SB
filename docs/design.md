@@ -77,10 +77,13 @@ The VxD is **static**: Windows loads it at the start, from the registry
 value `StaticVxD` under `HKLM\System\CurrentControlSet\Services\VxD\W98SB`
 (what the installer writes), or from a `device=` line in SYSTEM.INI's
 `[386Enh]`. It traps the ports and claims the DMA channels during
-initialisation, before a DOS VM exists. W98SB has no registered device
-ID, so VMM loads it once for each of the two. The copy whose DDB
-`Get_DDB` does not return by name fails its `Device_Init` before it
-claims anything, and VMM removes it.
+initialisation, before a DOS VM exists. That is the simple way, not the
+only one: Windows 95 and later also accept `Install_IO_Handler` after
+initialisation. The IRQ is claimed later, when a DOS program first uses
+the card (section 5). W98SB has no registered device ID, so VMM loads it
+once for each of the two, the registry value and the `device=` line. The
+copy whose DDB `Get_DDB` does not return by name fails its `Device_Init`
+before it claims anything, and VMM removes it.
 
 Device Manager lists W98SB as a root device the installer writes into
 the registry (`Enum\Root\W98SB\0000`, class `MEDIA`). The device loads
@@ -92,9 +95,7 @@ under `Config\<CurrentConfig>\Enum\`, `CurrentConfig` from
 `IDConfigDB`), it fails its `Device_Init` and stays off. Windows asks
 for the restart after either change. A VxD loaded by the device itself,
 the way a sound card's driver is, would switch on and off without one,
-but it costs more (open-points.md). That is the simple way, not the only one. Windows 95 and later
-also accept `Install_IO_Handler` after initialisation, and the IRQ is
-claimed only when a DOS program first uses the card (section 5).
+but it costs more (open-points.md).
 
 The Sound Blaster itself (`sbcore.c`) is portable C with a fixed
 interface to its environment (`sbcore.h`: `sbh_dma_read`, `sbh_irq`,
@@ -137,8 +138,10 @@ parentheses after vmd is the service's decimal number in that header.
 | --- | --- | --- | --- | --- |
 | `Get_Cur_VM_Handle` | 0001h | -> EBX | RBIL, vmd | |
 | `Get_Sys_VM_Handle` | 0003h | -> EBX | RBIL, vmd, VM | I/O from the System VM is passed through |
+| `Call_When_VM_Returns` | 000Dh | EAX time-out in ms, EDX ref, ESI callback, in the current VM (EBX, EBP client registers). Callback: EBX VM, EDX ref, EBP client registers, carry set on the time-out. It hooks the VM where it is now | ddk95, VM (section 9) | Simulate_Int mode: the handler's IRET |
 | `Call_Priority_VM_Event` | 0014h | EAX boost, EBX VM, ECX flags, EDX ref, ESI callback, EDI time-out -> ESI handle. Callback: EBX VM, EDX ref, EBP client registers | RBIL, vmd (20), ddk31, doslib (flags), VM | the interrupt in Simulate_Int mode |
 | `Cancel_Priority_VM_Event` | 0015h | ESI handle | RBIL, vmd, ddk31 | owner released |
+| `Adjust_Exec_Priority` | 001Eh | EAX boost (signed), EBX VM | VM (section 9) | Simulate_Int mode: the boost given back at the handler's IRET |
 | `Set_Global_Time_Out` | 003Ch | EAX ms, EDX ref, ESI callback -> ESI handle | RBIL, vmd, ddk31, VM | the 1 ms tick while a transfer runs |
 | `Cancel_Time_Out` | 003Eh | ESI handle | RBIL, vmd | |
 | `Get_System_Time` | 003Fh | -> EAX ms | RBIL, vmd | log, statistics |
@@ -148,18 +151,25 @@ parentheses after vmd is the service's decimal number in that header.
 | `Install_IO_Handler` | 0096h | ESI callback, EDX port. Carry: taken. Callback: EAX data, EBX VM, ECX type, EDX port, EBP client registers -> EAX. Windows 95: also after initialisation (ddk95) | RBIL, vmd (150), ddk31, ddk95, doslib (types), VM | the port traps |
 | `Remove_IO_Handler` | 0116h | EDX port. Carry: none installed | RBIL, vmd (278), ddk95 (S31F8), VM | VDMAD's handlers of our channels' address and count ports |
 | `Get_Profile_Decimal_Int` / `Hex_Int` | 00ABh / 00AFh | EAX default, ESI section, EDI key -> EAX | RBIL, vmd (171, 175), ddk31, VM | SYSTEM.INI `[W98SB]` |
+| `Get_DDB` | 0146h | EAX device ID (0: by name), EDI the 8-character name padded with blanks -> ECX the first DDB of that name, 0: none | VM (section 9) | a second copy of W98SB unloads |
+| `_RegOpenKey` / `_RegCloseKey` / `_RegQueryValueEx` | 0148h / 0149h / 0151h | C: Win32's arguments -> 0 or an error code. During initialisation only `HKEY_LOCAL_MACHINE` and `HKEY_DYN_DATA` are there | ddk95, VM (section 9) | the Device Manager entry: gone or disabled |
 | `_PageReserve` | 011Dh | C: `PR_SHARED`, pages, flags -> address | RBIL, vmd (285, flags), VM | the shared memory |
 | `_PageCommit` | 011Eh | C: page, pages, `PD_FIXEDZERO`, 0, `PC_FIXED\|PC_WRITEABLE\|PC_USER` | RBIL, vmd (286, flags, its `vxd_halloc.c` uses the same pair), VM | the shared memory |
 
 Constants:
 
 - I/O types `Byte_Input` 0, `Byte_Output` 4 (doslib).
-- `PEF_Wait_For_STI` 1, `PEF_Wait_Not_Crit` 2, `PEF_Always_Sched` 8
-  (doslib: bits 0, 1, 3).
+- `PEF_Wait_For_STI` 1, `PEF_Wait_Not_Crit` 2, `PEF_Dont_Unboost` 4,
+  `PEF_Always_Sched` 8, `PEF_Time_Out` 10h (doslib: bits 0 to 4).
+  `PEF_Wait_In_PM` 80h is from no source we have. The counters confirm
+  it in the VM and on a real PC (section 9), and the event checks the
+  VM's mode itself.
 - `Time_Critical_Boost` 00400000h (doslib: bit 22).
-- Control messages `Device_Init` 1, `System_Exit` 5, `VM_Not_Executeable`
-  0Bh, `W32_DeviceIoControl` 23h (vmd).
-- The VM control block's `CB_High_Linear` at offset 4 (vmd `VMCB_t`).
+- Control messages `Device_Init` 1, `Init_Complete` 2, `System_Exit` 5,
+  `VM_Not_Executeable` 0Bh, `W32_DeviceIoControl` 23h (vmd).
+- The VM control block's `CB_VM_Status` at offset 0 with `VMStat_PM_Exec`
+  20h and `VMStat_PM_App` 40h (doslib: bits 5 and 6), and
+  `CB_High_Linear` at offset 4 (vmd `VMCB_t`).
 
 ### VPICD (device 0003h)
 
@@ -169,6 +179,7 @@ Constants:
 | `VPICD_Set_Int_Request` | 0002h | EAX handle, EBX VM | RBIL, vmd, ddk31, VM | block end |
 | `VPICD_Clear_Int_Request` | 0003h | EAX handle, EBX VM | RBIL, vmd, ddk31, VM | acknowledge, and at the start of the simulated interrupt |
 | `VPICD_Get_Complete_Status` | 0005h | EAX handle, EBX VM -> ECX | RBIL, vmd, ddk31 | log only |
+| `VPICD_Get_IRQ_Complete_Status` | 000Bh | EAX IRQ, EBX VM -> ECX. 02h: in service in the VM's virtual PIC, 10h: masked there | VM | the interrupt counters in Simulate_Int mode |
 | `VPICD_Convert_IRQ_To_Int` | 000Dh | EAX IRQ, EBX VM -> EAX vector | RBIL, vmd, ddk31, VM (IRQ 5 -> 0Dh) | Simulate_Int mode |
 
 `VPICD_IRQ_Descriptor` (IRQ, options, five procedure addresses, IRET
@@ -330,10 +341,12 @@ ahead to the newest data. Neither side locks or waits.
   the helper decides at once, before it fills the queue again: what the
   FIFO holds beyond that refill, and how far the newest register write
   will land ahead of the cursor after it, are the delays. So the refill
-  already plays the present. Up to 10 ms over the target stay. Up to 70 ms are drained 2 % faster: the FIFO is read 2 % faster
-  with linear interpolation (a third of a semitone, for a few seconds,
-  hardly noticeable in effects and speech), the FM cursor moves 5 ms ahead per 250 ms without dropping
-  samples (only the register writes in between come together). More than
+  already plays the present. Up to 10 ms over the target stay. Up to
+  70 ms are drained 2 % faster: the FIFO is read 2 % faster with linear
+  interpolation (a third of a semitone, for a few seconds, hardly
+  noticeable in effects and speech), the FM cursor moves 5 ms ahead per
+  250 ms without dropping samples (only the register writes in between
+  come together). More than
   70 ms goes at once: the FIFO drops it, the FM cursor jumps. Digital sound
   and FM follow the same rule with the same numbers, so neither moves
   against the other. The helper's `/LOG` shows both delays.
@@ -350,7 +363,7 @@ virtual interrupt of a DOS VM does not need the physical line at all.
 The only question is how to tell VPICD. W98SB uses the first of these
 two mechanisms. The second is an experiment, used only with `IrqMode=2`:
 
-1. **Shared virtual IRQ** (`irq_mode` 1, preferred):
+1. **Shared virtual IRQ** (`irq_mode` 1, the one in use):
    `VPICD_Virtualize_IRQ` with `VPICD_OPT_CAN_SHARE`. VPICD then keeps the
    VM's view of that IRQ consistent: the request waits while the VM has
    interrupts off, has the IRQ masked in its virtual PIC, or has a higher
@@ -393,11 +406,12 @@ two mechanisms. The second is an experiment, used only with `IrqMode=2`:
    time, so a wrong flag value could only cost time, never a delivery in
    V86 mode. A real-mode program gets the interrupt at once, as before.
    `PmWait=` (hex, default 90) sets those flags, 0 leaves the waiting to
-   the time-out. What is still not honoured: the VM's virtual mask for that IRQ (an interrupt
-   the game masked is delivered anyway), and the VM's virtual PIC, which
-   only VPICD keeps. It never shows the IRQ in service, so the game's EOI
-   ends nothing, and a handler that reads the in-service register ignores
-   the interrupt. DMX (Doom) does that on IRQ 7, where it must tell a
+   the time-out. What is still not honoured: the VM's virtual mask for
+   that IRQ (an interrupt the game masked is delivered anyway), and the
+   VM's virtual PIC, which only VPICD keeps. It never shows the IRQ in
+   service, so the game's EOI ends nothing, and a handler that reads the
+   in-service register ignores the interrupt. DMX (Doom) does that on
+   IRQ 7, where it must tell a
    spurious interrupt from a real one: on IRQ 7 in mode 2 Doom's handler
    returns without serving the card, the DMA loops over a block nobody
    refills, and you hear a growing click instead of the effects. VPICD
@@ -429,8 +443,8 @@ interrupts on IRQ 7, Doom still crackles lightly on IRQ 5 (18 late
 acknowledgements in a session where mode 1 had none audible), and Doom II
 under FastDoom crashed in it with loud, high-pitched noise. A clear "the
 IRQ is taken" lets the user choose a free IRQ instead (section 10). Mode 2
-as it was in 0.5.0
-(`Simulate_Int` alone) crashed Duke Nukem 3D once on a real PC and left
+as it was in 0.5.0 (`Simulate_Int` alone) crashed Duke Nukem 3D once on a
+real PC and left
 Doom and Comanche 3 silent. In the VM it crashed Duke within seconds,
 every run, with DOS/4GW's "transfer stack overflow on interrupt 0Dh": the
 handler was interrupted again and again. With the in-service state and
@@ -552,9 +566,10 @@ The helper's command line is `W98SBH [/WAV file] [/LOG file] [/NODEV]
 [/Q ms] [/P ms] [/M ms] [/V dB] [/IDLE ms]`: record the mix to a WAV file,
 save the VxD's log and the statistics on exit, do not open a sound device
 (the clock then plays the queue as a card would: a pause of the helper
-longer than the queue loses that time, as with a card), how much sound to keep queued in waveOut, how long digital sound waits
-before the mix (5 to 300, default 30), the MIDI delay, the make-up gain, how long
-the devices stay open without sound (0: always). `W98SBH /STOP`
+longer than the queue loses that time, as with a card), how much sound
+to keep queued in waveOut, how long digital sound waits before the mix
+(5 to 300, default 30), the MIDI delay, the make-up gain, how long the
+devices stay open without sound (0: always). `W98SBH /STOP`
 ends the running instance, `/ZERO` and `/DUMP file` reset and report the
 profiling counters. Recording with `/WAV` is for tests, because the file
 writes disturb the timing of the DOS box.
@@ -574,7 +589,8 @@ profiling counters (section 7).
 - **Interrupt delivery** in the same scene: with `IrqMode` 1 the game's
   handler starts 11.6 ms after the request on average, which is one block
   period at 85 interrupts per second (11.8 ms). With `IrqMode` 2 it
-  starts after 0.05 ms. The sound is the same in both.
+  starts after 0.05 ms. Duke Nukem 3D sounds the same in both. Other
+  games do not (section 5).
 - **Block length** in Duke Nukem 3D at 44 kHz, 16-bit stereo: 1024 bytes,
   5.8 ms.
 - **The 1 ms time-out** comes 10 to 53 ms late at worst in game sessions
@@ -684,7 +700,6 @@ This is how Windows 98 SE behaves, as we saw it in the VM:
   sound. With it, as many blocks as in mode 1. Measured in the VM with
   Duke's demo loop, the box killed after 90 s, then SBTEST in a new box
   (PASS every time).
-
 - Device Manager writes `CSConfigFlags=1` under
   `Config\0001\Enum\ROOT\<device>\0000` for "Disable in this hardware
   profile" and deletes the `Enum` key and the driver key for Remove,
@@ -700,7 +715,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | --- | --- |
 | **A VxD of our own** for Windows 98 DOS prompts. | A VxD owns the ports, DMA and IRQ virtualisation of every DOS VM, so games run from the desktop with any sound card Windows has a driver for. Emulators for pure DOS need a memory manager Windows 98 cannot start on (section 1). |
 | **A Device Manager entry with no resources, honoured at the next start** (Disable, Remove). | It shows the user what is installed and gives a familiar off switch. Resources would show the shared IRQ as a conflict. A VxD loaded by the entry itself would need its settings from the registry, another moment than `Init_Complete` for the DMA ports, and clean unloading (open-points.md). |
-| **A static VxD**, loaded at Windows' start from the registry (`StaticVxD`). A `device=` line still works, and a second copy unloads itself. | The ports, the DMA channels and the IRQ have to be claimed during initialisation, before a DOS VM exists (section 2). |
+| **A static VxD**, loaded at Windows' start from the registry (`StaticVxD`). A `device=` line still works, and a second copy unloads itself. | The ports and the DMA channels are claimed during initialisation, before a DOS VM exists (section 2). The IRQ is claimed later (the row on the IRQ below). |
 | **A Win32 helper plays the sound.** The VxD leaves the real card alone. | The output goes through Windows' own drivers like any program's. The emulation's timing depends on the PC's timer only, not on the helper (section 4). |
 | **waveOut, not DirectSound.** | No focus rules (a full-screen DOS box has the focus, not the helper), and every driver offers it. |
 | **Nuked OPL3 for FM**, compiled into the helper unmodified (LGPL 2.1 or later). | An exact OPL3 emulation. The helper's source is public, as the LGPL asks. |

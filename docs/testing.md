@@ -164,7 +164,8 @@ The VxD's statistics count blocks and OPL writes.
 
 This is seven boots of one disk. Every step is checked on the disk with
 mtools and with `REGEDIT /E` exports of the Run key, the uninstall key,
-the VxD's key and the Device Manager entry's keys (`resN/` per boot). It exits 0 when every check passes:
+the VxD's key and the Device Manager entry's keys (`resN/` per boot). It
+exits 0 when every check passes:
 
 1. Install W98SB 0.5.0's INF (taken from git, it writes a `device=`
    line), then this one twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
@@ -175,9 +176,10 @@ the VxD's key and the Device Manager entry's keys (`resN/` per boot). It exits 0
    once, the last `SET BLASTER` line the INF's, the Run value, the
    uninstall entry and the Device Manager entry (class `MEDIA`, named in
    the VxD's key, `DevLoader` `*CONFIGMG`).
-2. Without `vmtest`'s device line: `W98SB.VXD 0.5.0` in the VxD's log,
-   loaded from the registry and only once. The kit's `TEST\SBHTEST.BAT /NOPAUSE` passes
-   six times with `BLASTER from the environment` (`AUTOEXEC.BAT`). The
+2. Without `vmtest`'s device line: `W98SB.VXD <version>` in the VxD's
+   log, loaded from the registry and only once. The kit's
+   `TEST\SBHTEST.BAT /NOPAUSE` passes six times with `BLASTER from the
+   environment` (`AUTOEXEC.BAT`). The
    helper started from the Run key (its log, written at `/STOP`). Config
    Manager runs the entry with no problem (`HKEY_DYN_DATA`). Then
    `CSConfigFlags=1` is imported, as Device Manager's Disable writes it.
@@ -215,11 +217,11 @@ driver, and the kit (`make kit`) copied over. Install, check and set it
 up the way a user does ([INSTALL.md](../INSTALL.md)): the kit's
 `TEST\SBHTEST.BAT` (six PASS lines, six beeps), then games by ear. Write
 what each game needs into [compat.md](compat.md). For numbers, use the
-helper's `/LOG` (stop it with `/STOP` first. Its `vxd: interrupts` line
-shows how quickly interrupts were delivered and acknowledged, the line
-after it how mode 2 delivered them, [design.md](design.md) section 7) and the profiling counters:
-`W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file` ([design.md](design.md)
-section 7).
+helper's `/LOG` (stop the helper with `/STOP` first). Its `vxd:
+interrupts` line shows how quickly interrupts were delivered and
+acknowledged, the line after it how mode 2 delivered them. The profiling
+counters give the costs: `W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file`.
+Both are described in [design.md](design.md) section 7.
 
 ## Test-bed facts
 

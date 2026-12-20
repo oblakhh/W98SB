@@ -43,17 +43,26 @@ sed '/^<!-- kit-end/,$d' README.md \
 txt INSTALL.md                        INSTALL.TXT
 txt RELEASE-NOTES.md                  RELNOTES.TXT
 txt LICENSE                           LICENSE.TXT
+# the copyright notices exactly as in Nuked OPL3's own files, never typed by hand
+NUKED_COPYRIGHT=$(grep -h '^ \* Copyright (C)' win98/helper/nuked/opl3.c win98/helper/nuked/opl3.h | sed 's/^ \* //' | sort -u)
+[ -n "$NUKED_COPYRIGHT" ] || { echo "kit.sh: no copyright notice found in win98/helper/nuked" >&2; exit 1; }
 { cat <<EOF
 Nuked OPL3, the OPL3 emulation inside W98SBH.EXE
 ================================================
 
 W98SBH.EXE contains Nuked OPL3 by Nuke.YKT (opl3.c and opl3.h), unmodified,
 under the GNU Lesser General Public License 2.1 or later; its text follows.
+
+Copyright notices of Nuked OPL3, as in its source files:
+$NUKED_COPYRIGHT
+
 Version and origin: $(sed -n '1,3p' win98/helper/nuked/README.md | tr '\n' ' ' | sed 's/`//g; s/ *$//')
 
 The complete source of W98SBH.EXE, Nuked OPL3 included, is W98SB's source
-archive (w98sb-$LABEL-source.tar.gz on the project's release page) and its
-public repository; W98SB's own part is under the MIT license (LICENSE.TXT).
+archive w98sb-$LABEL-source.tar.gz, published next to this kit on the
+project's release page, https://github.com/oblakhh/W98SB/releases, and
+its public repository, https://github.com/oblakhh/W98SB. W98SB's own part
+is under the MIT license (LICENSE.TXT).
 You may change Nuked OPL3 and build W98SBH.EXE again from that source
 (docs/build.md in it).
 

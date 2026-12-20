@@ -25,8 +25,10 @@ Played by ear in Windows 98 SE DOS boxes on the real PC, the helper with
 | TFX | effects and music | |
 | Wolfenstein 3D | effects and music | real mode |
 
-In mode 2 (the experiment, `IrqMode=2` only) on IRQ 7, Doom and Comanche 3 play no sound effects: Doom only
-clicks, more and more, Comanche 3 stays silent, MIDI music works. They
+The table is for mode 1, the interrupt path W98SB uses. In mode 2 (the
+experiment, `IrqMode=2` only) on IRQ 7, Doom and Comanche 3 play no
+sound effects: Doom only clicks, more and more, Comanche 3 stays silent,
+MIDI music works. They
 check the PIC for a spurious IRQ 7, and in mode 2 the PIC never shows the
 interrupt as theirs ([design.md](design.md) section 5). Duke Nukem 3D
 plays. In mode 1 on IRQ 7 every game in the table plays. Doom plays in
@@ -46,7 +48,7 @@ fallback ([design.md](design.md) sections 5 and 10).
 | `FMTEST` | the VM | OPL3 at 388h, 220h and 228h, MPU-401 at 330h |
 | Duke Nukem 3D's demo loop | the VM, with and without Windows' SB16 driver | effects and FM music for 75 s |
 | `FMTEST /R` (Adlib Tracker II's detection) | the VM | OPL3 at 388h and 220h |
-| Adlib Tracker II 2.3.58 (G3, DOS) | the VM | finds the OPL3 and starts. Reported not to find it in VMware: see the note below |
+| Adlib Tracker II 2.3.58 (G3, DOS) | the real PC, and the VM | the real PC: finds the OPL3 and plays FM music. The VM: finds the OPL3 and starts. Reported not to find it in VMware: see the note below |
 
 Adlib Tracker II waits for the VGA's vertical retrace instead of a clock
 while it checks the OPL's timer. A VM, and a windowed DOS box, fake the

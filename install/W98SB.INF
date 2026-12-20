@@ -94,6 +94,7 @@ system.ini,W98SB,"Verbose=*",
 system.ini,W98SB,"Prof=*",
 system.ini,W98SB,"EvFlags=*",
 system.ini,W98SB,"EvBoost=*",
+system.ini,W98SB,"PmWait=*",
 ; the helper is running and its file in use: WININIT deletes it at the next start
 wininit.ini,rename,,"NUL=%30%\W98SB\W98SBH.EXE"
 
@@ -133,6 +134,6 @@ UnSet=BLASTER
 
 [Strings]
 Provider="W98SB"
-Product="W98SB 0.5.0 (Sound Blaster 16 for DOS boxes)"
+Product="W98SB 0.6.0 (Sound Blaster 16 for DOS boxes)"
 Disk="W98SB installation folder"
-Device="W98SB Sound Blaster 16 for DOS boxes"
+Device="Sound Blaster 16 Emulation (W98SB)"

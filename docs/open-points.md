@@ -29,10 +29,10 @@ row in [design.md](design.md) section 10 as well.
 - **Why VPICD's delivery waits about one block period.** With
   `IrqMode` 1 the game's handler starts 11.6 ms after the request on
   average (Duke Nukem 3D at 22 kHz, 85 interrupts per second, on a real
-  PC, profiling counters). With Simulate_Int it was 0.05 ms (0.5.0's mode 2). We suspect
-  the DOS VM's next time slice. The sound is not affected. A measurement
-  of where the time goes (VPICD's procedures, the scheduler) would
-  settle it.
+  PC, profiling counters). With `Simulate_Int` alone it is 0.05 ms. We
+  suspect the DOS VM's next time slice. The sound is not affected. A
+  measurement of where the time goes (VPICD's procedures, the scheduler)
+  would settle it.
 - **VMM time-outs held up.** The 1 ms time-out came up to 208 ms late in
   one long Duke Nukem 3D session on a real PC (10 to 53 ms in others).
   A `Set_Async_Time_Out` beside it would tell blocked event dispatch from
@@ -48,9 +48,8 @@ row in [design.md](design.md) section 10 as well.
   It is no longer used unless asked for (design.md section 10). On the
   real PC Doom still crackles lightly in it, and Doom II under FastDoom
   crashed with loud, high-pitched noise (no log: the PC had to be
-  restarted). Duke Nukem 3D's DOS box
-  ended with "illegal operation" in mode 2 in 1 of 9 VM runs on IRQ 5
-  and 4 of 6 on IRQ 7. Since a DOS/4GW game's interrupt waits for
+  restarted). Duke Nukem 3D's DOS box ended with "illegal operation" in
+  mode 2 in 1 of 9 VM runs on IRQ 5 and 4 of 6 on IRQ 7. Since a DOS/4GW game's interrupt waits for
   protected mode (design.md section 5), 0 of 3 runs on IRQ 7 crashed,
   against 1 of 3 without it: too few runs to call it solved. Once, Doom
   stopped with a general protection fault in DMX's start-up on IRQ 7 with
@@ -58,10 +57,10 @@ row in [design.md](design.md) section 10 as well.
   `PEF_Wait_In_PM` (not seen in 3 later runs, nor without the change).
   `PEF_Wait_In_PM` = 80h is not from a source we have, but the counters
   confirm it in the VM and on the real PC, the event checks the mode
-  itself anyway, and `PmWait=0` switches it off. Mode 2 also ignores the game's
-  mask for the IRQ and never shows it in service in the virtual PIC, so
-  Doom and Comanche 3 ignore its interrupts on IRQ 7 (design.md section
-  5). Only VPICD keeps that state, for the IRQ's owner. A way to show the
+  itself anyway, and `PmWait=0` switches it off. Mode 2 also ignores the
+  game's mask for the IRQ and never shows it in service in the virtual
+  PIC, so Doom and Comanche 3 ignore its interrupts on IRQ 7 (design.md
+  section 5). Only VPICD keeps that state, for the IRQ's owner. A way to show the
   interrupt in service while another driver owns the IRQ is not known.
   Whether Comanche 3 plays in mode 2 on another IRQ is untested.
 - **The light crackle left in Doom in mode 2.** Since the interrupt
@@ -103,9 +102,9 @@ row in [design.md](design.md) section 10 as well.
   boost above would shorten such gaps. The helper's `/LOG` shows how often
   it caught up and by how much, and a real PC's numbers would tell
   whether it matters there.
-- **Frame pacing in mode 1 on a real PC.** On the test PC (Core i3,
-  Audigy, `Irq=7`) Duke Nukem 3D stuttered visibly with `IrqMode` 1 and ran
-  more evenly with mode 2. Our suspects: VPICD's delivery waits about one
+- **Frame pacing in mode 1 on a real PC.** On a real PC (Core i3, a PCI
+  sound card, `Irq=7`) Duke Nukem 3D stuttered visibly in mode 1 and ran
+  more evenly in mode 2 as it was in 0.5.0. Our suspects: VPICD's delivery waits about one
   block for the DOS VM's next time slice (above), the helper's 5 ms loop
   and Nuked OPL3 taking time slices from the game (Windows' default
   `MinTimeSlice` is 20 ms), and the game's PIF (idle sensitivity). Frame
@@ -119,9 +118,14 @@ row in [design.md](design.md) section 10 as well.
   their defaults and adds another `SET BLASTER` line to `C:\AUTOEXEC.BAT`.
   setupx applies `UnSet` after `CmdAdd`, so the INF cannot remove the
   earlier line first ([build.md](build.md) "The installer and the kit").
-  An update path that keeps the user's settings would settle it (for
-  example a second INF section that only copies the files), or a
-  documented "remove first".
+  setupx has no "add only if missing" for INI entries either (measured
+  in the VM: a plain add and flag 2 overwrite an existing value, flag 3
+  adds a second line, the old entry `"Key=*"` with flag 2 keeps an
+  existing value but adds no missing one). The plan for a next version:
+  the INF writes no `[W98SB]` keys at all (the driver has the same
+  defaults built in), and W98SB puts `BLASTER` into the environment the
+  DOS boxes inherit, built from its own settings, so the INF no longer
+  touches `C:\AUTOEXEC.BAT` and `BLASTER` always matches `[W98SB]`.
 - **W98SB loaded by its Device Manager entry.** Today the entry only
   switches the static VxD off at the next start. Loaded by the entry, the
   way a sound card's VxD is loaded (`DevLoader`), W98SB could be switched

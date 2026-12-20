@@ -3,14 +3,15 @@
 `W98SB.VXD` is the static Windows 98 VxD, the environment of the SB16
 core (`win98/core/`) inside Windows 98. It traps the Sound Blaster's, the
 OPL's and the MPU-401's ports in every DOS VM, takes the two DMA channels
-from VDMAD, raises the virtual IRQ through VPICD (or `Simulate_Int`),
+from VDMAD, raises the virtual IRQ through VPICD (or, as an experiment,
+by `Simulate_Int`),
 advances transfers from a 1 ms time-out and hands sound data to the
 helper through shared memory. How and why is explained in
 [docs/design.md](../../docs/design.md) sections 2 to 7.
 
 | File | What |
 | --- | --- |
-| `main.c` | the DDB and control procedure, `Device_Init` (the `[W98SB]` settings, the traps, the DMA channels, the IRQ, the shared memory), `Init_Complete` (the DMA address and count ports), the I/O trap, the DMA channel model, the interrupt in both modes, the time-out, the profiling counters, `W32_DeviceIoControl` for the helper |
+| `main.c` | the DDB and control procedure, `Device_Init` (the `[W98SB]` settings, the Device Manager entry, the traps, the DMA channels, the shared memory), `Init_Complete` (the DMA address and count ports), the I/O trap, the IRQ claimed at the first DOS access, the DMA channel model, the interrupt in both modes, the time-out, the profiling counters, `W32_DeviceIoControl` for the helper |
 | `vmm.h` | the VMM, VPICD, VDMAD and VTD services used (`#pragma aux` dynalinks), constants and structures. Each number's source is in design.md section 3 |
 | `vmm.c` | the C-convention services as naked jumps |
 | `log.c` | the log: QEMU's debug console (port E9h, only when it reads back E9h) and the log ring in the shared memory |
@@ -36,6 +37,7 @@ Windows loads it from the registry: the installer writes
 same, and with both it still loads once. Its settings are the
 `[W98SB]` keys described in the root `README.md` under "Settings". It is
 a static VxD, so it loads when Windows starts and not later.
-`tools/qemu/vmtest.sh` and `insttest.sh` test it in the test VM ([docs/testing.md](../../docs/testing.md)).
+`tools/qemu/vmtest.sh` and `insttest.sh` test it in the test VM
+([docs/testing.md](../../docs/testing.md)).
 Its log is in the helper's `/LOG` file and, in the VM, on QEMU's debug
 console.
