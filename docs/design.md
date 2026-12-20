@@ -292,8 +292,9 @@ ahead to the newest data. Neither side locks or waits.
   covers late input: the VxD writes PCM on its 1 ms time-out, which on a
   real PC came up to 53 ms late in game sessions. A later one makes a
   short gap instead of delaying all the sound for the rest of the session.
-- OPL writes drive a software OPL3 (Nuked OPL3, LGPL 2.1 or later,
-  compiled into the helper) 20 ms after their time stamps.
+- OPL writes drive a software OPL3 (Nuked OPL3 in its faster version
+  Nuked-OPL3-fast, LGPL 2.1 or later, compiled into the helper) 20 ms
+  after their time stamps.
 - MIDI bytes wait in a queue and are assembled into messages for
   `midiOut` (Windows' default MIDI output) 40 ms after their time stamps
   (`/M ms`).
@@ -597,6 +598,13 @@ profiling counters (section 7).
   on a real PC, up to 208 ms in one long session.
 - **The helper's loop** under a full-screen game on a real PC runs within
   10 ms in 97 to 99 % of its rounds, with a few pauses of 80 to 250 ms.
+- **FM** in the VM, 30 s of output at 44.1 kHz, best of five runs:
+  Nuked-OPL3-fast (`-O3`) takes 0.52 s for nine busy voices and 0.56 s for
+  18, Nuked OPL3 1.8 (`-O2`, at 765ec962) 1.26 s and 1.54 s. The output is
+  bit-identical, also for random register values with 4-operator pairs
+  switched on and off. It differs only when a program also switches the
+  OPL3 mode bit while such pairs are on (`win98/helper/nuked/README.md`).
+  On the slow CPUs where it matters most it is not measured.
 - **MIDI** with the 40 ms delay on a real PC: 94 to 97 % of the bytes
   leave within 5 ms of their due time. Sent as read, the music's rhythm
   follows the helper's scheduling pauses.
@@ -718,7 +726,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **A static VxD**, loaded at Windows' start from the registry (`StaticVxD`). A `device=` line still works, and a second copy unloads itself. | The ports and the DMA channels are claimed during initialisation, before a DOS VM exists (section 2). The IRQ is claimed later (the row on the IRQ below). |
 | **A Win32 helper plays the sound.** The VxD leaves the real card alone. | The output goes through Windows' own drivers like any program's. The emulation's timing depends on the PC's timer only, not on the helper (section 4). |
 | **waveOut, not DirectSound.** | No focus rules (a full-screen DOS box has the focus, not the helper), and every driver offers it. |
-| **Nuked OPL3 for FM**, compiled into the helper unmodified (LGPL 2.1 or later). | An exact OPL3 emulation. The helper's source is public, as the LGPL asks. |
+| **Nuked OPL3 for FM**, as Nuked-OPL3-fast, compiled into the helper unmodified (LGPL 2.1 or later). | An exact OPL3 emulation, in 0.36 to 0.45 of the original's time with the same output (section 8). The helper's source is public, as the LGPL asks. |
 | **The DMA channels' address and count ports are W98SB's**, taken from VDMAD at `Init_Complete`. | VDMAD answers a VM's reads from the physical 8237 or with the value written, and the Apogee Sound System computes its mixing page from the address register (sections 4 and 9). |
 | **Mixer reset with voice and FM at full, a 12 dB make-up gain with a soft limiter** (`/V`). | A game that does not set the mixer at all (Comanche 3) was nearly silent, and games sat about 16 dB below Windows' own sounds (section 8). |
 | **MIDI bytes are sent 40 ms after their time stamp** (`/M`). | Sent as read, the music's rhythm follows the helper's scheduling pauses. With the fixed delay 94 to 97 % of the bytes leave within 5 ms of their due time (section 8). |

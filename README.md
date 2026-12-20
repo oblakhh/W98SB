@@ -323,8 +323,9 @@ W98SB's own code and documents are under the MIT license
 ([LICENSE](LICENSE), `LICENSE.TXT` in the kit), Copyright (c) 2026 W98SB
 contributors.
 
-- `W98SBH.EXE` contains **Nuked OPL3** by Nuke.YKT, unmodified, under
-  the GNU LGPL 2.1 or later ([win98/helper/nuked/](win98/helper/nuked/),
+- `W98SBH.EXE` contains **Nuked-OPL3-fast** by Tony Gies, a faster
+  version of **Nuked OPL3** by Nuke.YKT, unmodified, under the GNU LGPL
+  2.1 or later ([win98/helper/nuked/](win98/helper/nuked/),
   `NUKEDOPL.TXT` in the kit). Its complete source, and the helper's, is
   this repository, https://github.com/oblakhh/W98SB, and the source
   archive on each release's page,
@@ -408,7 +409,9 @@ use and test them.
 W98SB stands on the work of others:
 
 - **Nuked OPL3** by Nuke.YKT, the OPL3 emulation in the helper
-  ([github.com/nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3)).
+  ([github.com/nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3)),
+  in the faster version **Nuked-OPL3-fast** by Tony Gies
+  ([github.com/tgies/Nuked-OPL3-fast](https://github.com/tgies/Nuked-OPL3-fast)).
 - **Open Watcom V2**, which builds the VxD and the DOS programs and ships
   DOS/4GW ([github.com/open-watcom/open-watcom-v2](https://github.com/open-watcom/open-watcom-v2)),
   and **MinGW-w64**, which builds the helper ([mingw-w64.org](https://www.mingw-w64.org/)).

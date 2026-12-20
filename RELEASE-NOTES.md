@@ -40,6 +40,10 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
   the screen's refresh, which is over at once in a DOS window. The
   timers now also run out while a program keeps asking for them. This
   was reported for Adlib Tracker II.
+- **FM music needs less computing power.** The FM chip is now emulated by
+  Nuked-OPL3-fast, a faster version of the same emulation. In our test it
+  took less than half the time, which leaves slower PCs more room for the
+  game.
 
 ### Updating from 0.5.0
 

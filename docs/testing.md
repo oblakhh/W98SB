@@ -128,7 +128,7 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 | the IRQ owned exclusively, mode 2 | the same with `vmtest.sh hog2 ... --ini W98SB:IrqMode=2` | `irq: IRQ 5 by Simulate_Int (IrqMode=2, experimental)`, SBTEST passes |
 | the IRQ owned, shared | the same with `--ini IRQHOG:Share=1` | the shared virtual IRQ beside another owner |
 | a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB logs that IRQ 5 is taken (with `--ini W98SB:IrqMode=2`: `Simulate_Int`, and SBTEST passes on IRQ 5) |
-| FM and MPU-401 | `BAT=tests/vm/fmtest.bat vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
+| FM and MPU-401 | `BAT=tests/vm/fmtest.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
 | Adlib Tracker II's detection | `BAT=tests/vm/at2.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh at2 --retrace precise` (or `dumb`, QEMU's default) | `FMTEST /R` finds the OPL3 at 388h and 220h and prints how many reads of 3DAh the retrace waits took |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |
 | the DSP alone | `BAT=tests/vm/dsp.bat vmtest.sh dsp` | reset, version 4.05 |

@@ -104,6 +104,10 @@ The flags are in the `Makefile`. Here are the reasons.
   plain Windows 98 SE without any run-time DLL.
 - `-march=i686 -mno-sse -mfpmath=387`: no SSE, for the Pentium II-class
   CPUs Windows 98 runs on.
+- `opl3.c` alone is compiled with `-O3`: Nuked-OPL3-fast gains up to 30 %
+  from it, the rest of the helper stays at `-O2`. `-DOPL_FIX_4OP_PITCH=1`
+  goes to both compilations, because it changes the structures in
+  `opl3.h` (`win98/helper/nuked/README.md`).
 - `--disable-dynamicbase,--disable-nxcompat,--no-insert-timestamp`:
   Windows 98's loader knows no ASLR or NX flags, and leaving out the
   time stamp keeps the output reproducible.

@@ -18,7 +18,7 @@ the root `README.md` under "Settings".
 | --- | --- |
 | `w98sbh.c` | the helper |
 | `latency.h` | the delay control: the decision once per 250 ms, the same for digital sound and FM, checked on the host by `win98/tests/test_latency.c` |
-| `nuked/` | Nuked OPL3 1.8 (`opl3.c`, `opl3.h`), unmodified, LGPL 2.1 or later, with its origin and hashes in `nuked/README.md` |
+| `nuked/` | Nuked-OPL3-fast, a faster version of Nuked OPL3 1.8 (`opl3.c`, `opl3.h`, `wf_rom.h`), unmodified, LGPL 2.1 or later, with its origin and hashes in `nuked/README.md` |
 
 ## Build
 
