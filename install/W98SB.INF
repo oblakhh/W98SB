@@ -9,11 +9,14 @@
 ; What it does (docs/build.md "The installer and the kit"):
 ; - copies W98SB.VXD and W98SBH.EXE to C:\W98SB (LDID 30, the boot
 ;   drive's root) and this file to WINDOWS\INF (LDID 17, for the removal);
-; - SYSTEM.INI: device=C:\W98SB\W98SB.VXD in [386Enh], and the [W98SB]
-;   section with its defaults (an installation over an earlier one sets
-;   them back to these defaults);
-; - the registry: the helper in ...\CurrentVersion\Run, and the entry in
-;   Add/Remove Programs;
+; - the registry: W98SB.VXD as a static VxD (StaticVxD under
+;   ...\Services\VxD\W98SB), a device for Device Manager (Enum\Root\W98SB,
+;   no resources, nothing to load: W98SB.VXD stays off at the next start
+;   when it is disabled or removed there), the helper in
+;   ...\CurrentVersion\Run, and the entry in Add/Remove Programs;
+; - SYSTEM.INI: the [W98SB] section with its defaults (an installation over
+;   an earlier one sets them back to these defaults), and the device= line
+;   of W98SB 0.5.0 and earlier removed;
 ; - C:\AUTOEXEC.BAT: SET BLASTER to match [W98SB] (one more line per
 ;   installation; DOS keeps the last).
 ; Removal undoes all of that: the BLASTER lines become REM lines, the
@@ -60,11 +63,11 @@ W98SBH.LOG
 [W98SB.Inf]
 W98SB.INF
 
-; Each entry first removes the line (the device line only when it is exactly
-; ours), then adds it: no duplicates when installed twice.
+; Each entry first removes the line, then adds it: no duplicates when
+; installed twice. The device= line of earlier versions goes (only when it is
+; exactly theirs): beside the registry's StaticVxD it would load W98SB twice.
 [W98SB.Ini]
 system.ini,386Enh,"device=%30%\W98SB\W98SB.VXD",,1
-system.ini,386Enh,,"device=%30%\W98SB\W98SB.VXD"
 system.ini,W98SB,"Port=*",
 system.ini,W98SB,,"Port=220"
 system.ini,W98SB,"Irq=*",
@@ -75,8 +78,9 @@ system.ini,W98SB,"HDma=*",
 system.ini,W98SB,,"HDma=5"
 system.ini,W98SB,"Mpu=*",
 system.ini,W98SB,,"Mpu=330"
+; IrqMode (how the interrupt reaches the game, docs/design.md section 5) is
+; only removed: its default 0 is the one users need
 system.ini,W98SB,"IrqMode=*",
-system.ini,W98SB,,"IrqMode=0"
 
 [W98SB.Ini.Remove]
 system.ini,386Enh,"device=%30%\W98SB\W98SB.VXD",,1
@@ -90,15 +94,33 @@ system.ini,W98SB,"Verbose=*",
 system.ini,W98SB,"Prof=*",
 system.ini,W98SB,"EvFlags=*",
 system.ini,W98SB,"EvBoost=*",
+system.ini,W98SB,"PmWait=*",
 ; the helper is running and its file in use: WININIT deletes it at the next start
 wininit.ini,rename,,"NUL=%30%\W98SB\W98SBH.EXE"
 
 [W98SB.Reg]
+HKLM,System\CurrentControlSet\Services\VxD\W98SB,StaticVxD,,"%30%\W98SB\W98SB.VXD"
+HKLM,System\CurrentControlSet\Services\VxD\W98SB,Start,1,00
+HKLM,System\CurrentControlSet\Services\VxD\W98SB,Enum,,"Root\W98SB\0000"
+HKLM,Enum\Root\W98SB\0000,Class,,"MEDIA"
+HKLM,Enum\Root\W98SB\0000,ClassGUID,,"{4d36e96c-e325-11ce-bfc1-08002be10318}"
+HKLM,Enum\Root\W98SB\0000,Driver,,"MEDIA\W98SB"
+HKLM,Enum\Root\W98SB\0000,Mfg,,"%Provider%"
+HKLM,Enum\Root\W98SB\0000,HardwareID,,"W98SB_SB16"
+HKLM,Enum\Root\W98SB\0000,DeviceDesc,,"%Device%"
+HKLM,Enum\Root\W98SB\0000,ConfigFlags,1,00,00,00,00
+HKLM,System\CurrentControlSet\Services\Class\MEDIA\W98SB,DevLoader,,"*CONFIGMG"
+HKLM,System\CurrentControlSet\Services\Class\MEDIA\W98SB,DriverDesc,,"%Device%"
+HKLM,System\CurrentControlSet\Services\Class\MEDIA\W98SB,ProviderName,,"%Provider%"
 HKLM,Software\Microsoft\Windows\CurrentVersion\Run,W98SBH,,"%30%\W98SB\W98SBH.EXE /Q 60 /LOG %30%\W98SB\W98SBH.LOG"
 HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB,DisplayName,,"%Product%"
 HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB,UninstallString,,"RunDll setupx.dll,InstallHinfSection W98SB.Remove 4 W98SB.INF"
 
 [W98SB.Reg.Remove]
+HKLM,System\CurrentControlSet\Services\VxD\W98SB
+HKLM,Enum\Root\W98SB
+HKLM,System\CurrentControlSet\Services\Class\MEDIA\W98SB
+HKLM,Config\0001\Enum\ROOT\W98SB
 HKLM,Software\Microsoft\Windows\CurrentVersion\Run,W98SBH
 HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB
 
@@ -112,5 +134,6 @@ UnSet=BLASTER
 
 [Strings]
 Provider="W98SB"
-Product="W98SB 0.5.0 (Sound Blaster 16 for DOS boxes)"
+Product="W98SB 0.6.0 (Sound Blaster 16 for DOS boxes)"
 Disk="W98SB installation folder"
+Device="Sound Blaster 16 Emulation (W98SB)"

@@ -14,8 +14,15 @@ the runner it is done.
 | `dsp.bat` | `SBTEST /S8` alone: DSP reset and version | 220h |
 | `dma.bat` | `SBTEST /A8` and `/A16`: the DMA address and count as a program reads them | 220h |
 | `fmtest.bat` | `FMTEST` at 388h, 220h and 228h, and the MPU-401 | 220h |
+| `at2.bat` | `FMTEST /R`, Adlib Tracker II's OPL detection, at 388h and 220h (needs `EXTRA=build/dos/fmtest/FMTEST.EXE`) | 220h |
 | `duke.bat` | Duke Nukem 3D's start-up and demo loop (the game's files staged with `--stage`) | 220h, IRQ 5, DMA 1, 5 |
 | `duke240.bat` | the same beside Windows' SB16 driver | 240h, IRQ 7, DMA 3, 7 |
+
+`twice.reg` is not a batch file: `REG=tests/vm/twice.reg` makes
+`vmtest.sh` import it before the batch file. It loads the staged
+`W98SB.VXD` from the registry as the installer does, so at the next boot
+of the same disk it loads beside `vmtest.sh`'s `device=` line too
+([docs/testing.md](../../docs/testing.md)).
 
 To run one, name it in `BAT`, for example
 `BAT=tests/vm/fmtest.bat tools/qemu/vmtest.sh fm`.

@@ -19,7 +19,9 @@
 # $VMTEST_OUT/NAME (default tmp/vm/NAME). Other variables: BAT (the batch
 # file), TMO (its time-out in s, default 120), HELPER (start W98SBH.EXE with
 # these options, e.g. "/NODEV /WAV C:\SB\RES\MIX.WAV"), EXTRA (more files
-# for C:\SB), LOGLINES (VxD log lines printed, default 40).
+# for C:\SB), LOGLINES (VxD log lines printed, default 40), REG (a .reg file
+# REGEDIT /S imports first; it takes effect at the next boot of the same disk,
+# --keep-disk now and --keep then).
 set -eu
 cd "$(dirname "$0")/../.."
 NAME=${1:-sbtest}; [ $# -gt 0 ] && shift
@@ -33,7 +35,9 @@ cp build/dos/sbtest/SBTEST.EXE build/dos/sbtest/SBTEST32.EXE build/dos/sbtest/DO
 for f in ${EXTRA:-}; do cp "$f" "$ST/"; done
 [ -f build/win98/W98SBH.EXE ] && cp build/win98/W98SBH.EXE "$ST/"
 sed 's/\r$//; s/$/\r/' "$BAT" > "$ST/T.BAT"
-{ [ -n "${HELPER:-}" ] && printf '& C:\\SB\\W98SBH.EXE %s\r\n' "$HELPER"
+[ -n "${REG:-}" ] && sed 's/\r$//; s/$/\r/' "$REG" > "$ST/PRE.REG"
+{ [ -n "${REG:-}" ] && printf '20 C:\\WINDOWS\\REGEDIT.EXE /S C:\\SB\\PRE.REG\r\n'
+  [ -n "${HELPER:-}" ] && printf '& C:\\SB\\W98SBH.EXE %s\r\n' "$HELPER"
   printf '%s C:\\COMMAND.COM /C C:\\SB\\T.BAT\r\n' "$TMO"
   [ -n "${HELPER:-}" ] && printf '5 C:\\SB\\W98SBH.EXE /STOP\r\n'
   true; } > "$ST/RUN.TXT"

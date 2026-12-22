@@ -1,0 +1,9 @@
+REGEDIT4
+
+; SPDX-License-Identifier: MIT
+; Copyright (c) 2026 W98SB contributors
+; W98SB.VXD from the registry as the installer does it, but the staged copy
+; (tests/vm/README.md: beside vmtest.sh's device= line it loads twice)
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\W98SB]
+"StaticVxD"="C:\\SB\\W98SB.VXD"
+"Start"=hex:00

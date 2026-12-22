@@ -5,8 +5,9 @@
  * program sends to the emulated Sound Blaster (docs/design.md
  * sections 4 and 7).
  *
- *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/M ms] [/V dB] [/IDLE ms]
+ *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/P ms] [/M ms] [/V dB] [/IDLE ms]
  *   W98SBH /STOP                 end the running instance
+ *   W98SBH /SAVELOG              the running instance writes its log (/LOG) now and plays on
  *   W98SBH /ZERO                 reset the VxD's profiling counters
  *   W98SBH /DUMP file            write the profiling counters to a file
  *
@@ -19,10 +20,15 @@
  * scale (Windows' own sounds and the MIDI synthesizer are much louder); the
  * mix leaves through waveOut in
  * 10 ms blocks. /WAV records the mix, /LOG saves the VxD's log and the
- * statistics when the helper ends, /NODEV opens no sound device (the mix
- * is then paced by the clock), /Q sets how much sound is kept queued in
- * waveOut (default 60 ms; a driver that plays from a large DMA buffer
- * needs more than that buffer's half, or it plays in bursts).
+ * statistics when the helper ends and on /SAVELOG (until then they are
+ * only in memory), /NODEV opens no sound device (the clock then plays the queue as a card would, and a pause of the helper longer
+ * than the queue loses that time, as with a card), /Q sets how much sound
+ * is kept queued in waveOut (default 60 ms; a driver that plays from a
+ * large DMA buffer needs more than that buffer's half, or it plays in
+ * bursts), /P how
+ * much digital sound waits in the helper before the mix (default 30 ms):
+ * a delay beyond that, from a time the helper did not get to run, is
+ * taken out again (latency.h).
  * The sound devices stay open only while a DOS program uses the card:
  * waveOut closes after /IDLE ms without anything to play (default 3000,
  * 0 keeps it open), midiOut after ten times as long without MIDI. A card
@@ -35,6 +41,7 @@
 #include "w98sb.h"
 #include "version.h"
 #include "nuked/opl3.h"
+#include "latency.h"
 
 typedef long long s64;
 
@@ -43,9 +50,12 @@ typedef long long s64;
 #define NBUF        64
 #define TARGET      6               /* blocks kept queued in waveOut by default (60 ms); /Q ms changes it */
 #define FIFO        32768           /* PCM frames, a power of two (743 ms) */
-#define PREBUF      2205            /* 50 ms before a stream starts playing */
+#define PCM_MS      30              /* digital sound waiting before the mix; /P ms changes it */
 #define IDLE_MS     3000            /* waveOut closes after this long with nothing to play; /IDLE ms */
-#define FIFO_MAX    17640           /* 400 ms: beyond that the oldest are dropped */
+#define MS_FRAMES(ms) ((u32)(ms) * RATE / 1000u)
+#define MS_TICKS(ms)  ((u32)((u64)(ms) * W98SB_TICK_HZ / 1000u))
+#define DRAIN_STEP  ((u32)(((u64)65536 * LAT_DRAIN_PPM + 500000) / 1000000))
+#define WIN_DRAIN_MS (LAT_WIN_MS * LAT_DRAIN_PPM / 1000000)
 #define POLL_MS     5
 #define OPLQ        4096
 #define OPL_LAT     (W98SB_TICK_HZ / 50)    /* FM events play 20 ms after their time stamp */
@@ -59,6 +69,7 @@ void *memset(void *d, int c, size_t n) { unsigned char *p = d; while (n--) *p++ 
 void *memcpy(void *d, const void *s, size_t n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; return d; }
 
 static struct w98sb_shm *shm;
+static u32 shm_bytes;                   /* what the VxD said the shared memory holds: older ones have no diag */
 static u32 rd;
 static HANDLE wavf = INVALID_HANDLE_VALUE;
 static u32 wav_bytes;
@@ -70,6 +81,9 @@ static u32 n_pcm_rec, n_pcm_frames, n_opl, n_midi, n_lapped, n_underrun, n_dropp
 static u32 max_fifo, max_gap_ms, gaps[6], last_pcm_ms;
 static u32 n_wave_open, n_midi_open;
 static u32 n_midi_late[6], n_midi_clock, n_limited;
+static u32 pcm_lvl[6], pcm_lvl_n, pcm_lvl_max, pcm_drain_frames, pcm_jumps, pcm_jump_frames;
+static u64 pcm_lvl_sum;
+static u32 fm_lag[6], fm_lag_max, fm_drain_ticks, fm_jumps, fm_jump_ticks, n_dry, n_dry_ms;
 static s32 makeup_db = MAKEUP_DB, makeup = 4096;    /* 4.12 fixed point */
 static u32 idle_ms = IDLE_MS;
 
@@ -77,6 +91,11 @@ static u32 idle_ms = IDLE_MS;
 static s16 fifo[FIFO][2];
 static u32 fifo_rd, fifo_n;
 static int playing;
+static u32 pcm_target = MS_FRAMES(PCM_MS);  /* frames: the FIFO's level after a block */
+static u32 pcm_frac;                        /* 16.16 between fifo[fifo_rd] and the next */
+static int pcm_drain;                       /* read 2 % faster until the level is back */
+static struct lat_win pcm_win, fm_win;
+static u32 win_frames;
 static u32 rs_rate, rs_flags, rs_pos;       /* resampler: position in 1/65536 input frames */
 static s16 rs_prev[2];
 static int rs_have;
@@ -121,7 +140,32 @@ static void pcm_in(u32 rate, u32 flags, const u8 *p, u32 len)
         n_pcm_frames++;
     }
     if (fifo_n > max_fifo) max_fifo = fifo_n;
-    while (fifo_n > FIFO_MAX) { fifo_rd = (fifo_rd + 1) & (FIFO - 1); fifo_n--; n_dropped++; }
+}
+
+static void pcm_reset(void) { fifo_n = 0; playing = 0; pcm_frac = 0; pcm_drain = 0; }
+
+/* the next frame of digital sound for the mix; 0 when none plays. While
+   draining, the FIFO is read 2 % faster (linear interpolation). */
+static int pcm_get(s32 *l, s32 *r)
+{
+    u32 nx;
+    if (!playing) return 0;
+    if (!fifo_n) { playing = 0; pcm_frac = 0; pcm_drain = 0; n_underrun++; return 0; }
+    *l = fifo[fifo_rd][0];
+    *r = fifo[fifo_rd][1];
+    if (pcm_frac && fifo_n > 1) {
+        nx = (fifo_rd + 1) & (FIFO - 1);
+        *l += (s32)(((s64)(fifo[nx][0] - *l) * pcm_frac) >> 16);
+        *r += (s32)(((s64)(fifo[nx][1] - *r) * pcm_frac) >> 16);
+    }
+    if (pcm_drain) {
+        pcm_drain_frames++;
+        if (fifo_n <= pcm_target) { pcm_drain = 0; pcm_frac = 0; }
+    }
+    pcm_frac += pcm_drain ? 65536 + DRAIN_STEP : 65536;
+    while (pcm_frac >= 65536 && fifo_n) { fifo_rd = (fifo_rd + 1) & (FIFO - 1); fifo_n--; pcm_frac -= 65536; }
+    if (pcm_frac >= 65536) pcm_frac = 0;
+    return 1;
 }
 
 /* ------------------------------------------------------------ OPL */
@@ -132,8 +176,16 @@ static u32 opl_cur;                 /* the render cursor's time in ticks */
 static u32 opl_frac;
 static u32 opl_quiet = OPL_IDLE;    /* frames since the last register write */
 
+static u32 opl_newest;              /* the time stamp of the last register write read */
+static int opl_newest_have;
+static int opl_synced;              /* the cursor follows the time stamps (after the first resync) */
+
 static void opl_in(u32 time, u32 array, u8 reg, u8 val)
 {
+    opl_newest = time;
+    opl_newest_have = 1;
+    s32 ahead = (s32)(time + OPL_LAT - opl_cur);    /* OPL_LAT: on time; more: the cursor lags */
+    if (opl_synced && ahead > -(s32)(W98SB_TICK_HZ / 4)) lat_see_min(&fm_win, ahead);  /* far below: render resyncs */
     if (oplq_n >= OPLQ) { oplq_rd = (oplq_rd + 1) & (OPLQ - 1); oplq_n--; }
     oplq[(oplq_rd + oplq_n) & (OPLQ - 1)].time = time;
     oplq[(oplq_rd + oplq_n) & (OPLQ - 1)].reg = (u16)((array << 8) | reg);
@@ -149,6 +201,19 @@ static void opl_advance(u32 frames)
     opl_frac = (u32)(t % RATE);
 }
 
+/* move the render cursor ahead without generating: the sound stays
+   continuous, only the register writes in between come together */
+static void opl_skip(u32 ticks)
+{
+    opl_cur += ticks;
+    while (oplq_n && (s32)(oplq[oplq_rd].time + OPL_LAT - opl_cur) <= 0) {
+        OPL3_WriteReg(&chip, oplq[oplq_rd].reg, oplq[oplq_rd].val);
+        oplq_rd = (oplq_rd + 1) & (OPLQ - 1);
+        oplq_n--;
+        opl_quiet = 0;
+    }
+}
+
 /* n frames of FM into buf (stereo), register writes applied at their times */
 static void opl_render(s16 *buf, u32 n)
 {
@@ -160,6 +225,7 @@ static void opl_render(s16 *buf, u32 n)
             opl_cur = oplq[oplq_rd].time + OPL_LAT;
             opl_frac = 0;
             n_resync++;
+            opl_synced = 1;
             dt = 0;
         }
         until = dt <= 0 ? 0 : (u32)(((u64)(u32)dt * RATE) / W98SB_TICK_HZ);
@@ -377,29 +443,86 @@ static s32 soft(s32 x)
     return x;
 }
 
+static u32 hist6(u32 ms) { return ms <= 10 ? 0 : ms <= 20 ? 1 : ms <= 40 ? 2 : ms <= 80 ? 3 : ms <= 160 ? 4 : 5; }
+
+static void lat_window(void);
+
+/* the card ran dry (the helper did not run in time), and the queue is
+   about to be filled again with refill frames: what the FIFO then holds
+   and how far the newest register write will land ahead of the render
+   cursor are the delays. The decision is made now, before the refill, so
+   that the refill already plays the present; the next window looks only at
+   what follows. */
+static void lat_dry(u32 ms, u32 refill)
+{
+    s32 ahead;
+    n_dry++;
+    n_dry_ms += ms;
+    pcm_win.have = 0;
+    fm_win.have = 0;
+    if (playing || fifo_n >= pcm_target) lat_see_min(&pcm_win, (s32)fifo_n - (s32)refill);
+    if (opl_newest_have && opl_synced) {
+        ahead = (s32)(opl_newest + OPL_LAT - opl_cur) - (s32)((u64)refill * W98SB_TICK_HZ / RATE);
+        if (ahead > -(s32)(W98SB_TICK_HZ / 4)) lat_see_min(&fm_win, ahead);
+    }
+    lat_window();
+    win_frames = 0;
+}
+
+/* once per LAT_WIN_MS of output: take out a delay beyond the wanted one,
+   for the digital sound and for FM by the same rule (latency.h) */
+static void lat_window(void)
+{
+    s32 x;
+    u32 ms;
+    switch (lat_decide(&pcm_win, (s32)pcm_target, (s32)MS_FRAMES(LAT_HYST_MS), (s32)MS_FRAMES(LAT_JUMP_MS),
+                       (s32)MS_FRAMES(WIN_DRAIN_MS), &x)) {
+    case LAT_JUMP:
+        if ((u32)x > fifo_n) x = (s32)fifo_n;
+        fifo_rd = (fifo_rd + (u32)x) & (FIFO - 1);
+        fifo_n -= (u32)x;
+        pcm_jumps++;
+        pcm_jump_frames += (u32)x;
+        pcm_drain = 0;
+        pcm_frac = 0;
+        break;
+    case LAT_DRAIN:
+        pcm_drain = 1;
+        break;
+    default:
+        if (pcm_drain) pcm_frac = 0;
+        pcm_drain = 0;
+        break;
+    }
+    if (fm_win.have) {
+        ms = fm_win.v > (s32)OPL_LAT ? (u32)((u64)(u32)(fm_win.v - (s32)OPL_LAT) * 1000 / W98SB_TICK_HZ) : 0;
+        fm_lag[hist6(ms)]++;
+        if (ms > fm_lag_max) fm_lag_max = ms;
+    }
+    switch (lat_decide(&fm_win, (s32)OPL_LAT, (s32)MS_TICKS(LAT_HYST_MS), (s32)MS_TICKS(LAT_JUMP_MS),
+                       (s32)MS_TICKS(WIN_DRAIN_MS), &x)) {
+    case LAT_JUMP: opl_skip((u32)x); fm_jumps++; fm_jump_ticks += (u32)x; break;
+    case LAT_DRAIN: opl_skip((u32)x); fm_drain_ticks += (u32)x; break;
+    default: break;
+    }
+}
+
 static void render(s16 *out, u32 n)
 {
     static s16 fm[BLOCK * 2];
-    s32 ml = vol(0x30), mr = vol(0x31), vl, vr, fl, fr, a, b;
-    u32 i;
+    s32 ml = vol(0x30), mr = vol(0x31), vl, vr, fl, fr, a, b, pl, pr;
+    u32 i, ms;
     vl = vol(0x32) * ml >> 15; vr = vol(0x33) * mr >> 15;
     fl = vol(0x34) * ml >> 15; fr = vol(0x35) * mr >> 15;
     memset(fm, 0, n * 4);
     opl_render(fm, n);
-    if (!playing && fifo_n >= PREBUF) playing = 1;
+    if (!playing && fifo_n >= pcm_target) playing = 1;
     for (i = 0; i < n; i++) {
         a = fm[i * 2] * fl >> 14;               /* the synthesizer's level is low: + 6 dB */
         b = fm[i * 2 + 1] * fr >> 14;
-        if (playing) {
-            if (fifo_n) {
-                a += fifo[fifo_rd][0] * vl >> 15;
-                b += fifo[fifo_rd][1] * vr >> 15;
-                fifo_rd = (fifo_rd + 1) & (FIFO - 1);
-                fifo_n--;
-            } else {
-                playing = 0;
-                n_underrun++;
-            }
+        if (pcm_get(&pl, &pr)) {
+            a += pl * vl >> 15;
+            b += pr * vr >> 15;
         }
         a = soft((s32)((s64)a * makeup >> 12));
         b = soft((s32)((s64)b * makeup >> 12));
@@ -409,6 +532,16 @@ static void render(s16 *out, u32 n)
         out[i * 2 + 1] = (s16)b;
     }
     n_blocks++;
+    if (playing) {                              /* the delay the digital sound has before the mix */
+        lat_see_min(&pcm_win, (s32)fifo_n);
+        ms = fifo_n * 1000u / RATE;
+        pcm_lvl[hist6(ms)]++;
+        pcm_lvl_n++;
+        pcm_lvl_sum += ms;
+        if (ms > pcm_lvl_max) pcm_lvl_max = ms;
+    }
+    win_frames += n;
+    if (win_frames >= MS_FRAMES(LAT_WIN_MS)) { win_frames -= MS_FRAMES(LAT_WIN_MS); lat_window(); }
     if (wavf != INVALID_HANDLE_VALUE) {
         DWORD w;
         WriteFile(wavf, out, n * 4, &w, NULL);
@@ -429,7 +562,7 @@ static void wav_header(void)
 
 static void fput(HANDLE f, const char *fmt, ...)
 {
-    char b[512];
+    char b[1100];                   /* wvsprintfA writes up to 1024 bytes */
     DWORD w;
     va_list ap;
     va_start(ap, fmt);
@@ -452,10 +585,40 @@ static void save_log(const char *dev)
              "dma stalls %lu ticks %lu longest tick gap %lu ms\r\n", shm->cfg_port, shm->cfg_irq, shm->cfg_dma,
              shm->cfg_hdma, shm->cfg_mpu, shm->irq_mode, shm->stat_irqs, shm->stat_blocks, shm->stat_pcm_bytes,
              shm->stat_opl, shm->stat_midi, shm->stat_io, shm->stat_dma_stall, shm->stat_ticks, shm->stat_late_ms);
+        if (shm_bytes >= sizeof *shm && shm->diag.magic == W98SB_DIAG_MAGIC) {
+            const struct w98sb_diag *d = &shm->diag;
+            fput(f, "vxd: interrupts (ms <=1, <=3, <=6, <=12, <=24, <=48, more): block end to acknowledgement %lu %lu %lu %lu %lu %lu %lu; "
+                 "request to delivery %lu %lu %lu %lu %lu %lu %lu; delivery to the handler's IRET %lu %lu %lu %lu %lu %lu %lu; "
+                 "block ends before the last was acknowledged %lu, requests while the handler ran %lu; "
+                 "acknowledged with nothing pending %lu\r\n",
+                 d->ack_ms[0], d->ack_ms[1], d->ack_ms[2], d->ack_ms[3], d->ack_ms[4], d->ack_ms[5], d->ack_ms[6],
+                 d->dlv_ms[0], d->dlv_ms[1], d->dlv_ms[2], d->dlv_ms[3], d->dlv_ms[4], d->dlv_ms[5], d->dlv_ms[6],
+                 d->isr_ms[0], d->isr_ms[1], d->isr_ms[2], d->isr_ms[3], d->isr_ms[4], d->isr_ms[5], d->isr_ms[6],
+                 d->late, d->coalesced, d->ack_idle);
+            fput(f, "vxd: mode 2 delivered while masked %lu, while a higher IRQ was in service %lu, while a lower one was %lu, "
+                 "in V86 mode %lu (with a protected-mode program %lu); held back until the program was in protected mode "
+                 "again %lu, for (ms as above) %lu %lu %lu %lu %lu %lu %lu, still in V86 mode when the wait ended %lu\r\n",
+                 d->masked, d->higher, d->lower, d->v86, d->v86_pm, d->deferred,
+                 d->def_ms[0], d->def_ms[1], d->def_ms[2], d->def_ms[3], d->def_ms[4], d->def_ms[5], d->def_ms[6],
+                 d->pm_miss);
+        }
         fput(f, "helper: pcm records %lu frames %lu, opl writes %lu (resyncs %lu), midi bytes %lu messages %lu, "
              "blocks %lu, lapped %lu, underruns %lu, dropped frames %lu, fifo max %lu\r\n",
              n_pcm_rec, n_pcm_frames, n_opl, n_resync, n_midi, n_midi_msgs, n_blocks, n_lapped, n_underrun, n_dropped,
              max_fifo);
+        fput(f, "helper: digital sound waiting before the mix (after each 10 ms block, wanted %lu ms): <=10 ms %lu, "
+             "<=20 %lu, <=40 %lu, <=80 %lu, <=160 %lu, more %lu; average %lu ms, longest %lu ms; "
+             "caught up 2 %% faster for %lu ms, skipped %lu times, %lu ms\r\n", pcm_target * 1000u / RATE,
+             pcm_lvl[0], pcm_lvl[1], pcm_lvl[2], pcm_lvl[3], pcm_lvl[4], pcm_lvl[5],
+             pcm_lvl_n ? (u32)(pcm_lvl_sum / pcm_lvl_n) : 0, pcm_lvl_max, pcm_drain_frames * 10u / (RATE / 100u),
+             pcm_jumps, pcm_jump_frames * 10u / (RATE / 100u));
+        fput(f, "helper: the card ran dry %lu times, %lu ms in all (the helper did not get to run in time)\r\n",
+             n_dry, n_dry_ms);
+        fput(f, "helper: fm later than %lu ms after its time stamps, per %lu ms: <=10 ms %lu, <=20 %lu, <=40 %lu, "
+             "<=80 %lu, <=160 %lu, more %lu; most %lu ms; caught up %lu ms gradually, skipped %lu times, %lu ms\r\n",
+             (u32)((u64)OPL_LAT * 1000 / W98SB_TICK_HZ), (u32)LAT_WIN_MS, fm_lag[0], fm_lag[1], fm_lag[2], fm_lag[3],
+             fm_lag[4], fm_lag[5], fm_lag_max, (u32)((u64)fm_drain_ticks * 1000 / W98SB_TICK_HZ), fm_jumps,
+             (u32)((u64)fm_jump_ticks * 1000 / W98SB_TICK_HZ));
         fput(f, "helper: loop gaps while a stream runs: <=10 ms %lu, <=20 %lu, <=40 %lu, <=80 %lu, <=160 %lu, more %lu; "
              "longest %lu ms\r\n", gaps[0], gaps[1], gaps[2], gaps[3], gaps[4], gaps[5], max_gap_ms);
         fput(f, "helper: midi %lu ms after the time stamp; bytes sent late by <=1 ms %lu, <=5 %lu, <=10 %lu, "
@@ -622,13 +785,16 @@ void __stdcall start(void)
     static s16 buf[NBUF][BLOCK * 2];
     static char cmd[1024];
     WAVEFORMATEX wfx;
-    HANDLE stop, dev;
+    HANDLE stop, dev, ev[2];
+    DWORD r, nev;
     struct w98sb_info info;
     DWORD n;
     char *p = cmd, *a;
     const char *wav_path = NULL, *devname = "none";
     int i, queued, target = TARGET;
-    u32 t0, last, now, frames_done = 0, wait = POLL_MS, last_act = 0;
+    u32 last, now, vq = 0, vq_t, wait = POLL_MS, last_act = 0;
+    int fed = 0;                                /* blocks queued after the last round */
+    s32 dry;                                    /* ms the card ran dry before this round, or -1 */
 
     lstrcpynA(cmd, GetCommandLineA(), sizeof cmd);
     arg_next(&p);
@@ -644,6 +810,10 @@ void __stdcall start(void)
             stop = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_STOP");
             if (stop) { SetEvent(stop); Sleep(1500); }
             ExitProcess(stop ? 0 : 1);
+        } else if (!lstrcmpiA(a, "/SAVELOG")) {   /* the log is kept in memory and written on request only */
+            HANDLE e = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_SAVELOG");
+            if (e) { SetEvent(e); Sleep(500); }
+            ExitProcess(e ? 0 : 1);
         } else if (!lstrcmpiA(a, "/WAV")) wav_path = arg_next(&p);
         else if (!lstrcmpiA(a, "/LOG")) log_path = arg_next(&p);
         else if (!lstrcmpiA(a, "/NODEV")) nodev = 1;
@@ -654,6 +824,13 @@ void __stdcall start(void)
             target = (target + 9) / 10;
             if (target < 2) target = 2;
             if (target > NBUF - 2) target = NBUF - 2;
+        } else if (!lstrcmpiA(a, "/P")) {
+            const char *q = arg_next(&p);
+            u32 m = 0;
+            while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
+            if (m < 5) m = 5;
+            if (m > 300) m = 300;
+            pcm_target = MS_FRAMES(m);
         } else if (!lstrcmpiA(a, "/M")) {
             const char *q = arg_next(&p);
             u32 m = 0;
@@ -676,6 +853,9 @@ void __stdcall start(void)
     g_target = target;
     stop = CreateEventA(NULL, TRUE, FALSE, "W98SBH_STOP");
     if (GetLastError() == ERROR_ALREADY_EXISTS) ExitProcess(2);     /* one instance */
+    ev[0] = stop;
+    ev[1] = CreateEventA(NULL, FALSE, FALSE, "W98SBH_SAVELOG");    /* auto-reset */
+    nev = ev[1] ? 2 : 1;
 
     dev = CreateFileA(W98SB_DEVICE, 0, 0, NULL, 0, 0, NULL);
     memset(&info, 0, sizeof info);
@@ -685,6 +865,7 @@ void __stdcall start(void)
         ExitProcess(3);
     }
     shm = (struct w98sb_shm *)info.shm;
+    shm_bytes = info.shm_bytes;
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
 
@@ -712,15 +893,25 @@ void __stdcall start(void)
     if (!nodev && !idle_ms) { wave_open(&wfx); midi_open(); }     /* /IDLE 0: open for good, as before */
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 
-    t0 = last = timeGetTime();
-    while (WaitForSingleObject(stop, wait) != WAIT_OBJECT_0) {
+    vq_t = last = timeGetTime();
+    while ((r = WaitForMultipleObjects(nev, ev, FALSE, wait)) != WAIT_OBJECT_0) {
         u32 before = n_pcm_rec, before_opl = n_opl, before_midi = n_midi, gap;
         int active, feed;
+        if (r == WAIT_OBJECT_0 + 1) save_log(devname);   /* /SAVELOG: the log now, the sound plays on */
         now = timeGetTime();
         gap = now - last;
         last = now;
         shm->helper++;
+        dry = -1;
+        if (hwo && fed) {                       /* everything queued has played: the card ran dry */
+            for (i = 0; i < NBUF && (hdr[i].dwFlags & WHDR_DONE); i++) ;
+            if (i == NBUF) dry = gap > (u32)fed * 10u ? (s32)(gap - (u32)fed * 10u) : 0;
+        } else if (!hwo && vq && now - vq_t >= vq * 10u) {
+            dry = (s32)(now - vq_t - vq * 10u);
+        }
+        fed = 0;
         consume(now);
+        if (dry >= 0) lat_dry((u32)dry, (u32)target * BLOCK);  /* the queue is refilled below */
         wait = midi_pump(timeGetTime());
         if (wait > POLL_MS) wait = POLL_MS;
         if (n_pcm_rec != before) last_pcm_ms = now;
@@ -732,7 +923,7 @@ void __stdcall start(void)
             if (active && !hwo) wave_open(&wfx);
             if (hwo && !feed && wave_drained()) {
                 wave_close();
-                fifo_n = 0; playing = 0;                    /* a remainder below PREBUF never plays */
+                pcm_reset();                                /* a remainder below the target never plays */
             }
             if (hmo && !mq_n && n_midi == before_midi && now - last_midi_ms > idle_ms * 10) midi_close();
         }
@@ -750,13 +941,13 @@ void __stdcall start(void)
                 waveOutWrite(hwo, &hdr[i], sizeof hdr[i]);
                 queued++;
             }
-        } else {                                /* no device: the clock sets the pace */
-            u32 due = (u32)(((u64)(now - t0) * RATE) / 1000);
-            int k = 0;
+            fed = queued;
+        } else {                                /* no device: the clock plays the queue as a card would */
+            if (now - vq_t >= vq * 10u) { vq = 0; vq_t = now; }     /* ran dry: that time is lost */
+            else { u32 b = (now - vq_t) / 10u; vq -= b; vq_t += b * 10u; }
             if (nodev || feed) {                /* idle with the device closed: nothing to mix */
-                while (due - frames_done >= BLOCK && k++ < 50) { render(buf[0], BLOCK); frames_done += BLOCK; }
+                while (vq < (u32)target) { render(buf[0], BLOCK); vq++; }
             }
-            if (due - frames_done >= BLOCK) frames_done = due;      /* too far behind: skip */
         }
     }
     wave_close();

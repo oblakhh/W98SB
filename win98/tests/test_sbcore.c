@@ -54,7 +54,7 @@ static void reset(void) { sb_write(6, 1, now); sb_write(6, 0, now); }
 int main(void)
 {
     struct sb_cfg cfg = { 5, 1, 5 };
-    u32 i, e;
+    u32 i, e, a0, l0;
     sb_init(&cfg, mixer);
     now = 12345;
 
@@ -101,12 +101,13 @@ int main(void)
     dma_pos = 0; dma_count = dma_base_count = 16384; dma_auto = 1;
     dsp(0x41); dsp(0xAC); dsp(0x44);
     dsp(0xB6); dsp(0x30); dsp(0xFF); dsp(0x0F);
-    e = 0;
+    e = 0; a0 = sb_stats.ack[0]; l0 = sb_stats.late;
     for (i = 0; i < 2000; i++) {
         ms(1);
         if (irq_line) { e++; sb_read(0x0F, now); CHECK(irq_line == 0); }
     }
     CHECK(e == 43 && irq_edges == 43);
+    CHECK(sb_stats.ack[0] - a0 == 43 && sb_stats.late == l0);      /* each acknowledged at once, none late */
     CHECK(pcm_flags == (W98SB_PCM_16BIT | W98SB_PCM_STEREO | W98SB_PCM_SIGNED) && pcm_rate == 44100);
     CHECK(pcm_bytes > 352000 && pcm_bytes <= 352800);
     dsp(0xD9);                              /* leave auto-init: one more block end, then it stops */
@@ -141,6 +142,11 @@ int main(void)
     sb_read(0x0F, now); CHECK(irq_edges == 2 && irq_line == 1);
     sb_read(0x0F, now); CHECK(irq_edges == 3 && irq_line == 1);
     sb_read(0x0F, now); CHECK(irq_edges == 3 && irq_line == 0);
+    CHECK(sb_stats.late - l0 == 2);                     /* two block ends found the first unacknowledged */
+    i = sb_stats.ack_idle; sb_read(0x0F, now); CHECK(sb_stats.ack_idle == i + 1);  /* nothing pending */
+    now += W98SB_TICK_HZ / 1000 * 3; sb_poll(now);      /* the next block end (at 11.6 ms), acknowledged 5 ms later */
+    if (irq_line) { a0 = sb_stats.ack[2]; now += W98SB_TICK_HZ / 1000 * 5; sb_read(0x0F, now); CHECK(sb_stats.ack[2] == a0 + 1); }
+    else CHECK(0);
     reset(); sb_read(0x0A, now); dma_auto = 0;
 
     /* DSP F2h: the interrupt alone */
@@ -155,6 +161,17 @@ int main(void)
     now += W98SB_TICK_HZ / 1000;            /* 1 ms > 80 us */
     CHECK((sb_opl_read(0, now) & 0xE0) == 0xC0);
     CHECK((sb_opl_read(0, now) & 0x06) == 0);
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x60, now);
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x80, now);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0);
+    /* Adlib Tracker II on a fast host with a faked retrace: no time passes,
+       but 36 status reads after the write that starts timer 1 */
+    sb_opl_write(0, 2, now); sb_opl_write(1, 0xFF, now);
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x21, now);
+    for (i = 0; i < 30; i++) sb_opl_read(0, now);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0);           /* 31 reads: 77 us */
+    for (i = 0; i < 6; i++) sb_opl_read(0, now);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0xC0);        /* 38 reads */
     sb_opl_write(0, 4, now); sb_opl_write(1, 0x60, now);
     sb_opl_write(0, 4, now); sb_opl_write(1, 0x80, now);
     CHECK((sb_opl_read(0, now) & 0xE0) == 0);

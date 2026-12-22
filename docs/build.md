@@ -49,7 +49,8 @@ build container" below).
 For a given Open Watcom and MinGW build the output is reproducible.
 
 `make test` builds and runs `win98/tests/test_sbcore.c` against
-`win98/core/sbcore.c` with the host's gcc (no Windows, no VM), then
+`win98/core/sbcore.c` and `win98/tests/test_latency.c` against
+`win98/helper/latency.h` with the host's gcc (no Windows, no VM), then
 `tools/check_version.py` ("The version" below).
 
 `make kit` runs `install/kit.sh`, which gathers the kit for users:
@@ -68,10 +69,10 @@ The flags are in the `Makefile`. Here are the reasons.
 
 **The VxD (Open Watcom)**
 
-- `wlink system win_vxd` links a static VxD. Windows 98 loads it from
-  `device=C:\W98SB\W98SB.VXD` only after `tools/lefix.py` has set every
-  LE object's EXECUTABLE flag and relocation base 0. Without that, VMM
-  refuses the file.
+- `wlink system win_vxd` links a static VxD. Windows 98 loads it
+  (`StaticVxD` in the registry, or `device=` in SYSTEM.INI) only after
+  `tools/lefix.py` has set every LE object's EXECUTABLE flag and
+  relocation base 0. Without that, VMM refuses the file.
 - The DDB is exported as ordinal 1 (`export W98SB_DDB.1`). All segments
   are `PRELOAD NONDISCARDABLE`, because the VxD's code runs at event
   time.
@@ -103,6 +104,10 @@ The flags are in the `Makefile`. Here are the reasons.
   plain Windows 98 SE without any run-time DLL.
 - `-march=i686 -mno-sse -mfpmath=387`: no SSE, for the Pentium II-class
   CPUs Windows 98 runs on.
+- `opl3.c` alone is compiled with `-O3`: Nuked-OPL3-fast gains up to 30 %
+  from it, the rest of the helper stays at `-O2`. `-DOPL_FIX_4OP_PITCH=1`
+  goes to both compilations, because it changes the structures in
+  `opl3.h` (`win98/helper/nuked/README.md`).
 - `--disable-dynamicbase,--disable-nxcompat,--no-insert-timestamp`:
   Windows 98's loader knows no ASLR or NX flags, and leaving out the
   time stamp keeps the output reproducible.
@@ -120,7 +125,7 @@ The flags are in the `Makefile`. Here are the reasons.
 
 The release version is kept in one place, `win98/include/version.h`:
 `W98SB_VERSION_MAJOR`, `_MINOR`, `_PATCH` and `W98SB_VERSION_STR`
-("0.5.0"). The VxD's DDB takes the major and minor version from it, the
+("0.6.0"). The VxD's DDB takes the major and minor version from it, the
 VxD's first log line and the helper's log name the string, and `kit.sh`
 and the release workflow read it. The interface version of the shared
 memory between the VxD and the helper, `W98SB_VERSION` in
@@ -254,22 +259,26 @@ copy in `WINDOWS\INF`.
 | Section | Install | Removal |
 | --- | --- | --- |
 | files | `W98SB.VXD`, `W98SBH.EXE` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of the three and of `W98SBH.LOG`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the running helper |
-| `SYSTEM.INI` | `device=C:\W98SB\W98SB.VXD` in `[386Enh]`, and `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `IrqMode` at their defaults | the device line (exact match only) and every `[W98SB]` key the driver reads |
-| registry | the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | both |
+| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu` at their defaults, `IrqMode` removed (its default is 0), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `IrqMode`, `Verbose`, `Prof`, `EvFlags`, `EvBoost` and `PmWait`, and that device line |
+| registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them, and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
 | `AUTOEXEC.BAT` | `CmdAdd`: `SET BLASTER=A220 I5 D1 H5 P330 T6` | `UnSet=BLASTER` |
 
-Why `C:\W98SB` and not `WINDOWS\SYSTEM`, where `device=w98sb.vxd` would
-need no path? One folder holds the driver, the helper and its log, and
-the install document, the Run entry and the log can name it plainly.
-setupx expands `%30%` to `C:\` and writes `device=C:\W98SB\W98SB.VXD`.
+Why `C:\W98SB` and not `WINDOWS\SYSTEM`, where `StaticVxD=w98sb.vxd`
+would need no path? One folder holds the driver, the helper and its log,
+and the install document, the Run entry and the log can name it plainly.
+setupx expands `%30%` to `C:\` and writes `C:\W98SB\W98SB.VXD`.
+
+Why the registry and not `device=` in SYSTEM.INI, as up to 0.5.0? It is
+where Windows 98 lists its own static VxDs, and the INF's `AddReg` and
+`DelReg` write and remove it as a whole, with no line matching.
 
 Here is what setupx does with these entries, measured with
 `insttest.sh` in the test VM:
 
 - `UpdateInis`: each `[W98SB]` key is first deleted by key (`"Port=*",`,
   flag 0), then added. So installing twice leaves each key once, at its
-  default. The device line is deleted only on an exact match (flag 1,
-  because flag 0 would delete every `device=` line) and added again. A
+  default. The old device line is deleted only on an exact match (flag 1,
+  because flag 0 would delete every `device=` line). A
   `SYSTEM.INI` whose last line has no line end gets that line moved into
   the section setupx appends (`w98vm.py` ends the file with a line end).
 - `UpdateAutoBat`: `UnSet` is applied after `CmdAdd` in the same

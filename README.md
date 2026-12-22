@@ -8,7 +8,7 @@ instead.** Start the game from the desktop, and its digital sound, OPL3
 FM music and General MIDI come out of whatever sound card Windows has a
 driver for.
 
-Version 0.5.0, the first release. The [release notes](RELEASE-NOTES.md)
+Version 0.6.0. The [release notes](RELEASE-NOTES.md)
 tell you what it brings and what it was tested on.
 
 ## At a glance
@@ -41,29 +41,24 @@ scene W98SB costs about 1.2 % of the CPU on that PC.
 
 - Windows 98 SE. Windows 95 and Windows 98 first edition are untested.
 - A sound card that plays sound in Windows 98.
-- An IRQ for the emulated Sound Blaster that your real sound card does
-  not use: 5 or 7 (2 and 10 also work). To see which one your card has,
-  open Control Panel > System > Device Manager > Sound, video and game
-  controllers > your card > Properties > Resources.
+- An IRQ for the emulated Sound Blaster, ideally 5 or 7 (2 and 10 also
+  work). It may be the one your real sound card already uses. W98SB then
+  shares the IRQ with it, if the card's driver allows that.
 
 ## Quick start
 
-1. Unzip `w98sb-0.5.0.zip`, for example to `C:\`. You get one folder,
+1. Unzip `w98sb-0.6.0.zip`, for example to `C:\`. You get one folder,
    `W98SBKIT`.
 2. Right-click `W98SB.INF` in that folder and choose **Install**. It is
    done within a second and shows no dialog. It copies `W98SB.VXD` and
-   `W98SBH.EXE` to `C:\W98SB`, loads the driver from `SYSTEM.INI`,
-   starts the helper with Windows and sets `BLASTER=A220 I5 D1 H5 P330
-   T6` in `C:\AUTOEXEC.BAT`.
-3. If your sound card already uses IRQ 5, give W98SB another one: set
-   `Irq=7` in the `[W98SB]` section of `C:\WINDOWS\SYSTEM.INI` and `I7`
-   in the `SET BLASTER` line of `C:\AUTOEXEC.BAT`.
-4. **Restart Windows.** The installer does not ask for it, but the
+   `W98SBH.EXE` to `C:\W98SB`, makes Windows load them at every start
+   and sets `BLASTER=A220 I5 D1 H5 P330 T6` in `C:\AUTOEXEC.BAT`.
+3. **Restart Windows.** The installer does not ask for it, but the
    driver loads only when Windows starts.
-5. Turn the volume down, then double-click `W98SBKIT\TEST\SBHTEST.BAT`.
+4. Turn the volume down, then double-click `W98SBKIT\TEST\SBHTEST.BAT`.
    You hear a quiet beep six times, and each of the six result lines
-   says PASS.
-6. In each game's setup program choose Sound Blaster 16 (or Sound
+   says PASS. If a line says FAIL, see "Troubleshooting".
+5. In each game's setup program choose Sound Blaster 16 (or Sound
    Blaster / Pro) at port 220, IRQ 5, DMA 1, high DMA 5. For music
    choose Sound Blaster / AdLib (FM), or General MIDI at port 330.
 
@@ -102,19 +97,17 @@ game's setup to match.
 | Key | In `BLASTER` | Default | Meaning |
 | --- | --- | --- | --- |
 | `Port` | `A` | 220 | base port (hex), as on an SB16: 220, 240, 260 or 280 (tested: 220 and 240) |
-| `Irq` | `I` | 5 | the Sound Blaster's IRQ: 2, 5, 7 or 10 (tested: 5 and 7). Pick one your real sound card does not use |
+| `Irq` | `I` | 5 | the Sound Blaster's IRQ: 2, 5, 7 or 10 (tested: 5 and 7). It may be your sound card's if its driver shares it |
 | `Dma` | `D` | 1 | the 8-bit DMA channel: 0, 1 or 3 |
 | `HDma` | `H` | 5 | the 16-bit DMA channel: 5, 6 or 7 |
 | `Mpu` | `P` | 330 | the MPU-401's port (hex) |
-| `IrqMode` | | 0 | how the interrupt reaches the game. 0: automatic. 1: VPICD's shared virtual IRQ. 2: `Simulate_Int` |
 | `Verbose` | | 0 | log detail. 1: transfers and DMA programming. 2: every port access |
 | `Prof` | | 0 | 1: the profiling counters also time the game's interrupt handler |
 
-Leave `IrqMode` at 0. Mode 2 delivers the interrupt sooner (0.05 ms
-instead of about 12 ms in Duke Nukem 3D at 22 kHz), but it crashed Duke
-Nukem 3D once and left Doom and Comanche 3 silent. With `IrqMode=0` the
-delay does not affect the sound. Two more keys, `EvFlags` and `EvBoost`,
-exist for experiments with `IrqMode=2` only.
+The IRQ can be free, or the one your sound card uses, if the card's
+driver lets others share it. Drivers of PCI cards usually do (tested
+with a PCI card on IRQ 5). If the driver doesn't share, W98SB can't use
+that IRQ, and the log tells you so (see "Troubleshooting").
 
 ### BLASTER
 
@@ -137,10 +130,12 @@ option, edit that value with regedit. The everyday options:
 | Option | Effect |
 | --- | --- |
 | `/Q ms` | How much sound is kept queued for Windows (default 60). Less means less delay. A driver that plays in bursts needs more (`/Q 100`, `/Q 200`). |
+| `/P ms` | How much digital sound the helper keeps in reserve (default 30, 5 to 300). Less means less delay, but on a busy PC you may hear a short gap now and then. |
 | `/M ms` | MIDI bytes are sent this long after the game wrote them (default 40, at most 500). The music's rhythm then stays even when the helper is held up briefly. |
 | `/V dB` | Make-up gain on digital sound and FM, -24 to 24 (default 12), with a soft limiter instead of clipping. MIDI is not affected. |
 | `/IDLE ms` | Close the sound device when no DOS program has played anything for this long (default 3000). MIDI closes after ten times as long. `/IDLE 0` keeps both open all the time. |
 | `/LOG file` | When the helper ends, save the driver's log and the statistics to this file. |
+| `/SAVELOG` | Save the running helper's log now, to its `/LOG` file. The sound keeps playing. |
 | `/STOP` | End the running helper. Only one runs at a time. |
 
 And the ones for testing and measuring:
@@ -156,13 +151,29 @@ To start the helper by hand: Start > Run > `C:\W98SB\W98SBH.EXE /Q 60
 /LOG C:\W98SB\W98SBH.LOG`. Without the driver it ends at once with exit
 code 3, and its log says `device no W98SB.VXD`.
 
+### Device Manager
+
+The installer adds W98SB to Device Manager, under "Sound, video and game
+controllers" as "Sound Blaster 16 Emulation (W98SB)". It shows no
+resources there, because the emulated card exists only inside DOS boxes
+and uses no hardware of its own.
+
+To switch W98SB off without uninstalling it, open its Properties and
+tick "Disable in this hardware profile", or select it and click Remove.
+Either takes effect when Windows restarts, as Windows offers. The driver
+then stays off and the helper ends quietly. To switch it on again,
+untick the box, or after a Remove install `W98SB.INF` again.
+Add/Remove Programs is what removes W98SB for good.
+
 ### The log
 
-The helper writes `C:\W98SB\W98SBH.LOG` when it ends. The file holds
-the helper's statistics and the driver's log: the settings it read, the
-IRQ mode and the ports it got. Windows' shutdown ends the helper without
-writing the log, so stop the helper yourself first:
-`C:\W98SB\W98SBH.EXE /STOP`.
+`C:\W98SB\W98SBH.EXE /SAVELOG` writes `C:\W98SB\W98SBH.LOG` at once, and
+the sound keeps playing. The file holds the helper's statistics and the
+driver's log: the settings it read and whether it got every port. Until
+you ask for it, all of this stays in memory, so W98SB doesn't keep writing
+to your disk (an SSD or an SD card) while you play. The helper also writes
+the log when you stop it (`/STOP`). Windows' shutdown ends the helper
+without writing it, and so does a crash, so save the log first.
 
 ## Game tips
 
@@ -175,6 +186,9 @@ writing the log, so stop the helper yourself first:
 - **Games that only read `BLASTER`.** FastDoom has no sound setup of
   its own and takes everything from `BLASTER`. If such a game is silent
   while others play, check the line in `C:\AUTOEXEC.BAT`.
+- **FastDoom 0.8 and FM music.** With Adlib or Sound Blaster music
+  FastDoom crashes shortly after the start. Choose General MIDI or no
+  music in `FDSETUP.EXE`. The sound effects work with Sound Blaster.
 - **Volume.** Without help, DOS games come out much quieter than
   Windows' own sounds, which is why the helper adds 12 dB. If that is
   too much or too little for your games, change `/V` in the helper's Run
@@ -188,11 +202,17 @@ writing the log, so stop the helper yourself first:
 
 ## Troubleshooting
 
-### The game finds no Sound Blaster, or its sound test fails
+### The game finds no Sound Blaster, or a sound test fails
 
-Most likely the emulated card's IRQ is the one your real sound card
-uses. Pick another one and set it in all three places: `Irq=` in
+This is also the place to look when `SBHTEST.BAT` says FAIL. Check that
+the IRQ, port and DMA channels agree in all three places: `Irq=` in
 `[W98SB]`, `I` in `BLASTER`, and the game's setup.
+
+If they agree, look at the helper's log (see "The log"). When it says
+`IRQ 5 is taken by a driver that does not share it`, another driver,
+usually your sound card's, keeps that IRQ to itself. Choose an IRQ that
+no device uses, for example 7 or 10, and set it in the same three
+places. `INSTALL.TXT` shows how under "Choosing the IRQ".
 
 ### "DOS/16M error: [6] not enough memory to load program"
 
@@ -230,6 +250,15 @@ game's own volume settings.
 
 Raise the helper's queue: `/Q 100` or `/Q 200`.
 
+### The sound comes late
+
+The helper adds about 0.1 s: 30 ms in reserve (`/P`) and 60 ms queued
+for Windows (`/Q`). When the PC was too busy for a moment, the helper
+catches up again by itself within a few seconds. The rest of the delay
+comes from your sound card's driver and the game. If your card plays
+without bursts with a smaller queue, try `/Q 40`. The helper's log shows
+the delays it saw.
+
 ### White noise on some sounds, with an Audigy or SB Live on a PC with lots of RAM
 
 This one isn't W98SB's doing, it happens in Windows games too. Creative's
@@ -251,15 +280,15 @@ Windows 98 has no use for more memory anyway.
   real hardware.
 - No recording (silence), no ADPCM (timed silence), no ASP/CSP, no
   MPU-401 interrupts.
-- The sound lags the game by the helper's queue (60 ms) plus a few
-  milliseconds. FM is played 20 ms and MIDI 40 ms after the game wrote
-  it. During long pauses (level loads) a little digital sound can drop.
-- With `IrqMode=0` the interrupt reaches the game's handler about one
-  block period late, about 12 ms in Duke Nukem 3D set to 22 kHz. No game
-  we tried minds.
+- The sound comes about 0.1 s after the picture (see "The sound comes
+  late"). During long pauses (level loads) a little digital sound can
+  drop.
+- The IRQ has to be free, or shared by your sound card's driver (see
+  "Settings").
 - Without the helper, games run normally but silently.
-- Installing over an earlier installation sets `[W98SB]` back to the
-  defaults and adds another `BLASTER` line (the last one counts).
+- Installing over an earlier installation sets `[W98SB]` and the
+  helper's options back to the defaults and adds another `BLASTER` line
+  (the last one counts).
   Removal turns the `BLASTER` lines into `REM` lines.
 - The installer does not ask for the restart it needs.
 
@@ -268,8 +297,8 @@ Things that are still unsolved are listed in
 
 ## How it works
 
-W98SB is two programs. `W98SB.VXD` is a Windows 98 driver (a static
-VxD) that pretends to be the card. Inside every DOS box it answers the
+W98SB is two programs. `W98SB.VXD` is a Windows 98 driver that pretends
+to be the card. Inside every DOS box it answers the
 Sound Blaster's ports the way an SB16 would, with the timing of the real
 card, and it plays the DMA transfers and raises the interrupts games
 expect. Your real sound card stays with its Windows driver the whole
@@ -287,8 +316,8 @@ Windows' MIDI output). If you want to know more,
 Use the project's issue tracker. Reports from other sound cards and
 games are welcome, good news included. It helps a lot if you send:
 
-- the helper's log (stop the helper first with
-  `C:\W98SB\W98SBH.EXE /STOP`, then take `C:\W98SB\W98SBH.LOG`),
+- the helper's log (run `C:\W98SB\W98SBH.EXE /SAVELOG` right after the
+  problem, then take `C:\W98SB\W98SBH.LOG`),
 - the first line of `VERSION.TXT`,
 - your sound card and its driver,
 - the game and its sound settings,
@@ -300,10 +329,13 @@ W98SB's own code and documents are under the MIT license
 ([LICENSE](LICENSE), `LICENSE.TXT` in the kit), Copyright (c) 2026 W98SB
 contributors.
 
-- `W98SBH.EXE` contains **Nuked OPL3** by Nuke.YKT, unmodified, under
-  the GNU LGPL 2.1 or later ([win98/helper/nuked/](win98/helper/nuked/),
+- `W98SBH.EXE` contains **Nuked-OPL3-fast** by Tony Gies, a faster
+  version of **Nuked OPL3** by Nuke.YKT, unmodified, under the GNU LGPL
+  2.1 or later ([win98/helper/nuked/](win98/helper/nuked/),
   `NUKEDOPL.TXT` in the kit). Its complete source, and the helper's, is
-  this repository.
+  this repository, https://github.com/oblakhh/W98SB, and the source
+  archive on each release's page,
+  https://github.com/oblakhh/W98SB/releases.
 - `W98SB.VXD` and the DOS test programs contain parts of the **Open
   Watcom** C run-time library, covered by the Sybase Open Watcom Public
   License 1.0. Its source is available under that license from
@@ -324,7 +356,7 @@ You build on Linux with GNU make, gcc, python3, Open Watcom V2 (in
 
     make            # W98SB.VXD, W98SBH.EXE, the VM runner, the DOS test programs
     make test       # the SB core's host tests and the version check
-    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.5.0.zip
+    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.6.0.zip
     make clean
 
 If you would rather not install the toolchain, `tools/docker-build.sh`
@@ -383,7 +415,9 @@ use and test them.
 W98SB stands on the work of others:
 
 - **Nuked OPL3** by Nuke.YKT, the OPL3 emulation in the helper
-  ([github.com/nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3)).
+  ([github.com/nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3)),
+  in the faster version **Nuked-OPL3-fast** by Tony Gies
+  ([github.com/tgies/Nuked-OPL3-fast](https://github.com/tgies/Nuked-OPL3-fast)).
 - **Open Watcom V2**, which builds the VxD and the DOS programs and ships
   DOS/4GW ([github.com/open-watcom/open-watcom-v2](https://github.com/open-watcom/open-watcom-v2)),
   and **MinGW-w64**, which builds the helper ([mingw-w64.org](https://www.mingw-w64.org/)).

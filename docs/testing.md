@@ -33,6 +33,11 @@ single-cycle and auto-init transfers with their block-end interrupts at
 the right times, a stalled (masked) channel, a late poll that owes
 several interrupts, the OPL timers of the AdLib detection, and the
 MPU-401's reset and UART mode. It prints `test_sbcore: all checks pass`.
+`win98/tests/test_latency.c` checks the helper's delay control
+(`win98/helper/latency.h`): the decision per window, and a model of the
+digital sound's path through a pause of the helper, which must end with
+the delay back at its target, drained or skipped. It prints
+`test_latency: all checks pass`.
 Then `tools/check_version.py` runs ([build.md](build.md) "The version").
 
 ## The test bed
@@ -117,10 +122,14 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 
 | Variant | Command | Shows |
 | --- | --- | --- |
-| Simulate_Int | `vmtest.sh sim --ini W98SB:IrqMode=2` | the fallback interrupt path |
-| the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | the fallback chosen by itself (`IRQHOG: IRQ 05 (exclusive)`, then `IRQ 5 by Simulate_Int`) |
+| Simulate_Int | `vmtest.sh sim --ini W98SB:IrqMode=2` | the experimental interrupt path (mode 2). SBTEST's line `the PIC showed IRQ 5 in service at 0 of N interrupts` is expected there (N of N in mode 1) |
+| loaded twice | `REG=tests/vm/twice.reg vmtest.sh twice --keep-disk`, then `vmtest.sh twice --keep --keep-disk` | the second boot has the registry's `StaticVxD` and the `device=` line: one copy logs `another W98SB.VXD is loaded already ... this copy unloads`, the other passes SBTEST |
+| the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | W98SB leaves the IRQ alone: `IRQHOG: IRQ 05 (exclusive)`, then `irq: IRQ 5 is taken by a driver that does not share it`. SBTEST fails with 0 interrupts and does not hang, so `vmtest` reports rc=1 here |
+| the IRQ owned exclusively, mode 2 | the same with `vmtest.sh hog2 ... --ini W98SB:IrqMode=2` | `irq: IRQ 5 by Simulate_Int (IrqMode=2, experimental)`, SBTEST passes |
 | the IRQ owned, shared | the same with `--ini IRQHOG:Share=1` | the shared virtual IRQ beside another owner |
-| FM and MPU-401 | `BAT=tests/vm/fmtest.bat vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
+| a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB logs that IRQ 5 is taken (with `--ini W98SB:IrqMode=2`: `Simulate_Int`, and SBTEST passes on IRQ 5) |
+| FM and MPU-401 | `BAT=tests/vm/fmtest.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
+| Adlib Tracker II's detection | `BAT=tests/vm/at2.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh at2 --retrace precise` (or `dumb`, QEMU's default) | `FMTEST /R` finds the OPL3 at 388h and 220h and prints how many reads of 3DAh the retrace waits took |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |
 | the DSP alone | `BAT=tests/vm/dsp.bat vmtest.sh dsp` | reset, version 4.05 |
 
@@ -130,7 +139,9 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
     tools/qemu/wavtone.py tmp/vm/helper/res/MIX.WAV
 
 The helper's recording of the suite holds six stretches of SBTEST's
-square wave at 460-480 Hz: 1.05 s, 2.25 s, 2.10 s, twice. Recording
+square wave at 450 to 500 Hz (wavtone's estimate), 1 to 2.5 s each.
+`/NODEV` plays the queue as a card would, so a pause of the helper
+shortens a stretch. Recording
 slows the DOS box (the file writes), so these runs are not timing
 evidence. On `golden-snd.img` with `--sound sb16` QEMU records what
 Windows played (`OUT/out.wav`). Windows' SB16 driver there needs the
@@ -151,25 +162,39 @@ The VxD's statistics count blocks and OPL writes.
     make kit
     tools/qemu/insttest.sh                                       # -> tmp/vm/inst/
 
-This is four boots of one disk. Every step is checked on the disk with
-mtools and with `REGEDIT /E` exports of the Run key and the uninstall
-key (`resN/` per boot). It exits 0 when every check passes:
+This is seven boots of one disk. Every step is checked on the disk with
+mtools and with `REGEDIT /E` exports of the Run key, the uninstall key,
+the VxD's key and the Device Manager entry's keys (`resN/` per boot). It
+exits 0 when every check passes:
 
-1. Install twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
+1. Install W98SB 0.5.0's INF (taken from git, it writes a `device=`
+   line), then this one twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
    DefaultInstall 128 C:\SB\W98SB.INF` (128 means no restart), then once
    with right-click > Install's flag 132. Checks: the two files in
-   `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, the device
-   line and each `[W98SB]` key once, the last `SET BLASTER` line the
-   INF's, the Run value and the uninstall entry.
-2. Without `vmtest`'s device line: `W98SB.VXD 0.5.0` in the VxD's log
-   from the installed line. The kit's `TEST\SBHTEST.BAT /NOPAUSE` passes
-   six times with `BLASTER from the environment` (`AUTOEXEC.BAT`). The
-   helper started from the Run key (its log, written at `/STOP`).
-3. Removal with the `UninstallString` as Add/Remove Programs runs it,
+   `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, no W98SB
+   device line left, `StaticVxD` in the registry, each `[W98SB]` key
+   once, the last `SET BLASTER` line the INF's, the Run value, the
+   uninstall entry and the Device Manager entry (class `MEDIA`, named in
+   the VxD's key, `DevLoader` `*CONFIGMG`).
+2. Without `vmtest`'s device line: `W98SB.VXD <version>` in the VxD's
+   log, loaded from the registry and only once. The kit's
+   `TEST\SBHTEST.BAT /NOPAUSE` passes six times with `BLASTER from the
+   environment` (`AUTOEXEC.BAT`). The
+   helper started from the Run key (its log, written at `/STOP`). Config
+   Manager runs the entry with no problem (`HKEY_DYN_DATA`). Then
+   `CSConfigFlags=1` is imported, as Device Manager's Disable writes it.
+3. Disabled: the VxD logs `disabled in Device Manager` and traps no port,
+   the helper ends with `no W98SB.VXD` in its log. Then the flag is
+   cleared and the entry deleted, as Device Manager's Remove does.
+4. Removed: the VxD logs `removed in Device Manager` and traps no port.
+   Then the INF is installed again.
+5. Reinstalled: the VxD traps its 22 ports again.
+6. Removal with the `UninstallString` as Add/Remove Programs runs it,
    while the helper runs: `WININIT.INI` gets `NUL=C:\W98SB\W98SBH.EXE`.
-4. Windows starts. The VxD is not loaded, the four files are gone, and
+7. Windows starts. The VxD is not loaded, the four files are gone, and
    there is no device line, no `[W98SB]` key, no active `SET BLASTER`
-   line (they are `REM` lines), no Run value and no uninstall key.
+   line (they are `REM` lines), no Run value, no VxD key, no Device
+   Manager entry and no uninstall key.
 
 What setupx does with each INF entry is in [build.md](build.md) "The
 installer and the kit".
@@ -192,9 +217,11 @@ driver, and the kit (`make kit`) copied over. Install, check and set it
 up the way a user does ([INSTALL.md](../INSTALL.md)): the kit's
 `TEST\SBHTEST.BAT` (six PASS lines, six beeps), then games by ear. Write
 what each game needs into [compat.md](compat.md). For numbers, use the
-helper's `/LOG` (stop it with `/STOP` first) and the profiling counters:
-`W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file` ([design.md](design.md)
-section 7).
+helper's `/LOG` (`W98SBH /SAVELOG` writes it while the helper plays on). Its `vxd:
+interrupts` line shows how quickly interrupts were delivered and
+acknowledged, the line after it how mode 2 delivered them. The profiling
+counters give the costs: `W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file`.
+Both are described in [design.md](design.md) section 7.
 
 ## Test-bed facts
 
