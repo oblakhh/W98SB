@@ -217,7 +217,7 @@ driver, and the kit (`make kit`) copied over. Install, check and set it
 up the way a user does ([INSTALL.md](../INSTALL.md)): the kit's
 `TEST\SBHTEST.BAT` (six PASS lines, six beeps), then games by ear. Write
 what each game needs into [compat.md](compat.md). For numbers, use the
-helper's `/LOG` (stop the helper with `/STOP` first). Its `vxd:
+helper's `/LOG` (`W98SBH /SAVELOG` writes it while the helper plays on). Its `vxd:
 interrupts` line shows how quickly interrupts were delivered and
 acknowledged, the line after it how mode 2 delivered them. The profiling
 counters give the costs: `W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file`.

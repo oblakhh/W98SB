@@ -7,6 +7,7 @@
  *
  *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/P ms] [/M ms] [/V dB] [/IDLE ms]
  *   W98SBH /STOP                 end the running instance
+ *   W98SBH /SAVELOG              the running instance writes its log (/LOG) now and plays on
  *   W98SBH /ZERO                 reset the VxD's profiling counters
  *   W98SBH /DUMP file            write the profiling counters to a file
  *
@@ -19,8 +20,8 @@
  * scale (Windows' own sounds and the MIDI synthesizer are much louder); the
  * mix leaves through waveOut in
  * 10 ms blocks. /WAV records the mix, /LOG saves the VxD's log and the
- * statistics when the helper ends, /NODEV opens no sound device (the clock
- * then plays the queue as a card would, and a pause of the helper longer
+ * statistics when the helper ends and on /SAVELOG (until then they are
+ * only in memory), /NODEV opens no sound device (the clock then plays the queue as a card would, and a pause of the helper longer
  * than the queue loses that time, as with a card), /Q sets how much sound
  * is kept queued in waveOut (default 60 ms; a driver that plays from a
  * large DMA buffer needs more than that buffer's half, or it plays in
@@ -784,7 +785,8 @@ void __stdcall start(void)
     static s16 buf[NBUF][BLOCK * 2];
     static char cmd[1024];
     WAVEFORMATEX wfx;
-    HANDLE stop, dev;
+    HANDLE stop, dev, ev[2];
+    DWORD r, nev;
     struct w98sb_info info;
     DWORD n;
     char *p = cmd, *a;
@@ -808,6 +810,10 @@ void __stdcall start(void)
             stop = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_STOP");
             if (stop) { SetEvent(stop); Sleep(1500); }
             ExitProcess(stop ? 0 : 1);
+        } else if (!lstrcmpiA(a, "/SAVELOG")) {   /* the log is kept in memory and written on request only */
+            HANDLE e = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_SAVELOG");
+            if (e) { SetEvent(e); Sleep(500); }
+            ExitProcess(e ? 0 : 1);
         } else if (!lstrcmpiA(a, "/WAV")) wav_path = arg_next(&p);
         else if (!lstrcmpiA(a, "/LOG")) log_path = arg_next(&p);
         else if (!lstrcmpiA(a, "/NODEV")) nodev = 1;
@@ -847,6 +853,9 @@ void __stdcall start(void)
     g_target = target;
     stop = CreateEventA(NULL, TRUE, FALSE, "W98SBH_STOP");
     if (GetLastError() == ERROR_ALREADY_EXISTS) ExitProcess(2);     /* one instance */
+    ev[0] = stop;
+    ev[1] = CreateEventA(NULL, FALSE, FALSE, "W98SBH_SAVELOG");    /* auto-reset */
+    nev = ev[1] ? 2 : 1;
 
     dev = CreateFileA(W98SB_DEVICE, 0, 0, NULL, 0, 0, NULL);
     memset(&info, 0, sizeof info);
@@ -885,9 +894,10 @@ void __stdcall start(void)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 
     vq_t = last = timeGetTime();
-    while (WaitForSingleObject(stop, wait) != WAIT_OBJECT_0) {
+    while ((r = WaitForMultipleObjects(nev, ev, FALSE, wait)) != WAIT_OBJECT_0) {
         u32 before = n_pcm_rec, before_opl = n_opl, before_midi = n_midi, gap;
         int active, feed;
+        if (r == WAIT_OBJECT_0 + 1) save_log(devname);   /* /SAVELOG: the log now, the sound plays on */
         now = timeGetTime();
         gap = now - last;
         last = now;

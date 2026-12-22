@@ -135,6 +135,7 @@ option, edit that value with regedit. The everyday options:
 | `/V dB` | Make-up gain on digital sound and FM, -24 to 24 (default 12), with a soft limiter instead of clipping. MIDI is not affected. |
 | `/IDLE ms` | Close the sound device when no DOS program has played anything for this long (default 3000). MIDI closes after ten times as long. `/IDLE 0` keeps both open all the time. |
 | `/LOG file` | When the helper ends, save the driver's log and the statistics to this file. |
+| `/SAVELOG` | Save the running helper's log now, to its `/LOG` file. The sound keeps playing. |
 | `/STOP` | End the running helper. Only one runs at a time. |
 
 And the ones for testing and measuring:
@@ -166,11 +167,13 @@ Add/Remove Programs is what removes W98SB for good.
 
 ### The log
 
-The helper writes `C:\W98SB\W98SBH.LOG` when it ends. The file holds
-the helper's statistics and the driver's log: the settings it read and
-whether it got every port. Windows' shutdown ends the helper without
-writing the log, so stop the helper yourself first:
-`C:\W98SB\W98SBH.EXE /STOP`.
+`C:\W98SB\W98SBH.EXE /SAVELOG` writes `C:\W98SB\W98SBH.LOG` at once, and
+the sound keeps playing. The file holds the helper's statistics and the
+driver's log: the settings it read and whether it got every port. Until
+you ask for it, all of this stays in memory, so W98SB doesn't keep writing
+to your disk (an SSD or an SD card) while you play. The helper also writes
+the log when you stop it (`/STOP`). Windows' shutdown ends the helper
+without writing it, and so does a crash, so save the log first.
 
 ## Game tips
 
@@ -310,8 +313,8 @@ Windows' MIDI output). If you want to know more,
 Use the project's issue tracker. Reports from other sound cards and
 games are welcome, good news included. It helps a lot if you send:
 
-- the helper's log (stop the helper first with
-  `C:\W98SB\W98SBH.EXE /STOP`, then take `C:\W98SB\W98SBH.LOG`),
+- the helper's log (run `C:\W98SB\W98SBH.EXE /SAVELOG` right after the
+  problem, then take `C:\W98SB\W98SBH.LOG`),
 - the first line of `VERSION.TXT`,
 - your sound card and its driver,
 - the game and its sound settings,

@@ -44,6 +44,10 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
   Nuked-OPL3-fast, a faster version of the same emulation. In our test it
   took less than half the time, which leaves slower PCs more room for the
   game.
+- **Save the log while you play.** `C:\W98SB\W98SBH.EXE /SAVELOG` writes
+  the helper's log at once, and the sound keeps playing. Before, you had
+  to stop the helper. The log stays in memory until you ask for it, so
+  W98SB doesn't wear out an SSD or SD card.
 
 ### Updating from 0.5.0
 

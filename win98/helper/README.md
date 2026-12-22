@@ -31,7 +31,8 @@ and winmm. The reasons for the flags are in
 
 The helper starts with Windows from the registry's Run key (the
 installer writes `C:\W98SB\W98SBH.EXE /Q 60 /LOG C:\W98SB\W98SBH.LOG`).
-One instance runs at a time, and `/STOP` ends it. Without the VxD it
+One instance runs at a time, `/STOP` ends it, and `/SAVELOG` makes it
+write its log while it plays on. Without the VxD it
 exits with code 3. In the test VM, `HELPER='/NODEV /WAV
 C:\SB\RES\MIX.WAV' tools/qemu/vmtest.sh helper` records the mix, and
 `tools/qemu/wavtone.py` measures it

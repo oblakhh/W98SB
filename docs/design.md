@@ -571,8 +571,9 @@ longer than the queue loses that time, as with a card), how much sound
 to keep queued in waveOut, how long digital sound waits before the mix
 (5 to 300, default 30), the MIDI delay, the make-up gain, how long the
 devices stay open without sound (0: always). `W98SBH /STOP`
-ends the running instance, `/ZERO` and `/DUMP file` reset and report the
-profiling counters. Recording with `/WAV` is for tests, because the file
+ends the running instance, `/SAVELOG` makes it write its log at once
+and play on (a second named event), `/ZERO` and `/DUMP file` reset and
+report the profiling counters. Recording with `/WAV` is for tests, because the file
 writes disturb the timing of the DOS box.
 
 ## 8. Measured costs and timings
