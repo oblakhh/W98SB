@@ -64,7 +64,9 @@ helper's start entry, such as `/V`, go back to the installer's as well.
 - A real Windows 98 SE PC with a Sound Blaster Audigy 2 ZS, whose driver
   shares its IRQ: Duke Nukem 3D, Doom and Comanche 3 on the card's IRQ 5
   and on a free IRQ 7, the sound delay measured with the helper's log,
-  and the installer installed over a hand-made setup.
+  and the installer installed over a hand-made setup. The new FM
+  emulation with Doom, Hexen, Duke Nukem 3D, Comanche 3 and Adlib
+  Tracker II.
 - A test VM (Windows 98 SE in QEMU): the SBTEST suite, an IRQ held by
   another driver, the installer (installing over 0.5.0, Device Manager's
   Disable and Remove, removal), and Duke Nukem 3D's and Doom's demos.
@@ -79,6 +81,9 @@ helper's start entry, such as `/V`, go back to the installer's as well.
 - Installing over an earlier installation still sets `[W98SB]` back to
   the defaults and adds another `SET BLASTER` line. The installer still
   does not ask for the restart it needs.
+- Doom II with FastDoom 0.8 crashes with Adlib or Sound Blaster music.
+  Choose General MIDI or no music in its setup (`FDSETUP.EXE`). With
+  0.5.0 it didn't find the FM chip and played no FM music at all.
 - The other limits of 0.5.0 below still apply, except what it says about
   the IRQ and the sound delay.
 

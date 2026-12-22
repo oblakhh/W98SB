@@ -146,6 +146,10 @@ row in [design.md](design.md) section 10 as well.
 
 ## Compatibility
 
+- **FastDoom 0.8 crashes with FM music** (Adlib or Sound Blaster), a
+  stack fault in its timer interrupt ([compat.md](compat.md), below the
+  games table). To try: a newer FastDoom in the VM, then whether the
+  VxD can answer OPL status reads more cheaply. Each read now traps.
 - **Windows 95 and Windows 98 first edition** are untested. Only Windows
   98 SE has run W98SB. The SBTEST suite and a game on each would settle
   it.

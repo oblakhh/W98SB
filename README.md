@@ -186,6 +186,9 @@ without writing it, and so does a crash, so save the log first.
 - **Games that only read `BLASTER`.** FastDoom has no sound setup of
   its own and takes everything from `BLASTER`. If such a game is silent
   while others play, check the line in `C:\AUTOEXEC.BAT`.
+- **FastDoom 0.8 and FM music.** With Adlib or Sound Blaster music
+  FastDoom crashes shortly after the start. Choose General MIDI or no
+  music in `FDSETUP.EXE`. The sound effects work with Sound Blaster.
 - **Volume.** Without help, DOS games come out much quieter than
   Windows' own sounds, which is why the helper adds 12 dB. If that is
   too much or too little for your games, change `/V` in the helper's Run

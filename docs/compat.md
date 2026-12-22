@@ -19,7 +19,7 @@ Played by ear in Windows 98 SE DOS boxes on the real PC, the helper with
 | Duke Nukem 3D 1.3D | effects, FM and General MIDI music | DOS/4GW: the DPMI memory (below). `SETUP.EXE`: Sound Blaster, the IRQ and DMA 1, 16-bit DMA 5, 16-bit stereo 44 kHz, music Sound Blaster (FM) or General MIDI at 330. The game's own effects volume decides how loud the effects are next to the music. |
 | Comanche 3 | effects and music | It does not set the SB16 mixer at all and plays at the mixer's reset levels (voice and FM at full). |
 | Doom | effects and music | DOS/4GW: the DPMI memory (below). |
-| Doom II with FastDoom 0.8 | effects and music | FastDoom reads only the `BLASTER` variable, nothing in its own setup (below). |
+| Doom II with FastDoom 0.8 | effects, General MIDI music | FastDoom reads only the `BLASTER` variable, nothing in its own setup (below). Adlib or Sound Blaster music crashes it (below). |
 | Hexen | effects and music | DOS/4GW: the DPMI memory (below). |
 | F-22 Lightning II | effects and music | |
 | TFX | effects and music | |
@@ -39,6 +39,22 @@ the interrupt waits for protected mode, Comanche 3 plays clean in mode 2
 on the real PC and Doom with a light crackle, and Doom II under FastDoom
 crashed with loud noise. That is why mode 2 is an experiment and not a
 fallback ([design.md](design.md) sections 5 and 10).
+
+FastDoom 0.8 with Adlib or Sound Blaster music stops about 1.5 s after
+the music starts with "DOS/32A run-time (6001): exception 0Ch", a stack
+fault on a small stack, in mode 1, on the real PC and in the VM, with
+the helper of 0.5.0 and the current one. FastDoom builds the Apogee
+Sound System's timer code without its own stack (`ns_task.c`: `NOINTS`,
+no `USESTACK`), so the music, FM register writes included, runs in the
+timer interrupt on DOS/32A's interrupt stack. Each register write is 2
+port writes and 33 status reads, and each of them traps into the VxD,
+which takes far longer than a real chip. We suspect the interrupt then
+nests until the stack overflows (not proven). Duke Nukem 3D uses the
+same code with its own 2 KB stack and plays. With the VxD of 0.5.0
+FastDoom did not find the OPL (the timers ran only on real time, see
+"Test programs") and played without FM music. A newer FastDoom, or
+cheaper OPL port accesses, are the next things to try
+([open-points.md](open-points.md)).
 
 ## Test programs
 
