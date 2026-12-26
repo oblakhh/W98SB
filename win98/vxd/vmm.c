@@ -57,23 +57,3 @@ __declspec(naked) u32 __cdecl vmm_selector_map_flat(u32 vm, u32 selector, u32 fl
     (void)vm; (void)selector; (void)flags;
     VMM_JMP(0x006E)
 }
-
-#define VMM_CALL(svc) _asm { int 20h } _asm { dw svc } _asm { dw 0x0001 }
-
-/* A hardware interrupt simulated the way VPICD does it, without waiting in
- * ring 0: Call_When_VM_Returns (000Dh: EAX time-out, EDX reference, ESI
- * callback) first, because it hooks the VM where it is now ("call when the VM
- * returns to where it is now", Win95 DDK), then Simulate_Int (0046h). The
- * callback runs when the handler's IRET returns there. EBX VM, EBP client
- * registers from the arguments. */
-__declspec(naked) void __cdecl vmm_simulate_hw_int(u32 vec, u32 vm, u32 crs, void (*cb)(void), s32 timeout)
-{
-    (void)vec; (void)vm; (void)crs; (void)cb; (void)timeout;
-    _asm { push ebp } _asm { push ebx } _asm { push esi } _asm { push edx }
-    _asm { mov ebx, [esp + 24] } _asm { mov ebp, [esp + 28] } _asm { mov esi, [esp + 32] } _asm { mov eax, [esp + 36] }
-    _asm { xor edx, edx }
-    VMM_CALL(0x000D)                    /* Call_When_VM_Returns */
-    _asm { mov ebx, [esp + 24] } _asm { mov ebp, [esp + 28] } _asm { mov eax, [esp + 20] }
-    VMM_CALL(0x0046)                    /* Simulate_Int: EAX vector */
-    _asm { pop edx } _asm { pop esi } _asm { pop ebx } _asm { pop ebp } _asm { ret }
-}

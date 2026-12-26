@@ -735,12 +735,12 @@ static void save_log(const char *dev)
             const struct w98sb_diag *d = &shm->diag;
             fput(f, "vxd: interrupts (ms <=1, <=3, <=6, <=12, <=24, <=48, more): block end to acknowledgement %lu %lu %lu %lu %lu %lu %lu; "
                  "request to delivery %lu %lu %lu %lu %lu %lu %lu; delivery to the handler's IRET %lu %lu %lu %lu %lu %lu %lu; "
-                 "block ends before the last was acknowledged %lu, requests while the handler ran %lu; "
+                 "block ends before the last was acknowledged %lu; "
                  "acknowledged with nothing pending %lu\r\n",
                  d->ack_ms[0], d->ack_ms[1], d->ack_ms[2], d->ack_ms[3], d->ack_ms[4], d->ack_ms[5], d->ack_ms[6],
                  d->dlv_ms[0], d->dlv_ms[1], d->dlv_ms[2], d->dlv_ms[3], d->dlv_ms[4], d->dlv_ms[5], d->dlv_ms[6],
                  d->isr_ms[0], d->isr_ms[1], d->isr_ms[2], d->isr_ms[3], d->isr_ms[4], d->isr_ms[5], d->isr_ms[6],
-                 d->late, d->coalesced, d->ack_idle);
+                 d->late, d->ack_idle);
             fput(f, "vxd: interrupt requests held until the handler's IRET %lu, made again by the 20 ms watchdog %lu, handler "
                  "started again before its IRET %lu, IRETs not seen within 100 ms %lu\r\n", shm->irq_held, shm->irq_again,
                  shm->irq_nested, shm->irq_iret_to);
@@ -769,12 +769,6 @@ static void save_log(const char *dev)
                      c->fix_ms < 0 ? -c->fix_ms : c->fix_ms, c->fix_ms < 0 ? "behind" : "ahead", c->fix_sys_ms, n_time,
                      c->time_done_ms);
             }
-            fput(f, "vxd: mode 2 delivered while masked %lu, while a higher IRQ was in service %lu, while a lower one was %lu, "
-                 "in V86 mode %lu (with a protected-mode program %lu); held back until the program was in protected mode "
-                 "again %lu, for (ms as above) %lu %lu %lu %lu %lu %lu %lu, still in V86 mode when the wait ended %lu\r\n",
-                 d->masked, d->higher, d->lower, d->v86, d->v86_pm, d->deferred,
-                 d->def_ms[0], d->def_ms[1], d->def_ms[2], d->def_ms[3], d->def_ms[4], d->def_ms[5], d->def_ms[6],
-                 d->pm_miss);
         }
         fput(f, "helper: pcm records %lu frames %lu, opl writes %lu (resyncs %lu), midi bytes %lu messages %lu, "
              "blocks %lu, lapped %lu, underruns %lu, dropped frames %lu, fifo max %lu\r\n",

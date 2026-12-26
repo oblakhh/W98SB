@@ -5,7 +5,6 @@
 # DOS prompt of the Windows 98 test VM with W98SB.VXD loaded.
 #
 #   tools/qemu/vmtest.sh sbtest                 # -> tmp/vm/sbtest/
-#   tools/qemu/vmtest.sh sim --ini W98SB:IrqMode=2
 #   BAT=tests/vm/dsp.bat tools/qemu/vmtest.sh dsp
 #   EXTRA=build/win98/IRQHOG.VXD tools/qemu/vmtest.sh hog --vxd IRQHOG.VXD   # more files into C:\SB
 #

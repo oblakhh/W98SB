@@ -17,7 +17,7 @@ Options of run/start:
     --stage DIR      files copied to C:\\SB (several allowed; RUN.TXT among them
                      drives the run, see win98/w98run/w98run.c)
     --vxd NAME       add "device=C:\\SB\\NAME" to SYSTEM.INI [386Enh] (several)
-    --ini SEC:K=V    set a SYSTEM.INI entry (several), e.g. W98SB:IrqMode=1
+    --ini SEC:K=V    set a SYSTEM.INI entry (several), e.g. W98SB:Irq=7
     --sound sb16|sb16-240|none  QEMU's sb16 (220h/IRQ 5/DMA 1/5, or 240h/IRQ 10/
                      DMA 3/7) for Windows' own sound driver, writing OUT/out.wav
     --retrace dumb|precise  QEMU's VGA retrace bit (port 3DAh): dumb (QEMU's
