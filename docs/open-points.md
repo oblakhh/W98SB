@@ -1,11 +1,10 @@
 # Open points
 
 Things we know about but haven't solved yet. If you'd like to help,
-start here: each entry says what happens, what we already know, and what
-would settle it. Limits we chose on purpose, such as no recording, no
-ADPCM and one emulated card for all DOS boxes, are in the root
-`README.md` under "Known limits" and in [design.md](design.md) section 1
-instead.
+start here: each entry says what happens and what would settle it.
+Limits we chose on purpose, such as no recording, no ADPCM and one
+emulated card for all DOS boxes, are in the root `README.md` under
+"Known limits" and in [design.md](design.md) section 1 instead.
 
 When you settle a point, move its fact into the reference document the
 entry names, with how it was measured, and delete the entry here, all in
@@ -17,148 +16,170 @@ row in [design.md](design.md) section 10 as well.
 - **The DMA flip-flop** is tracked by a heuristic ([design.md](design.md)
   section 4). A program that reads a single byte of a channel's address
   or count, or relies on the flip-flop across channels, gets the bytes
-  swapped until the next mask or mode write. We have seen none so far.
+  swapped until the next mask or mode write. No such program is known.
   A game that does it, or a way to see VDMAD's flip-flop, would settle
   it.
-- **Recording, ADPCM, DSP E2h, MPU-401 interrupts** are not emulated
-  ([design.md](design.md) section 1). This becomes work when someone
-  finds a game that needs one of them ([compat.md](compat.md)).
+- **Details read from games' drivers, each without a game that shows
+  it.** Writes to mixer registers 80h and 81h are ignored. DSP command
+  E2h takes its byte and writes nothing through DMA. A read of 2xCh
+  never shows the DSP busy. Port 2A2h is not emulated. A single block
+  ends a few instructions after its command only when it is shorter
+  than 1 ms, and one driver's test block is 16 bytes at 2.5 ms. A game
+  that needs one of them would say which to build.
 
 ## Interrupt and timing
 
-- **Why VPICD's delivery waits about one block period.** With
-  `IrqMode` 1 the game's handler starts 11.6 ms after the request on
-  average (Duke Nukem 3D at 22 kHz, 85 interrupts per second, on a real
-  PC, profiling counters). With `Simulate_Int` alone it is 0.05 ms. We
-  suspect the DOS VM's next time slice. The sound is not affected. A
-  measurement of where the time goes (VPICD's procedures, the scheduler)
-  would settle it.
-- **VMM time-outs held up.** The 1 ms time-out came up to 208 ms late in
-  one long Duke Nukem 3D session on a real PC (10 to 53 ms in others).
-  A `Set_Async_Time_Out` beside it would tell blocked event dispatch from
-  a blocked IRQ 0 (CLI or SMI). That measurement would settle it.
-- **A DOS file write during a transfer** stalled SBTEST's main loop for
-  about 3 s in the VM while its interrupt handler and the transfer kept
-  time. Real-mode `SBTEST /A8` with redirected output then counts 21 to
-  31 interrupts instead of 12. The DOS/4GW build and `/A16` do not show
-  it. We do not know whether the 1 ms timer period, the trap load or the
-  VM's disk slows Windows' file path. The same run on a real PC would
-  tell, followed by a profile if it shows there.
-- **Mode 2, the experiment (`IrqMode=2`), is not as solid as mode 1.**
-  It is no longer used unless asked for (design.md section 10). On the
-  real PC Doom still crackles lightly in it, and Doom II under FastDoom
-  crashed with loud, high-pitched noise (no log: the PC had to be
-  restarted). Duke Nukem 3D's DOS box ended with "illegal operation" in
-  mode 2 in 1 of 9 VM runs on IRQ 5 and 4 of 6 on IRQ 7. Since a DOS/4GW game's interrupt waits for
-  protected mode (design.md section 5), 0 of 3 runs on IRQ 7 crashed,
-  against 1 of 3 without it: too few runs to call it solved. Once, Doom
-  stopped with a general protection fault in DMX's start-up on IRQ 7 with
-  `IrqMode=2` and a build that held interrupts back without
-  `PEF_Wait_In_PM` (not seen in 3 later runs, nor without the change).
-  `PEF_Wait_In_PM` = 80h is not from a source we have, but the counters
-  confirm it in the VM and on the real PC, the event checks the mode
-  itself anyway, and `PmWait=0` switches it off. Mode 2 also ignores the
-  game's mask for the IRQ and never shows it in service in the virtual
-  PIC, so Doom and Comanche 3 ignore its interrupts on IRQ 7 (design.md
-  section 5). Only VPICD keeps that state, for the IRQ's owner. A way to show the
-  interrupt in service while another driver owns the IRQ is not known.
-  Whether Comanche 3 plays in mode 2 on another IRQ is untested.
-- **The light crackle left in Doom in mode 2.** Since the interrupt
-  waits for protected mode, the real PC shows 0 deliveries in V86 mode
-  and 18 acknowledgements 12 ms or more late in a session of Comanche 3
-  and Doom (185 before, design.md section 9). Which of those 18 Doom
-  hears, and why they are late, is open. A long DOS call (a level load)
-  still holds the interrupt back, where VPICD would switch to protected
-  mode at once.
-- **A DOS box killed while it plays, then a new one.** In the VM, 2 of 12
-  runs (Duke Nukem 3D killed after 90 s, then SBTEST in a new box) hung:
-  SBTEST wrote no result and Windows did not shut down. One of the two
-  was in mode 1, so it is not mode 2's doing. The logs of both were
-  overwritten. A run that keeps its logs would show where it stops.
+- **A game's picture hangs briefly when the output runs dry.** With
+  Epic Pinball on the compatible path and the choice Aggressive the
+  table's scroll has short hangs on a real PC, and none with Balanced.
+  In the helper's log the card running dry and helper rounds of more
+  than 10 ms go together with the game's long intervals between port
+  accesses ([design.md](design.md) section 14, "Is the program held
+  up?"). What the helper or the sound card's driver does in those long
+  rounds is not known. A profile of such a round would tell whether the
+  work can be spread.
+- **King's Quest VI's demo sometimes plays no speech.** About one start
+  in ten, in the VM and on a real PC: the driver's one-byte test block
+  plays and nothing after it, while the intro goes on with its texts. A
+  port log (`Verbose=2`) of a silent run next to one of a good run
+  would show where they part.
+- **Several owed interrupts in a row.** A poll that finds two block
+  ends delivers two interrupts, the second right after the first
+  handler's IRET, and a program that reads the DMA address in its
+  handler (the Apogee Sound System) reads the same position twice. A
+  card would have raised one. Programs that count blocks want each.
+  To find out: which games meet it, and whether one interrupt per poll
+  would serve both kinds.
+- **CPUs without an invariant time stamp counter** get VTD's clock for
+  the card ([design.md](design.md) section 15), which loses time while
+  a game keeps interrupts off for longer than its timer period. No such
+  PC has run W98SB. A session there with the helper's `clock:` lines
+  would tell, and `Clock=2` forces the counter for a comparison.
+- **Suspend and resume.** The time stamp counter may stop or start from
+  zero when a PC goes to sleep (APM). The card's clock then stands still
+  or leaps once, and a transfer that was running would be cut. Not
+  tested: a game played through a suspend would show it.
+- **Other Windows versions.** Only Windows 98 SE has run W98SB. Windows
+  95, Windows 98 first edition and Windows Me are untested: the SBTEST
+  suite and a game on each would settle that. The timer fix is
+  installed only where the VxD finds Windows 98's timer device as it
+  knows it (VMM 4.10 and three marks of VTD, [design.md](design.md)
+  section 15). Windows 98 first edition has the same version number and
+  may pass that check with a VTD that differs. A look at each
+  version's VTD would say whether the fix is right there or can be
+  offered there.
+- **The time of day in whole steps.** The helper sets Windows' time of
+  day right by the timer fix's sum once a second has come together.
+  After two and a half minutes of Epic Pinball on a real PC the clock
+  is within a second. Whether `SetSystemTime` rounds each step (to the
+  BIOS tick of 55 ms, or to the real-time clock's second) and so
+  drifts one way over hours of play is not measured. An hour of Epic
+  Pinball against a watch would tell.
+- **A DOS program stalls in the VM while files are written.** A DOS
+  file write during a transfer stalls SBTEST's main loop for about 3 s
+  while its interrupt handler and the transfer keep time: real-mode
+  `SBTEST /A8` with redirected output counts 21 to 31 interrupts
+  instead of 12. The DOS/4GW build and `/A16` do not show it. And with
+  the helper recording (`HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV'
+  tools/qemu/vmtest.sh helper`) `SBTEST32 /A16` starts its transfer and
+  does not return in 1 of 4 runs. Neither is tried on a real PC, where
+  nothing writes files while a game plays. `SBTEST /A8` with redirected
+  output on a real PC would tell whether the VM or Windows' file path
+  is the cause of the first, and the VxD's `Verbose=2` log of a hanging
+  run is the place to look for the second.
 
 ## Helper
 
-- **SBTEST32 /A16 can hang while the helper records a WAV file.** In the
-  VM, `HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' tools/qemu/vmtest.sh
-  helper` hung in 1 of 4 runs. The last program of the suite, SBTEST32
-  /A16 (DOS/4GW, 16-bit stereo 44.1 kHz on DMA 5), had started its
-  transfer (the VxD's log) and did not return. The run timed out with an
-  empty MIX.WAV. The other three runs passed in 63 to 97 s, and the suite
-  without the helper passes. It may be related to the stall of a DOS
-  program while files are written (the entry above). We have not seen it
-  on a real PC, where the helper runs without `/WAV`. The cause would
-  settle it, and the VxD's `Verbose=2` log of a hanging run is the place
-  to look.
-- **System VM starvation.** Under a full-screen game the helper's loop
-  runs within 10 ms in 97 to 99 % of its rounds, with a few pauses of 80
-  to 250 ms (on a real PC). If that ever turns out to be too little, the
-  VxD could boost the System VM when the ring fills
-  (`Adjust_Exec_Priority`, or a Win32 event set through VWIN32). It
-  takes a game that drops sound because of it, and then that change.
-- **Sound skipped after long pauses.** A pause of the helper longer than
-  its waveOut queue now costs that much sound, skipped or drained 2 %
-  faster, instead of a lasting delay (design.md section 4). In the VM
-  Duke Nukem 3D's level loads hold the helper off for up to 1.4 s. The
-  boost above would shorten such gaps. The helper's `/LOG` shows how often
-  it caught up and by how much, and a real PC's numbers would tell
-  whether it matters there.
-- **Frame pacing in mode 1 on a real PC.** On a real PC (Core i3, a PCI
-  sound card, `Irq=7`) Duke Nukem 3D stuttered visibly in mode 1 and ran
-  more evenly in mode 2 as it was in 0.5.0. Our suspects: VPICD's delivery waits about one
-  block for the DOS VM's next time slice (above), the helper's 5 ms loop
-  and Nuked OPL3 taking time slices from the game (Windows' default
-  `MinTimeSlice` is 20 ms), and the game's PIF (idle sensitivity). Frame
-  intervals from the capture card and the helper's loop gaps in both
-  modes, then with a smaller `MinTimeSlice` and a low idle sensitivity,
-  would tell which.
+- **Other sound cards.** One card has played W98SB's sound on real
+  hardware, an Audigy 2 ZS with 64 DirectSound hardware buffers
+  ([design.md](design.md) section 11). Three things may differ on the
+  direct path elsewhere. A driver may give no hardware buffer with
+  `DSBCAPS_CTRLFREQUENCY` (the helper then makes a new buffer for each
+  sample rate). A card may not play frames written between the play
+  and the write cursor, and then the time-outs that come 5 to 10 ms
+  late crackle until `/DL 10` is set. A driver may copy the buffer to
+  the card in `Unlock`, and then nothing the VxD writes is heard. On
+  the compatible path, drivers that play from a large DMA buffer need
+  a longer queue (`/Q`). Reports from other PCs would settle it, each
+  with the exported log and what was heard, written into
+  [compat.md](compat.md).
+- **The DirectSound buffer's memory once the helper or the buffer is
+  gone.** When the helper is ended from outside, Windows closes its
+  handle and the VxD lets go at that `DIOC_CLOSEHANDLE` without writing
+  again. Whether DirectSound frees the buffer before or after that is
+  not known, and until then the VxD's time-out may write. At
+  `DSERR_BUFFERLOST` the helper tells the VxD to let go, and between
+  the loss and the helper's next round (5 ms, longer when Windows holds
+  the helper off) the VxD still writes. The pages are locked, so they
+  are not given to anyone else, but what the driver does with them is
+  its own business. The VM has only software buffers and loses none. A
+  helper ended during a game on a real PC with a hardware buffer,
+  several times, would show whether Windows stays up.
+- **The start of a sound on the direct path.** DirectSound is closed
+  30 s after the last digital sound. The next sound opens it again, and
+  what the game plays until the buffer is attached goes through the
+  helper's mix, where it comes about 15 ms later than the VxD's sound
+  (75 ms through waveOut) and lies over what follows it. The same
+  happens for one round of the helper's loop when a game changes its
+  sample rate. How long the opening takes on a real PC and whether the
+  doubled start is heard is not measured. If it is, the helper could
+  keep the buffer (stopped) for longer.
+- **FM is too loud for the make-up gain in some games.** The 12 dB
+  make-up gain (`/V`) applies to digital sound and FM alike. A game
+  that plays FM at full level is driven into the helper's limiter and
+  sounds overdriven: Sam & Max Hit the Road's demo with its AdLib or
+  4-operator FM music on a real PC. Doom's AdLib music stays below the
+  limit. The gain is there for quiet digital sound: Duke Nukem 3D's
+  effects are far too quiet without it next to MIDI music. To try: a
+  separate, lower gain for FM, its default found by comparing Doom and
+  Duke Nukem 3D with FM music against Sam & Max.
+- **The presets' values.** Balanced is measured on a real PC. Of
+  Aggressive only the waveOut half is. Its 10 ms for FM through
+  DirectSound and all of Relaxed are estimates ([design.md](design.md)
+  section 13). FM through DirectSound with Balanced has 9 gaps in a
+  Doom session, all where Windows holds the helper off for 40 ms and
+  more (section 12), and whether a heavier game makes gaps that are
+  heard in the music is not known. Sessions with each preset and the
+  helper's log (the gaps it counts) would settle them.
+- **FM after the helper starts anew.** A new helper's OPL3 starts from
+  reset. A game that is playing has written its instruments to the old
+  one, so its music can sound wrong until it writes them again. How
+  games sound through a restart is not tested. The driver could keep
+  the OPL registers as the game last wrote them (two arrays of 256
+  bytes in the shared memory) for a new helper to replay.
 
 ## Installer
 
 - **An installation over an earlier one** sets the `[W98SB]` keys back to
   their defaults and adds another `SET BLASTER` line to `C:\AUTOEXEC.BAT`.
-  setupx applies `UnSet` after `CmdAdd`, so the INF cannot remove the
-  earlier line first ([build.md](build.md) "The installer and the kit").
-  setupx has no "add only if missing" for INI entries either (measured
-  in the VM: a plain add and flag 2 overwrite an existing value, flag 3
-  adds a second line, the old entry `"Key=*"` with flag 2 keeps an
-  existing value but adds no missing one). The plan for a next version:
-  the INF writes no `[W98SB]` keys at all (the driver has the same
-  defaults built in), and W98SB puts `BLASTER` into the environment the
-  DOS boxes inherit, built from its own settings, so the INF no longer
+  setupx cannot do better with INI entries and `AUTOEXEC.BAT`
+  ([build.md](build.md) "The installer and the kit"). The plan: the
+  INF writes no `[W98SB]` keys at all (the driver has the same defaults
+  built in), and W98SB puts `BLASTER` into the environment the DOS
+  boxes inherit, built from its own settings, so the INF no longer
   touches `C:\AUTOEXEC.BAT` and `BLASTER` always matches `[W98SB]`.
-- **W98SB loaded by its Device Manager entry.** Today the entry only
-  switches the static VxD off at the next start. Loaded by the entry, the
-  way a sound card's VxD is loaded (`DevLoader`), W98SB could be switched
-  on and off without a restart and keep its settings there. That needs
-  three things: the settings from the registry (`Get_Profile_*` works
-  only during initialisation), another moment than `Init_Complete` to
-  take over VDMAD's DMA ports (a VxD loaded later probably never gets
-  it), and undoing every hook, trap and time-out when Windows unloads it.
 - **More than one hardware profile.** The VxD checks the profile named by
   `IDConfigDB`'s `CurrentConfig`, and the removal deletes Device
-  Manager's setting in profile `0001` only. Untested with several
+  Manager's setting in profile `0001` only. Not tested with several
   profiles.
 - **The restart prompt.** The INF's `Reboot` line does not make setupx
   ask for a restart, neither from right-click > Install's command line
-  (flag 132) nor in the removal (flag 4). For now the install document
-  tells the user to restart. This is settled when someone finds a way to
-  make setupx ask and it passes `tools/qemu/insttest.sh`.
+  (flag 132) nor in the removal (flag 4). So the install document tells
+  the user to restart. This is settled when someone finds a way to make
+  setupx ask and it passes `tools/qemu/insttest.sh`.
 
-## Compatibility
+## Ideas
 
-- **FastDoom 0.8 crashes with FM music** (Adlib or Sound Blaster), a
-  stack fault in its timer interrupt ([compat.md](compat.md), below the
-  games table). To try: a newer FastDoom in the VM, then whether the
-  VxD can answer OPL status reads more cheaply. Each read now traps.
-- **Windows 95 and Windows 98 first edition** are untested. Only Windows
-  98 SE has run W98SB. The SBTEST suite and a game on each would settle
-  it.
-- **Other sound cards.** On real hardware only one PCI sound card has
-  played W98SB's sound. In the VM there is no sound driver, or Windows'
-  own SB16 driver. Drivers that play from a large DMA buffer need a
-  longer queue (`/Q`). Reports from other PCs would settle it, each
-  written into [compat.md](compat.md).
-- **Several DOS boxes playing at once** share the one emulated card. It
-  belongs to the box that last touched its ports ([design.md](design.md)
-  section 2). Changing that is not planned. It would take a card per DOS
-  VM.
+Not problems, but things that could be built:
+
+- **The timer fix by itself.** Games that set the timer anew in every
+  frame stutter in any Windows 98 DOS box, also for people who run
+  another Sound Blaster emulation or none. The fix could be a small VxD
+  of its own.
+- **More settings on the page.** The volume (`/V`) and the MIDI delay
+  (`/M`) are options in the Run value only. They could move to the
+  registry key and onto the Settings page.
+- **The VxD's time for all of the helper.** `/NODEV`'s queue and the
+  waveOut path's pacing go by `timeGetTime`, which loses time in the
+  VM. MIDI already asks the VxD for the time, and these two could do
+  the same.

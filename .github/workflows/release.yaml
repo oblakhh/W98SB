@@ -137,7 +137,7 @@ jobs:
           ### Installation
 
           Unzip \`w98sb-$LABEL.zip\`, right-click \`W98SB.INF\` in its folder \`W98SBKIT\` > Install, and restart Windows.
-          If your sound card uses IRQ 5, or the installer could not set \`BLASTER\` in
+          If your sound card's driver does not share IRQ 5, or the installer could not set \`BLASTER\` in
           \`C:\\AUTOEXEC.BAT\`, \`INSTALL.TXT\` in the kit shows you what to do. \`TEST\\SBHTEST.BAT\` checks the result.
 
           The complete source of this build is \`w98sb-$LABEL-source.tar.gz\`, and \`SHA256SUMS\` lists the files' checksums.

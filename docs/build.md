@@ -6,10 +6,6 @@ the version lives, the build container, how CI and releases build it,
 and how the installer and the kit are put together. The tests have
 their own page, [testing.md](testing.md).
 
-Contents: Requirements, Targets, Flags and why, The version, The build
-container, Continuous integration, Releases, The installer and the kit,
-The build scripts.
-
 ## Requirements
 
 Any x86-64 Linux with:
@@ -17,7 +13,7 @@ Any x86-64 Linux with:
 | What | For | Where it comes from |
 | --- | --- | --- |
 | GNU make, gcc, python3 | everything: the host tests, `tools/lefix.py`, `tools/check_version.py` | the distribution |
-| Open Watcom V2 (`wcc386`, `wlink`, `wcl`, `wcl386`) in `/opt/watcom` or `$WATCOM` | `W98SB.VXD`, `IRQHOG.VXD`, the DOS test programs. `DOS4GW.EXE` is copied from its `binw/` | the `ow-snapshot.tar.xz` of a release on github.com/open-watcom/open-watcom-v2 |
+| Open Watcom V2 (`wcc386`, `wcc`, `wrc`, `wlink`, `wcl`, `wcl386`) in `/opt/watcom` or `$WATCOM` | `W98SB.VXD`, `W98SBUI.DLL`, `IRQHOG.VXD`, the DOS test programs. `DOS4GW.EXE` is copied from its `binw/` | the `ow-snapshot.tar.xz` of a release on github.com/open-watcom/open-watcom-v2 |
 | MinGW-w64, 32-bit (`i686-w64-mingw32-gcc`, `MINGW=` overrides) | `W98SBH.EXE`, `W98RUN.EXE` | the distribution (`gcc-mingw-w64-i686`) |
 | zip (or python3's `zipfile`), git | `make kit` (the zip, `VERSION.TXT`'s commit) | the distribution |
 
@@ -39,19 +35,24 @@ build container" below).
 
 | Output of `make` | What | Built with |
 | --- | --- | --- |
-| `build/win98/W98SB.VXD` | the driver: `win98/vxd/` and `win98/core/sbcore.c` | `wcc386`, `wlink system win_vxd`, `tools/lefix.py` |
-| `build/win98/W98SBH.EXE` | the helper, Nuked OPL3 linked in | MinGW, no C run-time |
+| `build/win98/W98SB.VXD` | the driver: `win98/vxd/` and `win98/core/` (`sbcore.c`, `direct.c`, `timerfix.c`) | `wcc386`, `wlink system win_vxd`, `tools/lefix.py` |
+| `build/win98/W98SBH.EXE` | the helper, with Nuked OPL3 and `win98/core/timerfix.c` linked in | MinGW, no C run-time |
+| `build/win98/W98SBUI.DLL` | the Settings page in Device Manager, a 16-bit DLL: `win98/devmgr/` | `wcc`, `wrc`, `wlink system windows_dll` |
 | `build/win98/W98RUN.EXE` | the test VM's runner | MinGW, no C run-time |
 | `build/win98/IRQHOG.VXD` | a test double that owns an IRQ | as `W98SB.VXD` |
 | `build/dos/sbtest/` | `SBTEST.EXE`, `SBTEST32.EXE` with `DOS4GW.EXE` | `tools/dos/sbtest/build.sh` (Open Watcom) |
 | `build/dos/fmtest/FMTEST.EXE` | the OPL and MPU-401 test | `tools/dos/fmtest/build.sh` (Open Watcom) |
+| `build/dos/ticktest/TICKTEST.EXE` | the clock test's DOS program | `tools/dos/ticktest/build.sh` (Open Watcom) |
 
 For a given Open Watcom and MinGW build the output is reproducible.
 
-`make test` builds and runs `win98/tests/test_sbcore.c` against
-`win98/core/sbcore.c` and `win98/tests/test_latency.c` against
-`win98/helper/latency.h` with the host's gcc (no Windows, no VM), then
-`tools/check_version.py` ("The version" below).
+`make test` builds and runs the five host tests with the host's gcc (no
+Windows, no VM): `win98/tests/test_sbcore.c` against
+`win98/core/sbcore.c`, `test_latency.c` against
+`win98/helper/latency.h`, `test_direct.c` against `win98/core/direct.c`,
+`test_dsmix.c` against `win98/helper/dsmix.h` and `test_timerfix.c`
+against `win98/core/timerfix.c`. Then it runs `tools/check_version.py`
+("The version" below).
 
 `make kit` runs `install/kit.sh`, which gathers the kit for users:
 `build/kit/W98SBKIT/` (8.3 names, CR LF text files) and
@@ -87,19 +88,20 @@ The flags are in the `Makefile`. Here are the reasons.
 - Because of these modules the VxD carries the notice of the Sybase Open
   Watcom Public License 1.0 section 2.2(d) in its data
   (`w98sb_ow_notice`, `win98/vxd/main.c`). The DOS programs, which link
-  Open Watcom's DOS C library, carry the same notice from
-  `tools/dos/ownotice.h`.
+  Open Watcom's DOS C library, and `W98SBUI.DLL`, which links its 16-bit
+  Windows C library, carry the same notice from `tools/dos/ownotice.h`.
 - VMM services are called through `#pragma aux` with the bytes of
   `int 20h; dw service; dw device` (`win98/vxd/vmm.h`), the C-convention
   services through naked jumps (bit 15 of the service number).
-- The SB core (`win98/core/sbcore.c`) is in the C99 subset both GCC and
-  Open Watcom compile: no VLAs, no compound literals. The host tests
-  build the same file with GCC.
+- `win98/core/` is in the C99 subset both GCC and Open Watcom compile:
+  no VLAs, no compound literals. The host tests build the same files
+  with GCC.
 
 **The helper and the runner (MinGW-w64)**
 
 - No C run-time: `-nostartfiles -nodefaultlibs`, entry `_start@0`, only
-  `kernel32`, `user32`, `winmm` and `libgcc` (64-bit division). `memset`
+  `kernel32`, `user32`, `advapi32` (the helper's registry values),
+  `winmm` and `libgcc` (64-bit division). `memset`
   and `memcpy` are the helper's own. That way the programs run on a
   plain Windows 98 SE without any run-time DLL.
 - `-march=i686 -mno-sse -mfpmath=387`: no SSE, for the Pentium II-class
@@ -112,20 +114,40 @@ The flags are in the `Makefile`. Here are the reasons.
   Windows 98's loader knows no ASLR or NX flags, and leaving out the
   time stamp keeps the output reproducible.
 
+**The page in Device Manager (Open Watcom, 16-bit)**
+
+- `W98SBUI.DLL` is a 16-bit Windows DLL, because that is what Windows
+  98's Device Manager loads ([design.md](design.md) section 13). `wcc
+  -bt=windows -bd` compiles for a Windows DLL, `-ml` is the large model
+  (far code and data pointers, as every Windows interface here wants
+  them), `-zu` says the stack is not in the DLL's data segment (a DLL
+  runs on its caller's stack), `-s` leaves out stack checks, `-os -2`
+  is small 286 code, and warnings are errors.
+- The two functions Windows calls (`EnumPropPages` and the dialog
+  procedure) are `__loadds`: they load the DLL's data segment
+  themselves.
+- `wrc -r` compiles the dialog to a `.res` file, and a second `wrc` run
+  binds it to the linked DLL. The include path has Open Watcom's
+  `h/win` first, for the 16-bit `windows.h`.
+- `wlink system windows_dll` links against Open Watcom's 16-bit C
+  library and `windows.lib`. The link file exports `EnumPropPages` as
+  ordinal 1 and imports by ordinal what Open Watcom's libraries lack:
+  `COMMCTRL.160` (`CreatePropertySheetPage`) and the 16-bit KERNEL's
+  registry functions 217, 218, 220, 225 and 226. The code calls those
+  by names of its own (`KRegOpenKey` ...), because `shell.lib` has
+  other functions of the plain names.
+
 **The DOS programs (Open Watcom)**
 
-- `SBTEST` and `FMTEST` are 16-bit DOS programs (`wcl -bt=dos`).
+- `SBTEST`, `FMTEST` and `TICKTEST` are 16-bit DOS programs (`wcl -bt=dos`).
   `SBTEST32` is a DOS/4GW program (`wcl386 -l=dos4g`) that needs
   `DOS4GW.EXE` (Open Watcom's `binw/dos4gw.exe`, DOS/4GW 1.97) beside it.
-- DOS/4GW programs in a Windows 98 DOS box on a PC with much RAM stop with
-  "DOS/16M error: [6]" unless the box's DPMI memory is set
-  ([compat.md](compat.md) "DOS/4GW and much memory").
 
 ## The version
 
 The release version is kept in one place, `win98/include/version.h`:
 `W98SB_VERSION_MAJOR`, `_MINOR`, `_PATCH` and `W98SB_VERSION_STR`
-("0.6.0"). The VxD's DDB takes the major and minor version from it, the
+("0.7.0"). The VxD's DDB takes the major and minor version from it, the
 VxD's first log line and the helper's log name the string, and `kit.sh`
 and the release workflow read it. The interface version of the shared
 memory between the VxD and the helper, `W98SB_VERSION` in
@@ -236,10 +258,10 @@ from:
 
 | In the kit | From |
 | --- | --- |
-| `W98SB.VXD`, `W98SBH.EXE` | `build/win98/` |
+| `W98SB.VXD`, `W98SBH.EXE`, `W98SBUI.DLL` | `build/win98/` |
 | `W98SB.INF`, `TEST\SBHTEST.BAT`, `TEST\DOS4GW.TXT` | `install/` |
 | `README.TXT` | the root `README.md` down to its `<!-- kit-end` line (the user part) |
-| `INSTALL.TXT`, `RELNOTES.TXT`, `LICENSE.TXT` | `INSTALL.md`, `RELEASE-NOTES.md`, `LICENSE` |
+| `INSTALL.TXT`, `RELNOTES.TXT`, `SETTINGS.TXT`, `LICENSE.TXT` | `INSTALL.md`, `RELEASE-NOTES.md`, `docs/settings.md`, `LICENSE` |
 | `NUKEDOPL.TXT` | a header written by `kit.sh` (what, which version, where the source is) and `win98/helper/nuked/LICENSE` |
 | `VERSION.TXT` | written by `kit.sh`: the label, the commit, the binaries' sha256 |
 | `TEST\SBTEST.EXE`, `SBTEST32.EXE`, `DOS4GW.EXE`, `FMTEST.EXE` | `build/dos/sbtest/`, `build/dos/fmtest/` |
@@ -258,9 +280,9 @@ copy in `WINDOWS\INF`.
 
 | Section | Install | Removal |
 | --- | --- | --- |
-| files | `W98SB.VXD`, `W98SBH.EXE` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of the three and of `W98SBH.LOG`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the running helper |
-| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu` at their defaults, `IrqMode` removed (its default is 0), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `IrqMode`, `Verbose`, `Prof`, `EvFlags`, `EvBoost` and `PmWait`, and that device line |
-| registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them, and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
+| files | `W98SB.VXD`, `W98SBH.EXE`, `W98SBUI.DLL` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of the four and of `W98SBH.LOG`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the running helper |
+| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu` at their defaults, `IrqMode` removed (W98SB 0.5.0 wrote it, nothing reads it now), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `Verbose`, `Prof` and `Clock`, the keys only earlier versions read (`IrqMode`, `EvFlags`, `EvBoost`, `PmWait`), and that device line |
+| registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`, `EnumPropPages` = `C:\W98SB\W98SBUI.DLL,EnumPropPages` for the Settings page), `Software\W98SB` with `Preset` = `2`, `Compatible` = `0` and `TimerFix` = `1` (flag 2: an existing value stays), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them (`Software\W98SB` with the helper's status in it), and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
 | `AUTOEXEC.BAT` | `CmdAdd`: `SET BLASTER=A220 I5 D1 H5 P330 T6` | `UnSet=BLASTER` |
 
 Why `C:\W98SB` and not `WINDOWS\SYSTEM`, where `StaticVxD=w98sb.vxd`
@@ -268,7 +290,7 @@ would need no path? One folder holds the driver, the helper and its log,
 and the install document, the Run entry and the log can name it plainly.
 setupx expands `%30%` to `C:\` and writes `C:\W98SB\W98SB.VXD`.
 
-Why the registry and not `device=` in SYSTEM.INI, as up to 0.5.0? It is
+Why the registry and not `device=` in SYSTEM.INI? It is
 where Windows 98 lists its own static VxDs, and the INF's `AddReg` and
 `DelReg` write and remove it as a whole, with no line matching.
 
@@ -278,7 +300,10 @@ Here is what setupx does with these entries, measured with
 - `UpdateInis`: each `[W98SB]` key is first deleted by key (`"Port=*",`,
   flag 0), then added. So installing twice leaves each key once, at its
   default. The old device line is deleted only on an exact match (flag 1,
-  because flag 0 would delete every `device=` line). A
+  because flag 0 would delete every `device=` line). There is no "add
+  only if missing" for INI entries: a plain add and flag 2 overwrite an
+  existing value, flag 3 adds a second line, and the entry `"Key=*"`
+  with flag 2 keeps an existing value but adds no missing one. A
   `SYSTEM.INI` whose last line has no line end gets that line moved into
   the section setupx appends (`w98vm.py` ends the file with a line end).
 - `UpdateAutoBat`: `UnSet` is applied after `CmdAdd` in the same
@@ -292,23 +317,27 @@ Here is what setupx does with these entries, measured with
 - Neither the install (flag 132) nor the removal (flag 4) asks for a
   restart, and a `Reboot` line in the install section changes nothing.
   So the install document tells the user to restart.
-- `REGEDIT /E` of the keys shows `"W98SBH"="C:\\W98SB\\W98SBH.EXE /Q 60
-  /LOG C:\\W98SB\\W98SBH.LOG"` and the uninstall entry as written.
+- `REGEDIT /E` of the keys shows `"W98SBH"="C:\\W98SB\\W98SBH.EXE /LOG
+  C:\\W98SB\\W98SBH.LOG"` and the uninstall entry as written.
+- `AddReg` with flag 2 keeps a value that is there: `Preset` set to
+  `3`, `Compatible` set to `1` and `TimerFix` set to `0` are still that
+  after the INF is installed again. Without the values the INF writes
+  `2`, `0` and `1`.
+- `EnumPropPages` with a path works: Device Manager loads
+  `C:\W98SB\W98SBUI.DLL` from there.
 
 ### Testing the installer
 
 `tools/qemu/insttest.sh` (after `make kit`) installs the kit's INF in the
-test VM and boots with what it installed: the kit's `SBHTEST.BAT` passes
-with `BLASTER` from `AUTOEXEC.BAT`, and the helper starts from the Run
-key. Then it removes W98SB with the Add/Remove Programs command line and
-checks that everything is gone and Windows starts. The details are in
-[testing.md](testing.md) "The installer in the test VM".
+test VM, uses what it installed and removes it again
+([testing.md](testing.md) "The installer in the test VM").
 
 ## The build scripts
 
 | Script in `tools/` | What it does |
 | --- | --- |
 | `lefix.py FILE.vxd` | the LE fix wlink's VxD output needs (every object executable, base 0) |
+| `w4le.py VMM32.VXD NAME OUT.bin` | one of Windows' own VxDs out of `VMM32.VXD`, unpacked and laid out flat for a disassembler ([design.md](design.md) section 15 was written with it) |
 | `check_version.py [ROOT]` | checks that the INF and the user documents name `win98/include/version.h`'s version (`make test`) |
 | `build_all.sh` | make, make test, make kit |
 | `docker-build.sh [COMMAND]` | builds the image of `docker/Dockerfile` and runs `build_all.sh` (or COMMAND) in it as the caller |

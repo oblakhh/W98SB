@@ -6,13 +6,16 @@ VM's variants use the second.
 
 | File | What |
 | --- | --- |
-| `test_sbcore.c` | the SB core (`win98/core/sbcore.c`) on the host with a fake clock and a fake DMA channel: the DSP protocol, transfers and their interrupts at the right times, a stalled channel, a late poll, the OPL timer detection, the MPU-401 |
+| `test_sbcore.c` | the SB core (`win98/core/sbcore.c`) on the host with a fake clock and a fake DMA channel: the DSP protocol, transfers and their interrupts at the right times, a stalled channel, a late poll, a poll so late that the card stands still, a game that mixes behind the position it reads, one that keeps its own time with a long buffer, the OPL timer detection, the MPU-401 |
 | `test_latency.c` | the helper's delay control (`win98/helper/latency.h`): the decision per window, and a model of the digital sound's path through a pause of the helper |
+| `test_direct.c` | the direct path's writer (`win98/core/direct.c`) with a model of a sound card that plays the looping buffer on its own clock: every frame plays once and in order, a card 500 ppm fast or slow is followed by single frames, a late poll leaves a gap of silence and no old sound, a pause of the helper is bridged, the memory is left alone once the helper stays away or says the buffer is lost, chunks of one frame, a pause of the time-out, a leaping cursor and useless pairs, the automatic lead (growing, its limit, coming down, a new buffer), a chunk longer than the buffer, the smallest and the largest buffer, formats, volumes, gain and limiter, and nothing is written outside the buffer |
+| `test_timerfix.c` | the timer fix's arithmetic (`win98/core/timerfix.c`): which instruction is a control word for the timer, a model of Windows' timer device beside a chip that is started anew, the sums at their edges, the time of day's steps |
+| `test_dsmix.c` | the helper's mix in a DirectSound buffer (`win98/helper/dsmix.h`) with a card that plays the looping buffer: rounds on time and late, gaps that play silence and never old sound, a pause longer than half the buffer, and the FM cursor held to the clock against drift |
 | `irqhog/irqhog.c` | `IRQHOG.VXD`: a static VxD that virtualises an IRQ through VPICD before W98SB initialises (`SYSTEM.INI` `[IRQHOG]` `Irq=`, default 5, and `Share=1` allows sharing) and does not raise it: "the SB's IRQ belongs to another driver" in the test VM |
 
 ## Build and run
 
-    make test        # builds test_sbcore and test_latency with gcc and runs them: "all checks pass"
+    make test        # builds the five tests with gcc and runs them: "all checks pass"
     make             # also builds build/win98/IRQHOG.VXD
 
 `IRQHOG.VXD` in the test VM:

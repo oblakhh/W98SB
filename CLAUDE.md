@@ -1,7 +1,8 @@
 # W98SB: a Sound Blaster 16 for DOS games in Windows 98
 
-The entry point for coding agents. `W98SB.VXD` (a static VxD) and
-`W98SBH.EXE` (its Win32 helper) give MS-DOS programs in Windows 98 DOS
+The entry point for coding agents. `W98SB.VXD` (a static VxD),
+`W98SBH.EXE` (its Win32 helper) and `W98SBUI.DLL` (its page in Device
+Manager) give MS-DOS programs in Windows 98 DOS
 boxes a Sound Blaster 16, OPL3 and MPU-401, played through Windows' own
 sound output. Read `CONTRIBUTING.md` (the rules for code, tests,
 documents and commits, which bind agents too), then `docs/design.md`
@@ -12,7 +13,7 @@ truth for every document. Documents for people follow `CONTRIBUTING.md`
 
 ## Build and test
 
-    make            # W98SB.VXD, W98SBH.EXE, W98RUN.EXE, IRQHOG.VXD, the DOS test programs
+    make            # W98SB.VXD, W98SBH.EXE, W98SBUI.DLL, W98RUN.EXE, IRQHOG.VXD, the DOS test programs (SBTEST, FMTEST, TICKTEST)
     make test       # the SB core's host tests and tools/check_version.py
     make kit        # the user kit: build/kit/W98SBKIT/, build/w98sb-<version>.zip
     make clean

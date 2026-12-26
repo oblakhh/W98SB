@@ -8,31 +8,43 @@ fixed delay after theirs (`/M`), the mix gets the SB16 mixer's volumes and
 a make-up gain with a soft limiter (`/V`) and leaves through `waveOut` in
 10 ms blocks with a queue of `/Q` ms. Digital sound waits about `/P` ms
 (default 30) before the mix, and a delay beyond that, from a time the
-helper did not get to run, is taken out again (`latency.h`). It also
-writes the log (`/LOG`) and
-the profiling report (`/ZERO`, `/DUMP`). The protocol is in
+helper did not get to run, is taken out again (`latency.h`). Where the
+sound card's driver has DirectSound hardware buffers, the helper lends
+the VxD one, and the digital sound never passes through here
+([docs/design.md](../../docs/design.md) section 11), and the helper's
+own mix goes into a second DirectSound buffer instead of waveOut's
+queue (`dsmix.h`, section 12). It also writes the log (`/LOG`,
+`/SAVELOG`, `/EXPORT`) and the profiling report (`/ZERO`, `/DUMP`). Its
+four delays come as one preset from the registry, and it writes its
+status there for the page in Device Manager (`win98/devmgr/`, section
+13). For the timer fix it passes the page's switch to the VxD and sets
+Windows' time of day right (section 15). The protocol is in
 [docs/design.md](../../docs/design.md) sections 4 and 7, the options in
-the root `README.md` under "Settings".
+[docs/settings.md](../../docs/settings.md).
 
 | File | What |
 | --- | --- |
 | `w98sbh.c` | the helper |
 | `latency.h` | the delay control: the decision once per 250 ms, the same for digital sound and FM, checked on the host by `win98/tests/test_latency.c` |
+| `dsmix.h` | the mix in a DirectSound buffer: what to render and where each round, silence behind the play cursor, the FM cursor against the VxD's clock, checked on the host by `win98/tests/test_dsmix.c` |
 | `nuked/` | Nuked-OPL3-fast, a faster version of Nuked OPL3 1.8 (`opl3.c`, `opl3.h`, `wf_rom.h`), unmodified, LGPL 2.1 or later, with its origin and hashes in `nuked/README.md` |
 
 ## Build
 
 `make` builds `build/win98/W98SBH.EXE` with MinGW-w64
-(`i686-w64-mingw32-gcc`), without a C run-time, against kernel32, user32
-and winmm. The reasons for the flags are in
+(`i686-w64-mingw32-gcc`) from `w98sbh.c`, `nuked/opl3.c` and
+`win98/core/timerfix.c`, without a C run-time, against kernel32, user32,
+advapi32 and winmm. `DSOUND.DLL` is loaded by name when it is needed, so the
+helper starts on a PC without DirectX. The reasons for the flags are in
 [docs/build.md](../../docs/build.md) "Flags and why".
 
 ## Use and test
 
 The helper starts with Windows from the registry's Run key (the
-installer writes `C:\W98SB\W98SBH.EXE /Q 60 /LOG C:\W98SB\W98SBH.LOG`).
-One instance runs at a time, `/STOP` ends it, and `/SAVELOG` makes it
-write its log while it plays on. Without the VxD it
+installer writes `C:\W98SB\W98SBH.EXE /LOG C:\W98SB\W98SBH.LOG`).
+One instance runs at a time, `/STOP` ends it, `/RESTART` ends it and
+takes its place, and `/SAVELOG` makes it write its log while it plays
+on. Without the VxD it
 exits with code 3. In the test VM, `HELPER='/NODEV /WAV
 C:\SB\RES\MIX.WAV' tools/qemu/vmtest.sh helper` records the mix, and
 `tools/qemu/wavtone.py` measures it

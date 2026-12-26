@@ -8,7 +8,7 @@ instead.** Start the game from the desktop, and its digital sound, OPL3
 FM music and General MIDI come out of whatever sound card Windows has a
 driver for.
 
-Version 0.6.0. The [release notes](RELEASE-NOTES.md)
+Version 0.7.0. The [release notes](RELEASE-NOTES.md)
 tell you what it brings and what it was tested on.
 
 ## At a glance
@@ -23,6 +23,17 @@ tell you what it brings and what it was tested on.
 - **Any sound card with a working Windows 98 driver.** W98SB plays
   through Windows like any other program. It does not use the card's own
   DOS support and leaves the card itself alone.
+- **Sound in step with the picture.** On sound cards whose driver has
+  DirectSound hardware buffers (the SB Live and Audigy with Creative's
+  drivers do), effects and FM music play without a delay you would
+  notice. On every other card they come about a tenth of a second
+  after the picture. W98SB picks the way by itself.
+- **A Settings page in Device Manager.** It shows whether everything
+  runs, and three choices trade a shorter delay against more safety
+  from gaps.
+- **A timer fix for DOS games.** Games that reset the PC's timer many
+  times a second stutter in any Windows 98 DOS box. With W98SB they
+  play smoothly. On by default.
 - **Real-mode and DOS/4GW games** both work.
 - **Joysticks** on the PC's game port keep working. W98SB leaves the
   game port (201h) alone, so a DOS box reaches it through Windows' own
@@ -31,27 +42,30 @@ tell you what it brings and what it was tested on.
   ADPCM.
 
 **Tested with** Duke Nukem 3D, Comanche 3, Doom, Doom II (FastDoom),
-Hexen, F-22 Lightning II, TFX and Wolfenstein 3D, on a real Windows 98
-SE PC with a PCI sound card. All of them play their sound effects and
-their music, FM and General MIDI, in a DOS box. The settings each game
-needed are in [docs/compat.md](docs/compat.md). In a busy Duke Nukem 3D
-scene W98SB costs about 1.2 % of the CPU on that PC.
+Hexen, F-22 Lightning II, Wolfenstein 3D, Terminal Velocity, Commander
+Keen 4, Warcraft II (demo), Epic Pinball, One Must Fall 2097, Jazz
+Jackrabbit, Tyrian, Adlib Tracker II and the demos of Sam & Max Hit the
+Road, King's Quest VI and Day of the Tentacle, on a real Windows 98 SE
+PC with a PCI sound card. A few of them need a setting or a patch
+first: the project's `docs/compat.md` has a line for each game.
 
 **What you need:**
 
 - Windows 98 SE. Windows 95 and Windows 98 first edition are untested.
-- A sound card that plays sound in Windows 98.
+- A sound card that plays sound in Windows 98. If its driver also has
+  DirectSound hardware buffers (and DirectX is installed), the sound
+  plays in step with the picture.
 - An IRQ for the emulated Sound Blaster, ideally 5 or 7 (2 and 10 also
   work). It may be the one your real sound card already uses. W98SB then
   shares the IRQ with it, if the card's driver allows that.
 
 ## Quick start
 
-1. Unzip `w98sb-0.6.0.zip`, for example to `C:\`. You get one folder,
+1. Unzip `w98sb-0.7.0.zip`, for example to `C:\`. You get one folder,
    `W98SBKIT`.
 2. Right-click `W98SB.INF` in that folder and choose **Install**. It is
-   done within a second and shows no dialog. It copies `W98SB.VXD` and
-   `W98SBH.EXE` to `C:\W98SB`, makes Windows load them at every start
+   done within a second and shows no dialog. It copies W98SB's three
+   files to `C:\W98SB`, makes Windows load them at every start
    and sets `BLASTER=A220 I5 D1 H5 P330 T6` in `C:\AUTOEXEC.BAT`.
 3. **Restart Windows.** The installer does not ask for it, but the
    driver loads only when Windows starts.
@@ -71,10 +85,9 @@ Control Panel > Add/Remove Programs > W98SB and restart Windows.
 
 ## Mind your ears
 
-**W98SB plays whatever a DOS program sends, raised by 12 dB** (the
-helper's `/V`). A game that turns its mixer up, a program that sends
-garbage or a fault in the emulation can produce loud noise, up to full
-volume. So:
+**W98SB plays whatever a DOS program sends, raised by 12 dB**. A game
+that turns its mixer up, a program that sends garbage or a fault in the
+emulation can produce loud noise, up to full volume. So:
 
 - Prefer speakers or an external amplifier with a volume knob you can
   reach at once, ideally one whose maximum is limited.
@@ -82,8 +95,8 @@ volume. So:
   game, then raise it step by step.
 - Put headphones on only after you have heard the sound play at a sane
   level through them from a distance.
-- If games are generally too loud, lower the helper's gain, for example
-  `/V 6` (see "Settings").
+- If games are generally too loud, lower W98SB's volume (see "Too quiet
+  or too loud").
 
 ## Settings
 
@@ -101,13 +114,14 @@ game's setup to match.
 | `Dma` | `D` | 1 | the 8-bit DMA channel: 0, 1 or 3 |
 | `HDma` | `H` | 5 | the 16-bit DMA channel: 5, 6 or 7 |
 | `Mpu` | `P` | 330 | the MPU-401's port (hex) |
-| `Verbose` | | 0 | log detail. 1: transfers and DMA programming. 2: every port access |
-| `Prof` | | 0 | 1: the profiling counters also time the game's interrupt handler |
 
 The IRQ can be free, or the one your sound card uses, if the card's
 driver lets others share it. Drivers of PCI cards usually do (tested
 with a PCI card on IRQ 5). If the driver doesn't share, W98SB can't use
 that IRQ, and the log tells you so (see "Troubleshooting").
+
+The driver's keys for diagnosis are in `SETTINGS.TXT` (the project's
+`docs/settings.md`).
 
 ### BLASTER
 
@@ -122,34 +136,12 @@ play no sound effects.
 
 ### The helper
 
-The helper starts with Windows from the registry
-(`HKLM\Software\Microsoft\Windows\CurrentVersion\Run`, value `W98SBH`)
-with `C:\W98SB\W98SBH.EXE /Q 60 /LOG C:\W98SB\W98SBH.LOG`. To change an
-option, edit that value with regedit. The everyday options:
-
-| Option | Effect |
-| --- | --- |
-| `/Q ms` | How much sound is kept queued for Windows (default 60). Less means less delay. A driver that plays in bursts needs more (`/Q 100`, `/Q 200`). |
-| `/P ms` | How much digital sound the helper keeps in reserve (default 30, 5 to 300). Less means less delay, but on a busy PC you may hear a short gap now and then. |
-| `/M ms` | MIDI bytes are sent this long after the game wrote them (default 40, at most 500). The music's rhythm then stays even when the helper is held up briefly. |
-| `/V dB` | Make-up gain on digital sound and FM, -24 to 24 (default 12), with a soft limiter instead of clipping. MIDI is not affected. |
-| `/IDLE ms` | Close the sound device when no DOS program has played anything for this long (default 3000). MIDI closes after ten times as long. `/IDLE 0` keeps both open all the time. |
-| `/LOG file` | When the helper ends, save the driver's log and the statistics to this file. |
-| `/SAVELOG` | Save the running helper's log now, to its `/LOG` file. The sound keeps playing. |
-| `/STOP` | End the running helper. Only one runs at a time. |
-
-And the ones for testing and measuring:
-
-| Option | Effect |
-| --- | --- |
-| `/WAV file` | Record the mix to a WAV file. This disturbs the game's timing, so use it for tests only. |
-| `/NODEV` | Open no sound device (with `/WAV`, for tests). |
-| `/ZERO` | Start or reset the driver's profiling counters. They cost nothing until then. |
-| `/DUMP file` | Write the profiling counters to a file: port accesses, the 1 ms time-out, the delay from an interrupt request to the game's handler, the CPU's clock. Typical use: `/ZERO`, play for 30 s, `/DUMP C:\W98SB\PROF.TXT`. |
-
-To start the helper by hand: Start > Run > `C:\W98SB\W98SBH.EXE /Q 60
-/LOG C:\W98SB\W98SBH.LOG`. Without the driver it ends at once with exit
-code 3, and its log says `device no W98SB.VXD`.
+`W98SBH.EXE` starts with Windows and has no window. Ctrl+Alt+Del lists
+it as `W98sbh`. What you would want to change about it is on the
+Settings page (see "Device Manager" below), except the volume (see "Too
+quiet or too loud"). It also has options for its start line, for
+example for a delay between the page's three choices. They are in
+`SETTINGS.TXT` too.
 
 ### Device Manager
 
@@ -165,40 +157,114 @@ then stays off and the helper ends quietly. To switch it on again,
 untick the box, or after a Remove install `W98SB.INF` again.
 Add/Remove Programs is what removes W98SB for good.
 
+#### The Settings page
+
+The entry's Properties have a page called **Settings** (Control Panel >
+System > Device Manager > Sound, video and game controllers > Sound
+Blaster 16 Emulation (W98SB) > Properties > Settings).
+
+The upper half is the status. It tells you whether the driver and the
+helper run and which way digital sound and FM music go, each in a
+line:
+
+- "DirectSound (hardware buffers)": the sound goes straight to your
+  sound card, without a delay you would notice. W98SB takes this way by
+  itself when DirectX is installed and your sound card's driver offers
+  DirectSound hardware buffers. Sound cards with hardware mixing do,
+  for example the SB Live and Audigy with Creative's own drivers.
+  Onboard sound and plain ISA cards usually don't.
+- "Compatible path": the way that works with every sound card. It
+  keeps a reserve so that the sound has no gaps when Windows keeps
+  W98SB waiting, and so the sound comes about a tenth of a second after
+  the picture. The reason is in brackets: "forced by setting" (the
+  check box below), "hardware buffers not available" (your sound card's
+  driver has none), "sound arrived too late" (see below) or
+  "DirectSound not available" (anything else, the log has the exact
+  reason).
+- "Idle" means nothing has played since the helper started.
+
+General MIDI goes to Windows' MIDI output either way.
+
+"Buffers" shows how far ahead sound is buffered on the way it takes,
+for example "Digital sound: 90 ms, FM: 80 ms". That is nearly all of
+the delay W98SB adds. While nothing has played you see the figures of
+both ways. The page keeps itself up to date while it is open, so you
+can start a game and look. While the helper is not running the three
+lines show a dash.
+
+Below the status is the buffer size. A smaller buffer means the sound
+is closer to the picture, and a larger one means more reserve for the
+moments when Windows keeps W98SB waiting. Without enough reserve you
+hear short gaps or crackling. Each choice sets both ways, so you don't
+need to know which one your sound card takes.
+
+| Choice | Compatible path | DirectSound | For |
+| --- | --- | --- | --- |
+| Aggressive | digital sound 60 ms, FM 60 ms | digital sound 5 ms (up to 20), FM 13 ms | the fastest. Short gaps are possible. |
+| Balanced | digital sound 90 ms, FM 80 ms | digital sound 5 ms (up to 40), FM 23 ms | the safe choice in most cases. The installer chooses it. |
+| Relaxed | digital sound 150 ms, FM 120 ms | digital sound 10 ms (up to 60), FM 43 ms | slower PCs, if sound stutters. |
+
+With DirectSound the buffer for digital sound adapts itself: when a
+game keeps W98SB waiting, so that its sound arrives late and in a
+lump, the buffer grows, up to the figure in brackets. If even that is
+not enough, that game's digital sound takes the compatible path for a
+while, and the status says "Compatible path (sound arrived too late)".
+
+If your card has no DirectSound hardware buffers, try Aggressive first
+and go back to Balanced when you hear gaps. If the sound crackles or
+has gaps with DirectSound, choose Relaxed.
+
+**Always use compatible path** keeps all sound on the compatible path,
+also on a sound card that has DirectSound hardware buffers. It is off
+after the installation. Tick it to compare the two ways, or when
+DirectSound gives trouble on your card.
+
+**Fix the timer for DOS games** is on after the installation. Some
+games set the PC's timer to a new rate many times a second. Windows 98
+makes them wait each time, and such a game stutters and its sound
+breaks up in any DOS box, with or without W98SB. With the box ticked
+the game gets its rate at once, as on a PC without Windows. Games that
+leave the timer alone are not touched. The clock in the taskbar can
+step by a second now and then during such a game. Clear the box if a
+game behaves differently with it than without. When ticking the box
+needs a restart of Windows, or the fix cannot work on your Windows
+(it is made for Windows 98 SE), the page says so beside the box.
+
+OK works at once. A running game goes silent for a moment, and its FM
+music can sound wrong until the next tune. Options in the helper's
+start line win over the choices here (`SETTINGS.TXT`).
+
+**Export log** writes a text file `W98SB-log.txt` to your desktop and
+tells you where it is. It holds the page's status, your settings and
+the helper's log, saved at that moment while the sound plays on. It is
+the file to send with a problem report. Each export replaces the file
+of the one before (its first line has the date and time), so rename it
+if you want to keep one. When the helper is not running, you get the
+status and the log of its last run, and the message says so.
+
 ### The log
 
-`C:\W98SB\W98SBH.EXE /SAVELOG` writes `C:\W98SB\W98SBH.LOG` at once, and
-the sound keeps playing. The file holds the helper's statistics and the
-driver's log: the settings it read and whether it got every port. Until
-you ask for it, all of this stays in memory, so W98SB doesn't keep writing
-to your disk (an SSD or an SD card) while you play. The helper also writes
-the log when you stop it (`/STOP`). Windows' shutdown ends the helper
-without writing it, and so does a crash, so save the log first.
+**Export log** on the Settings page is all you need for a problem
+report. Until you ask for it, the log stays in memory, so W98SB doesn't
+keep writing to your disk while you play. Windows' shutdown and a crash
+end the helper without writing it, so export it first. The other ways
+to save it are in `SETTINGS.TXT`.
 
 ## Game tips
 
-- **DOS/4GW games on PCs with a lot of RAM.** Duke Nukem 3D, Doom and
-  other DOS/4GW games can stop with "DOS/16M error: [6] not enough
-  memory to load program". Right-click the game's EXE (or its
-  shortcut), choose Properties > Memory, and set MS-DOS protected-mode
-  (DPMI) memory to 65535 instead of Auto. This is a setting of the DOS
-  box, and it happens without W98SB too.
-- **Games that only read `BLASTER`.** FastDoom has no sound setup of
-  its own and takes everything from `BLASTER`. If such a game is silent
-  while others play, check the line in `C:\AUTOEXEC.BAT`.
-- **FastDoom 0.8 and FM music.** With Adlib or Sound Blaster music
-  FastDoom crashes shortly after the start. Choose General MIDI or no
-  music in `FDSETUP.EXE`. The sound effects work with Sound Blaster.
-- **Volume.** Without help, DOS games come out much quieter than
-  Windows' own sounds, which is why the helper adds 12 dB. If that is
-  too much or too little for your games, change `/V` in the helper's Run
-  entry (`/V 6`, `/V 18`, ...) or use the game's own volume settings.
+- **FastDoom: use 1.3.0.** FastDoom 0.8 crashes with Adlib or Sound
+  Blaster music, and it can stop with a page fault when you start it
+  after another game. FastDoom 1.3.0 does neither. If its Adlib music
+  is very quiet, raise the music volume in the game. The project's
+  `docs/compat.md` has what helps if you stay with 0.8.
+- **A game stutters and its sound breaks up** in a Windows 98 DOS box,
+  although the PC is fast enough (Epic Pinball does). That is what
+  "Fix the timer for DOS games" on the Settings page is for, and it is
+  on unless you cleared it.
 - **General MIDI** plays on Windows' default MIDI output. You choose it
   in Control Panel > Multimedia > MIDI.
-- **Wrong MIDI instruments in every game.** The MIDI synthesizer is in
-  a bad state. Stop the helper (`C:\W98SB\W98SBH.EXE /STOP`), play any
-  MIDI file in Media Player, which resets the synthesizer, and start the
-  helper again.
+- **DOS/4GW games on PCs with a lot of RAM** can stop with "DOS/16M
+  error: [6]". The cure is under "Troubleshooting".
 
 ## Troubleshooting
 
@@ -217,8 +283,10 @@ places. `INSTALL.TXT` shows how under "Choosing the IRQ".
 ### "DOS/16M error: [6] not enough memory to load program"
 
 A DOS/4GW game (Duke Nukem 3D, Doom, ...) or `SBTEST32` stops with this
-message on PCs with a lot of RAM. Set the DOS box's DPMI memory to 65535
-(see "Game tips").
+message on PCs with a lot of RAM. Right-click the game's EXE (or its
+shortcut), choose Properties > Memory, and set MS-DOS protected-mode
+(DPMI) memory to 65535 instead of Auto. This is a setting of the DOS
+box, and it happens without W98SB too.
 
 ### Silence, although the game finds the card
 
@@ -238,26 +306,34 @@ log names every port it could not get.
 
 ### Instruments sound wrong
 
-If General MIDI instruments are wrong in every game, reset the MIDI
-synthesizer (see "Game tips").
+If General MIDI instruments are wrong in every game, the MIDI
+synthesizer is in a bad state. Stop the helper (`C:\W98SB\W98SBH.EXE
+/STOP`), play any MIDI file in Media Player, which resets the
+synthesizer, and start the helper again.
 
 ### Too quiet or too loud
 
-Change the helper's gain in its Run entry (`/V 18`, `/V 6`, ...) or the
-game's own volume settings.
+Try the game's own volume settings first. To change W98SB's volume for
+all games, give the helper the option `/V`: run regedit, go to
+`HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`,
+open the value `W98SBH` and add for example ` /V 6` at the end of its
+line (the default is 12, less is quieter, 18 is louder). Then restart
+Windows. General MIDI is not affected. Its volume is Windows' own.
 
 ### Choppy sound or bursts
 
-Raise the helper's queue: `/Q 100` or `/Q 200`.
+Choose Relaxed on the Settings page in Device Manager. If the sound
+still comes in bursts, the helper's queue can be made longer than that
+(`SETTINGS.TXT`, `/Q`).
 
 ### The sound comes late
 
-The helper adds about 0.1 s: 30 ms in reserve (`/P`) and 60 ms queued
-for Windows (`/Q`). When the PC was too busy for a moment, the helper
-catches up again by itself within a few seconds. The rest of the delay
-comes from your sound card's driver and the game. If your card plays
-without bursts with a smaller queue, try `/Q 40`. The helper's log shows
-the delays it saw.
+Look at the Settings page in Device Manager. If it says that your sound
+goes through DirectSound, W98SB adds no delay you would notice. On the
+compatible path it adds about a tenth of a second with Balanced. If
+your card plays without gaps with less, choose Aggressive. The Buffers
+line on the page shows the figures. The rest of a delay comes from your
+sound card's driver and the game.
 
 ### White noise on some sounds, with an Audigy or SB Live on a PC with lots of RAM
 
@@ -280,20 +356,25 @@ Windows 98 has no use for more memory anyway.
   real hardware.
 - No recording (silence), no ADPCM (timed silence), no ASP/CSP, no
   MPU-401 interrupts.
-- The sound comes about 0.1 s after the picture (see "The sound comes
-  late"). During long pauses (level loads) a little digital sound can
-  drop.
+- On a sound card without DirectSound hardware buffers the sound comes
+  about 0.1 s after the picture. During long pauses (level loads) a
+  little digital sound can drop.
+- FM music gets the helper's 12 dB of extra volume too, and a game with
+  loud FM music can sound overdriven. A lower volume cures it (see "Too
+  quiet or too loud").
 - The IRQ has to be free, or shared by your sound card's driver (see
   "Settings").
 - Without the helper, games run normally but silently.
+- The timer fix works on Windows 98 SE, the one Windows it has run on.
+  On another Windows it stays off and the Settings page says so.
 - Installing over an earlier installation sets `[W98SB]` and the
   helper's options back to the defaults and adds another `BLASTER` line
   (the last one counts).
   Removal turns the `BLASTER` lines into `REM` lines.
 - The installer does not ask for the restart it needs.
 
-Things that are still unsolved are listed in
-[docs/open-points.md](docs/open-points.md).
+Things that are still unsolved are listed in the project's
+`docs/open-points.md`.
 
 ## How it works
 
@@ -308,16 +389,20 @@ time.
 Windows. It takes what the game sent to the emulated card and plays it
 through Windows' own sound output, like any Windows program: digital
 sound, FM music (emulated with Nuked OPL3) and General MIDI (sent to
-Windows' MIDI output). If you want to know more,
-[docs/design.md](docs/design.md) explains all of it.
+Windows' MIDI output). Where the sound card has DirectSound hardware
+buffers, the driver writes the digital sound into one of them itself
+and the helper plays FM music through another, which is quicker. If you
+want to know more, the project's `docs/design.md` explains all of it.
 
 ## Reporting a problem
 
 Use the project's issue tracker. Reports from other sound cards and
 games are welcome, good news included. It helps a lot if you send:
 
-- the helper's log (run `C:\W98SB\W98SBH.EXE /SAVELOG` right after the
-  problem, then take `C:\W98SB\W98SBH.LOG`),
+- the helper's log, taken right after the problem: **Export log** on the
+  Settings page in Device Manager puts it on your desktop as
+  `W98SB-log.txt` (or run `C:\W98SB\W98SBH.EXE /SAVELOG` and take
+  `C:\W98SB\W98SBH.LOG`),
 - the first line of `VERSION.TXT`,
 - your sound card and its driver,
 - the game and its sound settings,
@@ -336,11 +421,11 @@ contributors.
   this repository, https://github.com/oblakhh/W98SB, and the source
   archive on each release's page,
   https://github.com/oblakhh/W98SB/releases.
-- `W98SB.VXD` and the DOS test programs contain parts of the **Open
-  Watcom** C run-time library, covered by the Sybase Open Watcom Public
-  License 1.0. Its source is available under that license from
-  https://github.com/open-watcom/open-watcom-v2. Each of these programs
-  carries the same notice in the file itself.
+- `W98SB.VXD`, `W98SBUI.DLL` and the DOS test programs contain parts of
+  the **Open Watcom** C run-time library, covered by the Sybase Open
+  Watcom Public License 1.0. Its source is available under that
+  license from https://github.com/open-watcom/open-watcom-v2. Each of
+  these files carries the same notice in the file itself.
 - `TEST\DOS4GW.EXE` is the **DOS/4GW** 1.97 extender as distributed
   with Open Watcom, for the test program `SBTEST32.EXE`
   (`TEST\DOS4GW.TXT`).
@@ -354,9 +439,9 @@ contributors.
 You build on Linux with GNU make, gcc, python3, Open Watcom V2 (in
 `/opt/watcom`, or `WATCOM=`) and MinGW-w64 (`i686-w64-mingw32-gcc`):
 
-    make            # W98SB.VXD, W98SBH.EXE, the VM runner, the DOS test programs
+    make            # W98SB.VXD, W98SBH.EXE, W98SBUI.DLL, the VM runner, the DOS test programs
     make test       # the SB core's host tests and the version check
-    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.6.0.zip
+    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.7.0.zip
     make clean
 
 If you would rather not install the toolchain, `tools/docker-build.sh`
@@ -390,7 +475,8 @@ documents are written.
 | [docs/open-points.md](docs/open-points.md) | what is still unsolved, and what would settle each point |
 | [docs/build.md](docs/build.md) | requirements, targets, the build flags and why, the version, the container, CI and releases, the installer and the kit |
 | [docs/testing.md](docs/testing.md) | the test VM and what it needs, every test run and what it shows |
-| [docs/compat.md](docs/compat.md) | the games and test programs we tried, and the settings each needed |
+| [docs/compat.md](docs/compat.md) | the games we tried, what each needed, and the hard cases |
+| [docs/settings.md](docs/settings.md) | the helper's options, the driver's diagnostic keys, the two ways the sound can take, the log |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | how to work on the code, the tests, the documents and the commits |
 
 Every code folder has a `README.md` with its files and how to build,
@@ -402,7 +488,8 @@ use and test them.
 | --- | --- |
 | `win98/vxd/`, `win98/core/` | `W98SB.VXD`: the VMM, VPICD, VDMAD and VTD glue, and the portable SB16 core |
 | `win98/helper/` | `W98SBH.EXE`, with Nuked OPL3 in `nuked/` |
-| `win98/include/` | `w98sb.h` (what the VxD and the helper share), `version.h` (the version) |
+| `win98/devmgr/` | `W98SBUI.DLL`: the Settings page in Device Manager, a 16-bit DLL |
+| `win98/include/` | `w98sb.h` (what the VxD and the helper share), `w98sbcfg.h` (what the helper and the page share), `version.h` (the version) |
 | `win98/w98run/`, `win98/tests/` | the test VM's runner, the core's host test and `IRQHOG.VXD` |
 | `install/` | the INF, the kit script, the test batch file |
 | `tests/vm/` | batch files the test VM runs in a DOS box |
@@ -418,7 +505,8 @@ W98SB stands on the work of others:
   ([github.com/nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3)),
   in the faster version **Nuked-OPL3-fast** by Tony Gies
   ([github.com/tgies/Nuked-OPL3-fast](https://github.com/tgies/Nuked-OPL3-fast)).
-- **Open Watcom V2**, which builds the VxD and the DOS programs and ships
+- **Open Watcom V2**, which builds the VxD, the Settings page and the
+  DOS programs and ships
   DOS/4GW ([github.com/open-watcom/open-watcom-v2](https://github.com/open-watcom/open-watcom-v2)),
   and **MinGW-w64**, which builds the helper ([mingw-w64.org](https://www.mingw-w64.org/)).
 - **QEMU**, the test VM and the DOS test machines

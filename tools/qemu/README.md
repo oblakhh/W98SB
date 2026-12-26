@@ -15,6 +15,7 @@ need and how the tests use these scripts.
 | `dosvm.py OUT --config F --autoexec F --copy SRC ...` | FreeDOS in a throwaway QEMU with QEMU's sb16, AC'97 or Intel HDA, the sound recorded to a WAV file, screenshots and scripted keys |
 | `wavstat.py FILE.wav` | where in a recording there is sound (RMS and peak per window) |
 | `wavtone.py FILE.wav` | the stretches of sound in a recording with length, level and pitch |
+| `wavlap.py FILE.wav LAP_MS ...` | stretches of a recording that repeat the sound one lap of a game's DMA buffer before (a card that ran ahead of the game's mixer) |
 
 Images and output: `$SBVM_DIR` (default `build/vm`), `$SBVM_BASE`,
 `$VMTEST_OUT` (default `tmp/vm`). QEMU runs at nice 19, so your machine

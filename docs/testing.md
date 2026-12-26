@@ -6,11 +6,6 @@ it needs, the SBTEST suite, the installer test and the DOS test machine.
 For each run you also find what it shows when all is well. The scripts
 and their call lines are in [tools/qemu/README.md](../tools/qemu/README.md).
 
-Contents: Levels, `make test`, The test bed, Runs in the test VM, The
-SBTEST suite and its variants, Sound in the test VM, Duke Nukem 3D in the
-test VM, The installer in the test VM, The DOS test machine, A real PC,
-Test-bed facts.
-
 ## Levels
 
 | Level | Command | Needs |
@@ -18,6 +13,7 @@ Test-bed facts.
 | the SB core on the host | `make test` | gcc, python3 |
 | the SBTEST suite in a Windows 98 DOS box | `tools/qemu/vmtest.sh sbtest` | the test VM |
 | the installer: install, use, remove | `tools/qemu/insttest.sh` | the test VM, `make kit` |
+| the Settings page in Device Manager | by hand with `w98vm.py start`, `key`, `shot` | the test VM, `make kit` |
 | what Windows plays | `vmtest.sh` with `HELPER=` or `--golden golden-snd.img`, `wavtone.py` | the test VM |
 | SBTEST under FreeDOS | `tools/dos/sbtest/selftest.sh` | QEMU, GRUB, mtools |
 | games by ear | the kit's `TEST\SBHTEST.BAT`, then games | a real Windows 98 PC |
@@ -27,18 +23,15 @@ test, and on a real PC `SBHTEST.BAT` and a game.
 
 ## `make test`
 
-`win98/tests/test_sbcore.c` drives `win98/core/sbcore.c` with a fake
-clock and a fake DMA channel. It checks the DSP's reset and version, the
-single-cycle and auto-init transfers with their block-end interrupts at
-the right times, a stalled (masked) channel, a late poll that owes
-several interrupts, the OPL timers of the AdLib detection, and the
-MPU-401's reset and UART mode. It prints `test_sbcore: all checks pass`.
-`win98/tests/test_latency.c` checks the helper's delay control
-(`win98/helper/latency.h`): the decision per window, and a model of the
-digital sound's path through a pause of the helper, which must end with
-the delay back at its target, drained or skipped. It prints
-`test_latency: all checks pass`.
-Then `tools/check_version.py` runs ([build.md](build.md) "The version").
+`make test` builds five host tests with gcc, runs them and then runs
+`tools/check_version.py` ([build.md](build.md) "The version"). They
+need no Windows and no VM: the SB core with a fake clock and a fake DMA
+channel (`test_sbcore`), the helper's delay control (`test_latency`),
+the direct path's writer and its automatic lead against a model of a
+sound card (`test_direct`), the helper's mix in a DirectSound buffer
+(`test_dsmix`) and the timer fix's decoding and sums (`test_timerfix`).
+Each prints its name and `all checks pass`. What each one covers is in
+[win98/tests/README.md](../win98/tests/README.md).
 
 ## The test bed
 
@@ -122,12 +115,10 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 
 | Variant | Command | Shows |
 | --- | --- | --- |
-| Simulate_Int | `vmtest.sh sim --ini W98SB:IrqMode=2` | the experimental interrupt path (mode 2). SBTEST's line `the PIC showed IRQ 5 in service at 0 of N interrupts` is expected there (N of N in mode 1) |
 | loaded twice | `REG=tests/vm/twice.reg vmtest.sh twice --keep-disk`, then `vmtest.sh twice --keep --keep-disk` | the second boot has the registry's `StaticVxD` and the `device=` line: one copy logs `another W98SB.VXD is loaded already ... this copy unloads`, the other passes SBTEST |
 | the IRQ owned exclusively | `EXTRA=build/win98/IRQHOG.VXD vmtest.sh hog0 --vxd IRQHOG.VXD` | W98SB leaves the IRQ alone: `IRQHOG: IRQ 05 (exclusive)`, then `irq: IRQ 5 is taken by a driver that does not share it`. SBTEST fails with 0 interrupts and does not hang, so `vmtest` reports rc=1 here |
-| the IRQ owned exclusively, mode 2 | the same with `vmtest.sh hog2 ... --ini W98SB:IrqMode=2` | `irq: IRQ 5 by Simulate_Int (IrqMode=2, experimental)`, SBTEST passes |
 | the IRQ owned, shared | the same with `--ini IRQHOG:Share=1` | the shared virtual IRQ beside another owner |
-| a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB logs that IRQ 5 is taken (with `--ini W98SB:IrqMode=2`: `Simulate_Int`, and SBTEST passes on IRQ 5) |
+| a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB logs that IRQ 5 is taken |
 | FM and MPU-401 | `BAT=tests/vm/fmtest.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
 | Adlib Tracker II's detection | `BAT=tests/vm/at2.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh at2 --retrace precise` (or `dumb`, QEMU's default) | `FMTEST /R` finds the OPL3 at 388h and 220h and prints how many reads of 3DAh the retrace waits took |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |
@@ -141,12 +132,54 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 The helper's recording of the suite holds six stretches of SBTEST's
 square wave at 450 to 500 Hz (wavtone's estimate), 1 to 2.5 s each.
 `/NODEV` plays the queue as a card would, so a pause of the helper
-shortens a stretch. Recording
-slows the DOS box (the file writes), so these runs are not timing
-evidence. On `golden-snd.img` with `--sound sb16` QEMU records what
-Windows played (`OUT/out.wav`). Windows' SB16 driver there needs the
-helper's `/Q 200` (with less it plays in bursts). `wavstat.py` shows
-where a recording has sound.
+shortens a stretch. Recording slows the DOS box (the file writes), so
+these runs are not timing evidence. On `golden-snd.img` with `--sound
+sb16` QEMU records what Windows played (`OUT/out.wav`). Windows' SB16
+driver there needs the helper's `/Q 200` (with less it plays in
+bursts). `wavstat.py` shows where a recording has sound.
+
+## The direct path in the test VM
+
+The VM's sound driver has no DirectSound hardware buffers, so the
+direct path ([design.md](design.md) section 11) never starts there by
+itself. That makes two kinds of runs:
+
+- **The fallbacks.** Any run with the helper and its `/LOG`. On
+  `golden.img` the log says `helper: digital sound goes through
+  waveOut: DirectSoundCreate failed (88780078)` (no driver), on
+  `golden-snd.img` `... the sound card's driver has no DirectSound
+  hardware buffers`. SBTEST passes in both, and the sound is where it
+  was.
+- **The code of the direct path and of the mix in DirectSound**
+  ([design.md](design.md) section 12), with the test option `/DSSW`,
+  which takes software buffers and never opens waveOut:
+
+      BAT=tests/vm/sbtest240.bat HELPER='/DSSW /DL 200 /FL 200 /LOG C:\SB\RES\H.LOG' \
+          tools/qemu/vmtest.sh dssw --golden golden-snd.img --sound sb16 \
+          --ini W98SB:Port=240 --ini W98SB:Irq=7 --ini W98SB:Dma=3 --ini W98SB:HDma=7
+
+  SBTEST passes six times. The helper's log says `digital sound goes
+  straight into a DirectSound software buffer`, the VxD's log has a
+  `direct: buffer at ...` line for each new sample rate, and the
+  `direct:` lines count the frames taken. With `/DL 200`
+  SBTEST's tones are in `OUT/out.wav`. With the default lead you hear
+  only clicks, because this driver's play cursor leaps
+  ([design.md](design.md) section 8). So these runs show that the code
+  runs and stays in its buffer, not how it sounds.
+
+  For FM, run a game with FM music the same way, for example Duke
+  Nukem 3D (below) with `TMO=180 BAT=tests/vm/duke240.bat`, its files
+  in `EXTRA=` and its `DUKE3D.CFG` set to 240h, IRQ 7, DMA 3 and 7. The
+  helper's log then says `FM and the helper's mix go through a
+  DirectSound software buffer`, its next line counts the rounds and
+  the gaps, and the music is in `OUT/out.wav`.
+
+To see what happens when the helper dies while a game plays, give the
+helper a time limit in `RUN.TXT` (`40 C:\SB\W98SBH.EXE /DSSW /DL 200`
+after `& C:\COMMAND.COM /C C:\SB\T.BAT`): the runner ends it after
+40 s the hard way. The VxD's log then has `direct: stopped (the
+helper's handle was closed)`, and a helper started after it gets a new
+buffer.
 
 ## Duke Nukem 3D in the test VM
 
@@ -157,6 +190,139 @@ and music. What you should see: no "Error initializing sound", the title
 and the demo loop with effects and FM music until the runner's time-out.
 The VxD's statistics count blocks and OPL writes.
 
+## Epic Pinball in the test VM
+
+Epic Pinball 2.1 (shareware) is the hardest test of the interrupt's
+timing: it mixes by the DMA count in its timer interrupt and sets the
+timer anew in every frame ([design.md](design.md) sections 5, 9 and
+15). It is not in the repository. Bring
+its files with `EXTRA=` or `--stage`. Its `SETUP.EXE` asks for the card
+on the screen, so configure it once in a VM started with `w98vm.py
+start` (Sound Blaster 16, then "No" to the `BLASTER` question on
+`golden-snd.img`, and the port, IRQ and DMA of the emulated card), and
+keep the two files it writes for later runs: `SOUNDCRD.INF` and the
+driver it patches, `MDRV004R.MUS`.
+
+A batch file that sets `BLASTER` and starts `PINBALL.EXE` plays the
+title music. Four times Enter, a few seconds apart, start the first
+table, and the screen changes from 400 to 480 lines when the table is
+there (a script can wait for that with `w98vm.py shot`). The menus and
+the play are different loads: in play the game runs its timer at 189 Hz
+and reads the DMA count about 450 times a second. What to look at in
+the helper's log after a minute of play:
+
+- `block end to acknowledgement`: nearly all within 6 ms, a handful
+  later.
+- `block ends before the last was acknowledged`: a handful.
+- `tools/qemu/wavlap.py OUT/res/MIX.WAV 63.8` on a recording of the
+  play (the helper with `/NODEV /WAV C:\SB\RES\MIX.WAV`): no stretch
+  that repeats the sound one lap (63.8 ms at 16,050 Hz) before.
+- `interrupt requests held until the handler's IRET`: a handful, and
+  `made again by the 20 ms watchdog`: a dozen or two. Duke Nukem 3D
+  holds about 1000 of 14,800.
+
+The same counters for Duke Nukem 3D's demo loop (below) show the other
+kind of game, with blocks of 5.8 ms: about 13,500 of 14,800
+acknowledgements within 1 ms. FastDoom 1.3.0's demo loop gives about
+3200 of 3500.
+
+## The clock test
+
+`TICKTEST.EXE` ([tools/dos/ticktest](../tools/dos/ticktest/README.md))
+is a DOS program that treats the PC's timer the ways games do: it runs
+it at 18.2, 60, 189 and 1000 Hz, keeps interrupts off for 5, 20 and
+60 ms, stays 10 ms in its timer handler, waits for the vertical retrace
+in the handler, and sets the timer anew in every frame as Epic Pinball
+does. It is the test of the timer fix ([design.md](design.md) section
+15), and it needs no sound card.
+
+**On a real PC** run it full screen, with the helper running:
+
+    TICKTEST /G /E > TT.TXT
+
+Each phase prints how far apart its timer interrupts came and, for the
+first ten of 25 ms and more, what the tick before did. This is what the
+timer fix has to give:
+
+| Phase | What it does | With the timer fix | Without it |
+| --- | --- | --- | --- |
+| `epic`, `epicnm`, `epiceoi` | Epic Pinball's writes: FFFEh, the wait for the retrace, 6300, each with a control word | no interval of 12 ms or more | about 110 intervals of 55 to 60 ms in 10 s |
+| `epicmiss` | the same, and every 16th frame waits for a second retrace | none over 25 ms but those waits | the same long intervals |
+| `epicnl` | the same without FFFEh | no interval of 12 ms or more | the same |
+| `epicnc` | `epic`'s counts without control words | about 110 intervals of 55 to 60 ms: a count alone waits for the period's end, on the chip as well | the same |
+
+Then stop the helper (`W98SBH /STOP`) and read its log. The first
+`timer:` line says that the fix is on, how many control words for the
+timer it saw, how often it started the chip anew (nearly as often: a
+control word for a count of 65536 starts nothing), how many of those
+starts waited for a period's end, and how many counts came without a
+control word (`epicnc`'s). The second says how far Windows' timer
+device got ahead or behind by the starts, what was kept from the millisecond
+clocks (the same figure, give or take a millisecond) and by how much
+the time of day was set right. The clock in the taskbar should be
+right afterwards. On the PC this was measured on, the sum and the
+movement of `VTD_Get_Real_Time` against the CPU's counter (the `clock:`
+line's "fell ... behind and got ... ahead", taken together) agreed to
+the millisecond.
+
+With the check box on the Settings page cleared, or `TimerFix` set to
+`0` in `HKEY_LOCAL_MACHINE\Software\W98SB` and Windows started anew, the
+right-hand column is what you should see, and the `timer:` line says
+that the fix is switched off.
+
+**In the VM** the phases show no long interval either way: QEMU's
+timer starts anew at any count. What the VM can check is that the
+hooks are there and count what `TICKTEST` does:
+
+    printf '@ECHO OFF\r\nC:\r\nCD \\SB\r\nTICKTEST /G > C:\\SB\\RES\\TTG.TXT\r\nECHO PASS > C:\\SB\\RES\\DONE.TXT\r\n' > tmp/ttg.bat
+    HELPER='/NODEV /LOG C:\SB\RES\H.LOG' BAT=tmp/ttg.bat TMO=140 EXTRA=build/dos/ticktest/TICKTEST.EXE \
+        tools/qemu/vmtest.sh tt --sound none --retrace precise --ini W98SB:Clock=2
+
+`tests/vm/ticktest.bat` runs it in a window and full screen instead.
+The VxD's log has `timer: the timer fix is on`, and the helper's log
+(`tmp/vm/tt/res/H.LOG`) about 4470 control words seen, two fewer
+starts, none after waiting, and about 850 counts left alone, which are
+`epicnc`'s. For the other side import `"TimerFix"="0"` with `REG=` in a
+first run with `--keep-disk` and run the test with `--keep`: the log
+says `timer: the timer fix is switched off (TimerFix=0 in the
+registry): nothing hooked`, and every counter stays 0.
+
+`--ini W98SB:Clock=2` makes the card's clock the CPU's counter in the
+VM, whose CPU does not say that the counter keeps one rate. Without it
+the card runs on VTD's clock there, which QEMU's timer makes lose time
+whenever a program sets the timer anew: use it for Epic Pinball and for
+anything else that plays with the timer.
+
+`TICKTEST` also prints what a read of a trapped port costs the program:
+0.3 to 0.7 microseconds for the DMA count and the Sound Blaster's
+status in the VM, 8 for the VGA's status in a window (that one leaves
+the VM for QEMU). With other VMs running beside it these figures
+scatter widely.
+
+## Is the game held up?
+
+When a game's picture hangs for a moment while its sound plays, three
+lines of the helper's log say where the time went
+([design.md](design.md) section 14). Play the same scene twice, once
+each way you want to compare (the two paths, two presets, `/CP 5` and
+`/CP 50` in the helper's Run entry), stop the helper each time
+(`W98SBH /STOP`) and keep the log.
+
+- `program: its port accesses while a transfer ran, the time between
+  two` is the game's own rhythm. Epic Pinball in play reads the card
+  about 450 times a second and then waits for the retrace, so most
+  intervals are `<=1.5 ms` and one per frame is `<=20`. A hang is one
+  frame more: an interval in `<=50` or `more`. Divide those two figures
+  by the seconds played. The run with fewer of them per minute is the
+  smoother one, and `longest` is the worst single hang.
+- `program: the driver's time in one of them ... in a time-out` is what
+  W98SB.VXD took. Everything in `<=10 us` to `<=100` is harmless. A
+  count in `<=1000` or `more` is the driver holding the game for a
+  millisecond, which is enough to miss a retrace.
+- `helper: a round's work while a stream runs took` is the helper's
+  share, with the sound card's driver under it. Rounds of `<=1` ms and
+  more that come as often as the hangs are the suspect.
+
 ## The installer in the test VM
 
     make kit
@@ -164,40 +330,142 @@ The VxD's statistics count blocks and OPL writes.
 
 This is seven boots of one disk. Every step is checked on the disk with
 mtools and with `REGEDIT /E` exports of the Run key, the uninstall key,
-the VxD's key and the Device Manager entry's keys (`resN/` per boot). It
+the VxD's key, the Device Manager entry's keys and `Software\W98SB`
+(`resN/` per boot). It
 exits 0 when every check passes:
 
 1. Install W98SB 0.5.0's INF (taken from git, it writes a `device=`
-   line), then this one twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
+   line), then 0.6.0's (it writes `/Q 60` into the helper's Run
+   value), then this one twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
    DefaultInstall 128 C:\SB\W98SB.INF` (128 means no restart), then once
-   with right-click > Install's flag 132. Checks: the two files in
+   with right-click > Install's flag 132. Checks: the three files in
    `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, no W98SB
    device line left, `StaticVxD` in the registry, each `[W98SB]` key
-   once, the last `SET BLASTER` line the INF's, the Run value, the
-   uninstall entry and the Device Manager entry (class `MEDIA`, named in
-   the VxD's key, `DevLoader` `*CONFIGMG`).
+   once, the last `SET BLASTER` line the INF's, the Run value (without
+   a `/Q`), the preset `2`, `Compatible` `0`, `TimerFix` `1`, the
+   uninstall entry and the Device Manager
+   entry (class `MEDIA`, named in the VxD's key, `DevLoader`
+   `*CONFIGMG`, `EnumPropPages` naming `W98SBUI.DLL`).
 2. Without `vmtest`'s device line: `W98SB.VXD <version>` in the VxD's
    log, loaded from the registry and only once. The kit's
    `TEST\SBHTEST.BAT /NOPAUSE` passes six times with `BLASTER from the
    environment` (`AUTOEXEC.BAT`). The
-   helper started from the Run key (its log, written at `/STOP`). Config
+   helper started from the Run key (its log, written at `/SAVELOG`) and
+   plays with the preset Balanced. Then `Preset` is set to `3`,
+   `Compatible` to `1` and `TimerFix` to `0`, and a helper is started
+   with `/RESTART`, as the
+   page does it: its log names Relaxed and 100, 50, 10 and 40 ms and
+   says digital sound goes through waveOut by your choice, and the
+   status in the registry says the driver runs and names the same.
+   `W98SBH.EXE /EXPORT`, the page's "Export log", writes
+   `W98SB-log.txt` to the desktop with the settings and the log
+   "written just now", and leaves its answer with the path in the
+   status. Config
    Manager runs the entry with no problem (`HKEY_DYN_DATA`). Then
    `CSConfigFlags=1` is imported, as Device Manager's Disable writes it.
 3. Disabled: the VxD logs `disabled in Device Manager` and traps no port,
-   the helper ends with `no W98SB.VXD` in its log. Then the flag is
+   the helper ends with `no W98SB.VXD` in its log and `Driver` = `not
+   loaded ...` in the status. Then the flag is
    cleared and the entry deleted, as Device Manager's Remove does.
 4. Removed: the VxD logs `removed in Device Manager` and traps no port.
    Then the INF is installed again.
-5. Reinstalled: the VxD traps its 22 ports again.
+5. Reinstalled, with a `Clock=1` line added to `[W98SB]` for the
+   removal to find: the VxD traps its 22 ports again, `Preset` is still
+   `3`, `Compatible` still `1` and `TimerFix` still `0`.
 6. Removal with the `UninstallString` as Add/Remove Programs runs it,
    while the helper runs: `WININIT.INI` gets `NUL=C:\W98SB\W98SBH.EXE`.
-7. Windows starts. The VxD is not loaded, the four files are gone, and
-   there is no device line, no `[W98SB]` key, no active `SET BLASTER`
+7. Windows starts. The VxD is not loaded, the five files are gone,
+   `Software\W98SB` is gone (the helper that ran during the removal
+   did not bring its status back), and
+   there is no device line, no `[W98SB]` key (`Clock` included), no active `SET BLASTER`
    line (they are `REM` lines), no Run value, no VxD key, no Device
    Manager entry and no uninstall key.
 
 What setupx does with each INF entry is in [build.md](build.md) "The
 installer and the kit".
+
+## The page in Device Manager
+
+The Settings page ([design.md](design.md) section 13) is looked at by
+hand, with the keyboard, in a VM started with `w98vm.py start`. No
+script checks it, because the checks are screenshots a person reads.
+What the page rests on (the files, the registry values, a helper that
+takes a new preset at `/RESTART`, the status it writes) is in
+`insttest.sh` above.
+
+    make kit
+    mkdir -p tmp/vm/page-stage
+    cp build/kit/W98SBKIT/W98SB* tmp/vm/page-stage/
+    printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n' \
+        > tmp/vm/page-stage/RUN.TXT
+    tools/qemu/w98vm.py run tmp/vm/page --stage tmp/vm/page-stage --keep-disk --sound none   # installs, shuts down
+    tools/qemu/w98vm.py start tmp/vm/page --keep --sound none                                 # the desktop, 45 s later
+    tools/qemu/w98vm.py key tmp/vm/page meta_l-pause     # System Properties
+    tools/qemu/w98vm.py key tmp/vm/page ctrl-tab         # Device Manager
+    tools/qemu/w98vm.py key tmp/vm/page tab s right down # the tree, "Sound, ...", open it, W98SB's entry
+    tools/qemu/w98vm.py key tmp/vm/page alt-r            # Properties
+    tools/qemu/w98vm.py key tmp/vm/page ctrl-tab         # Settings
+    tools/qemu/w98vm.py shot tmp/vm/page tmp/vm/page/settings.png
+
+Give each key a second or two (a `sleep` between the commands). The
+presets have the keys Alt+A, Alt+B and Alt+R, then Space to choose and
+Enter for OK. Alt+C turns the compatible path's check box, Alt+T the
+timer fix's, Alt+E is "Export log" (its message box closes with Enter).
+After OK or after a DOS box has closed, Alt+Tab brings System
+Properties back to the front. `C:\W98SB\W98SBH.EXE /STOP` through
+Start > Run (`meta_l-r`, `w98vm.py type`) writes the helper's log,
+which `mtype` reads from the stopped VM's disk. Do not start the VM
+again before that: a start empties `C:\SB\RES`.
+
+What to look for, and what the VM showed:
+
+- The entry's properties have three tabs: General, Settings, Driver.
+- Idle after the start: `Running` twice, `Idle` twice, `Buffers:
+  DirectSound: 5 / 23 ms, compatible: 90 / 80 ms`, and the same under
+  the presets.
+- With Windows' SB16 driver (`--golden golden-snd.img --sound sb16` and
+  W98SB at 240h as under "Sound in the test VM"), after `SBTEST` and
+  `FMTEST` have played in a DOS box while the page was open: digital
+  sound and FM both `Compatible path (hardware buffers not available)`,
+  `Digital sound: 90 ms, FM: 80 ms`.
+- The DirectSound texts: while the helper runs and nothing changes for
+  it, import a `.reg` file that sets `Digital`, `FM`, `Buffers` and
+  `Path` (`DD`) in `Software\W98SB\Status`. The helper writes a string
+  only when its own text changes, so the page shows them: `DirectSound
+  (hardware buffers)`, `Digital sound: 5 ms, FM: 23 ms`, and with
+  Aggressive selected `Digital sound: 5 ms, FM: 13 ms` under the
+  presets.
+- The check box and OK: the page, opened again, has it ticked, and both
+  lines say `Compatible path (forced by setting)`.
+- A helper started with `/Q 200 ... /RESTART`: `Digital sound: 230 ms,
+  FM: 220 ms (set on command line)`, and the line under the presets is
+  grey.
+- "Export log": a message box `The log is saved as
+  C:\WINDOWS\Desktop\W98SB-log.txt.` Read the file from the stopped
+  VM's disk with `mtype -i tmp/vm/page/c.img@@1M
+  '::/WINDOWS/Desktop/W98SB-log.txt'`: the date, the status lines, `In
+  detail` with the exact reasons, `Settings: Preset=2 Compatible=1
+  TimerFix=1`,
+  the Run value and the helper's log. With the helper stopped the box
+  adds that the file holds the log of its last run.
+- The timer fix's check box cleared and OK: the VxD's log says `timer:
+  the timer fix is switched off (the Settings page's switch)`, and
+  `switched on` when the box is ticked again. With `TimerFix` `0` when
+  Windows starts and the box ticked, `(after a restart of Windows)`
+  appears beside it.
+- Aggressive and OK: the helper's log has `helper: delays: preset
+  Aggressive; waveOut: /Q 40 ms, /P 20 ms; DirectSound: /DL 5 ms, /FL
+  10 ms`.
+- After `/STOP`: `Helper: Not running`, a dash in the three lines below
+  and nothing under the presets. Another preset and OK start the helper
+  again.
+- With the driver not loaded (the entry disabled and Windows restarted,
+  or `Driver` set by a `.reg` file with the helper stopped): `Driver:
+  Not loaded (disabled, or Windows not restarted)`, and a new preset is
+  saved for the next start.
+
+The VM has no sound card with DirectSound hardware buffers, so the
+status lines of the DirectSound path are seen on a real PC only.
 
 ## The DOS test machine
 
@@ -217,11 +485,14 @@ driver, and the kit (`make kit`) copied over. Install, check and set it
 up the way a user does ([INSTALL.md](../INSTALL.md)): the kit's
 `TEST\SBHTEST.BAT` (six PASS lines, six beeps), then games by ear. Write
 what each game needs into [compat.md](compat.md). For numbers, use the
-helper's `/LOG` (`W98SBH /SAVELOG` writes it while the helper plays on). Its `vxd:
-interrupts` line shows how quickly interrupts were delivered and
-acknowledged, the line after it how mode 2 delivered them. The profiling
-counters give the costs: `W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file`.
-Both are described in [design.md](design.md) section 7.
+helper's `/LOG` (`W98SBH /SAVELOG` writes it while the helper plays
+on). Its `vxd: interrupts` line shows how quickly interrupts were
+delivered and acknowledged. On a sound card with DirectSound hardware
+buffers, `helper: digital sound goes ...` says which way the digital
+sound took, and the `direct:` lines hold its gaps, its lead and its
+time-outs ([design.md](design.md) section 11). The profiling counters
+give the costs: `W98SBH /ZERO`, play 30 s, `W98SBH /DUMP file`. Both
+are described in [design.md](design.md) section 7.
 
 ## Test-bed facts
 
@@ -235,6 +506,3 @@ Both are described in [design.md](design.md) section 7.
   VGA screen shows garbage for about 40 s.
 - QEMU's `wav` audio back end with Windows' SB16 driver takes about 40 s
   to shut down in some runs. Such a run takes 110 s.
-- `SBTEST /A8` with redirected output can count 21 to 31 interrupts
-  instead of 12 in the VM ([open-points.md](open-points.md) "Interrupt
-  and timing").

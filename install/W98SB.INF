@@ -153,6 +153,6 @@ UnSet=BLASTER
 
 [Strings]
 Provider="W98SB"
-Product="W98SB 0.6.0 (Sound Blaster 16 for DOS boxes)"
+Product="W98SB 0.7.0 (Sound Blaster 16 for DOS boxes)"
 Disk="W98SB installation folder"
 Device="Sound Blaster 16 Emulation (W98SB)"
