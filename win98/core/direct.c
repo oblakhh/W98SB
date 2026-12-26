@@ -43,8 +43,11 @@ static struct {
     u32 frames, mask, rate, gain;
     u32 lead, back, tol;            /* frames */
     u32 lead_min, lead_max;         /* the automatic lead's range: where it started, how far it may grow */
-    u32 t_win, t_calm;              /* the window in which gaps are counted began; the last gap or step down */
-    u32 win_gaps, win_late;         /* gaps in the window, and the most frames one of them lacked */
+    u32 t_win, t_calm;              /* the window in which short pieces are counted began; the last one or step down */
+    u32 win_gaps, win_late;         /* short pieces in the window, and the most frames one of them lacked */
+    u32 t_need;                     /* the poll whose piece was last judged */
+    u32 t_swin, win_short, short_late;  /* pieces that began behind the write cursor: the window, how many, the worst */
+    s32 need_max;                   /* the longest lead a piece has needed since the last look at a step down */
     u32 t_jwin, win_jumps;          /* the same for pieces much longer than the lead */
     u32 est, wpos, clr, dist;
     u32 t_est, rem;                 /* advance(): when est was right, and the fraction of a frame */
@@ -159,10 +162,10 @@ static void set_lead(u32 frames)
 /* A gap has just ended: late frames came after the play cursor had passed.
  * A late poll now and then is a hiccup, and every game has them. Only
  * DSD_AUTO_GAPS of them within DSD_AUTO_WINDOW_MS say that this program's
- * sound comes in pieces longer than the lead (its own timer rate,
- * interrupts held off): the lead grows by what the worst of them lacked and
- * a margin. The sound moves that much further ahead at once, which
- * lengthens this gap and makes no other break. */
+ * sound comes in pieces longer than the lead: the lead grows by what the
+ * worst of them lacked and a margin, to the limit when that is less. The
+ * sound moves that much further ahead at once, which lengthens this gap and
+ * makes no other break. */
 static void lead_grow(u32 late, u32 now)
 {
     u32 want;
@@ -179,13 +182,54 @@ static void lead_grow(u32 late, u32 now)
     st->lead_ups++;
 }
 
-/* DSD_AUTO_CALM_MS without a gap: a step down. The drift correction then
- * takes the surplus out frame by frame (dsd_tick). */
+/* A poll's piece of sound begins where the last one ended. def frames of it
+ * lie behind the write cursor (negative: so many beyond it). Between the
+ * cursors a card plays what is written only more or less: no gap is counted
+ * there, and it crackles. So the lead should be what the pieces need, which
+ * is the time between two polls: the program's own timer period, or the
+ * time it keeps interrupts off in every frame (docs/design.md section 14).
+ * A piece that begins up to half the cursors' distance behind the write
+ * cursor is let pass: Doom and Duke Nukem 3D do that all the time on a real
+ * PC (their own timers make pieces of 5 to 10 ms) and sound clean. Deeper
+ * is short, and one short piece is a hiccup. DSD_AUTO_GAPS of them within
+ * DSD_AUTO_SHORT_MS make the lead grow by what the worst of them lacked and
+ * a margin, so that the pieces begin beyond the write cursor: one short
+ * silence, and no other break. A piece that no lead
+ * within the limit would cover is a hole, not this program's pace, and is
+ * left to lead_grow. */
+static void lead_need(s32 def, u32 now)
+{
+    s32 need = (s32)d.lead + def;
+    u32 want;
+    if (need > (s32)d.lead_max) return;
+    if (need > d.need_max) d.need_max = need;
+    if (def <= (s32)(d.dist / 2u)) return;
+    d.t_calm = now;
+    if (!d.win_short || now - d.t_swin >= MS_TICKS(DSD_AUTO_SHORT_MS)) { d.t_swin = now; d.win_short = 0; d.short_late = 0; }
+    d.win_short++;
+    if ((u32)def > d.short_late) d.short_late = (u32)def;
+    if (d.win_short < DSD_AUTO_GAPS || d.lead >= d.lead_max) return;
+    want = d.lead + d.short_late + DSD_AUTO_MARGIN_MS * d.rate / 1000u;
+    if (want > d.lead_max) want = d.lead_max;
+    d.wpos += want - d.lead;
+    set_lead(want);
+    d.win_short = 0;
+    st->lead_ups++;
+}
+
+/* DSD_AUTO_CALM_MS without a gap or a short piece, and the pieces of that time would
+ * still fit with a margin: a step down. The drift correction then takes
+ * the surplus out frame by frame (dsd_tick). So the lead stays where a
+ * program's pace needs it and does not go looking for the edge again. */
 static void lead_calm(u32 now)
 {
     u32 step = DSD_AUTO_STEP_MS * d.rate / 1000u;
+    s32 need;
     if (d.lead <= d.lead_min || now - d.t_calm < MS_TICKS(DSD_AUTO_CALM_MS)) return;
     d.t_calm = now;
+    need = d.need_max;
+    d.need_max = 0;
+    if (need + (s32)(DSD_AUTO_MARGIN_MS * d.rate / 1000u) + (s32)step > (s32)d.lead) return;
     set_lead(d.lead - d.lead_min > step ? d.lead - step : d.lead_min);
     st->lead_downs++;
 }
@@ -320,8 +364,10 @@ int dsd_pcm(u8 flags, u32 rate, u32 now, const u8 *data, u32 n)
         if (nf >= d.lead && d.lead_max > d.lead) d.wpos += DSD_AUTO_MARGIN_MS * d.rate / 1000u;
         d.run = 1;
         d.adj = 0;
+        d.t_need = now;                     /* placed by the cursor: nothing to judge */
         st->starts++;
     }
+    if (d.t_need != now) { d.t_need = now; lead_need((s32)(d.est + d.dist - d.wpos), now); }
     x = (s32)(d.est - d.wpos);              /* the play cursor has passed its place: that sound is lost */
     if (x > 0) {
         k = (u32)x < nf ? (u32)x : nf;

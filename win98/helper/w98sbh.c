@@ -104,6 +104,8 @@ static int g_target = TARGET;
 /* statistics */
 static u32 n_pcm_rec, n_pcm_frames, n_opl, n_midi, n_lapped, n_underrun, n_dropped, n_blocks, n_midi_msgs, n_resync;
 static u32 max_fifo, max_gap_ms, gaps[6], last_pcm_ms;
+static u32 work[8], work_max;           /* how long a round's work took while a stream ran, us */
+static u32 ds_pair_ms = 5, ds_pair_t;   /* /CP: a cursor pair for the VxD at most this often */
 static u32 n_wave_open, n_midi_open;
 static u32 n_midi_late[6], n_midi_clock, n_limited;
 static u32 pcm_lvl[6], pcm_lvl_n, pcm_lvl_max, pcm_drain_frames, pcm_jumps, pcm_jump_frames;
@@ -793,6 +795,21 @@ static void save_log(const char *dev)
              (u32)((u64)fm_jump_ticks * 1000 / W98SB_TICK_HZ));
         fput(f, "helper: loop gaps while a stream runs: <=10 ms %lu, <=20 %lu, <=40 %lu, <=80 %lu, <=160 %lu, more %lu; "
              "longest %lu ms\r\n", gaps[0], gaps[1], gaps[2], gaps[3], gaps[4], gaps[5], max_gap_ms);
+        fput(f, "helper: a round's work while a stream runs took: <=0.1 ms %lu, <=0.2 %lu, <=0.5 %lu, <=1 %lu, <=2 %lu, <=5 %lu, "
+             "<=10 %lu, more %lu; longest %lu us; cursor pairs every %lu ms (/CP)\r\n", work[0], work[1], work[2], work[3],
+             work[4], work[5], work[6], work[7], work_max, ds_pair_ms);
+        if (shm && shm_bytes >= sizeof *shm && shm->trace.magic == W98SB_TRACE_MAGIC) {
+            const struct w98sb_trace *t = &shm->trace;
+            fput(f, "program: its port accesses while a transfer ran, the time between two: <=1.5 ms %lu, <=2 %lu, <=3 %lu, <=5 %lu, "
+                 "<=10 %lu, <=20 %lu, <=50 %lu, more %lu; longest %lu us\r\n", t->io_hist[0], t->io_hist[1], t->io_hist[2],
+                 t->io_hist[3], t->io_hist[4], t->io_hist[5], t->io_hist[6], t->io_hist[7],
+                 (u32)((u64)t->io_max * 1000000u / W98SB_TICK_HZ));
+            fput(f, "program: the driver's time in one of them: <=10 us %lu, <=20 %lu, <=50 %lu, <=100 %lu, <=200 %lu, <=500 %lu, "
+                 "<=1000 %lu, more %lu; longest %lu us; in a time-out: %lu %lu %lu %lu %lu %lu %lu %lu; longest %lu us\r\n",
+                 t->trap_hist[0], t->trap_hist[1], t->trap_hist[2], t->trap_hist[3], t->trap_hist[4], t->trap_hist[5],
+                 t->trap_hist[6], t->trap_hist[7], t->trap_max, t->tick_hist[0], t->tick_hist[1], t->tick_hist[2],
+                 t->tick_hist[3], t->tick_hist[4], t->tick_hist[5], t->tick_hist[6], t->tick_hist[7], t->tick_max);
+        }
         fput(f, "helper: midi %lu ms after the time stamp; bytes sent late by <=1 ms %lu, <=5 %lu, <=10 %lu, "
              "<=20 %lu, <=40 %lu, more %lu; clock mismatches %lu\r\n", midi_lat_ms, n_midi_late[0], n_midi_late[1],
              n_midi_late[2], n_midi_late[3], n_midi_late[4], n_midi_late[5], n_midi_clock);
@@ -1213,6 +1230,8 @@ static void ds_round(u32 now)
         ds_why = "the driver gave the buffer back, the helper was held off too long";
         return;
     }
+    if (now - ds_pair_t < ds_pair_ms && shm->direct.pairs) return;     /* the VxD extrapolates between two pairs */
+    ds_pair_t = now;
     if (!ds_ioctl(W98SB_IOCTL_DS_TIME, NULL, 0, &pr.time, 4)) return;
     hr = IDirectSoundBuffer_GetCurrentPosition(dsb, &play, &write);
     if (hr == DSERR_BUFFERLOST) { n_ds_lost++; ds_lost = 1; ds_off("the DirectSound buffer was lost", hr, 0); return; }
@@ -1607,6 +1626,7 @@ void __stdcall start(void)
     const char *wav_path = NULL, *devname = "none";
     int i, queued, target = TARGET;
     u32 last, now, vq = 0, vq_t, wait = POLL_MS, last_act = 0;
+    u64 work_t0;
     int fed = 0;                                /* blocks queued after the last round */
     s32 dry;                                    /* ms the card ran dry before this round, or -1 */
 
@@ -1672,6 +1692,11 @@ void __stdcall start(void)
             if (target < 2) target = 2;
             if (target > NBUF - 2) target = NBUF - 2;
             cfg_over |= 1;
+        } else if (!lstrcmpiA(a, "/CP")) {
+            const char *q = arg_next(&p);
+            u32 m = 0;
+            while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
+            ds_pair_ms = m < 1 ? 1 : m > 1000 ? 1000 : m;
         } else if (!lstrcmpiA(a, "/P")) {
             const char *q = arg_next(&p);
             u32 m = 0;
@@ -1756,6 +1781,7 @@ void __stdcall start(void)
         u32 before = n_pcm_rec, before_opl = n_opl, before_midi = n_midi, gap;
         int active, feed;
         if (r == WAIT_OBJECT_0 + 1) save_log(devname);   /* /SAVELOG: the log now, the sound plays on */
+        work_t0 = tsc();
         now = timeGetTime();
         gap = now - last;
         last = now;
@@ -1849,6 +1875,14 @@ void __stdcall start(void)
             if (nodev || feed) {                /* idle with the device closed: nothing to mix */
                 while (vq < (u32)target) { render(buf[0], BLOCK); vq++; }
             }
+        }
+        /* what this round took of the PC's time, which is the DOS program's while it plays */
+        if (last_pcm_ms && now - last_pcm_ms < 200 && shm_bytes >= sizeof *shm && shm->clk.khz) {
+            static const u16 lim[7] = { 100, 200, 500, 1000, 2000, 5000, 10000 };
+            u32 us = (u32)((tsc() - work_t0) * 1000u / shm->clk.khz), k;
+            for (k = 0; k < 7 && us > lim[k]; k++) ;
+            work[k]++;
+            if (us > work_max) work_max = us;
         }
     }
     wave_close();

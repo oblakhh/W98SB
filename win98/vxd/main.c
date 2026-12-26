@@ -1092,7 +1092,13 @@ void __cdecl w98sb_avc(u32 count, u32 vm)
     if (vm != fx.focus) return;
     cw = fx.cw;
     fx.cw = 0;
-    if (!timer_on || !g.ready || vm == g.sys_vm || !n) return;
+    if (!timer_on || !g.ready || vm == g.sys_vm) return;
+    /* The program is at the timer's ports, in its own context, as at one of the card's: the card
+       catches up here too. A game that sets the timer when its wait for the retrace is over (Epic
+       Pinball) gets no tick during that wait and for a period after it: with this poll its sound
+       comes in two pieces instead of one of 10 to 20 ms (docs/design.md section 14). */
+    if (vm == g.owner) sb_poll(now_ticks());
+    if (!n) return;
     if (n < FX_MIN) n = FX_MIN;
     if (!cw) { fx.alone++; fx_publish(); return; }      /* a count alone: VTD's way is the chip's */
     f = cpu_save_flags_cli();
@@ -1217,11 +1223,30 @@ static void timer_start(void)
 
 static void tick_body(void);
 
+/* How long one of our handlers took, into a histogram of the shared memory
+ * (<=10 us, 20, 50, 100, 200, 500, 1000, more): what W98SB takes of the DOS
+ * program's time. Counted where the counter's rate is known. */
+static void trace_time(u64 t0, volatile u32 *hist, volatile u32 *max)
+{
+    static const u16 lim[7] = { 10, 20, 50, 100, 200, 500, 1000 };
+    u32 us, i;
+    if (!ck.ok || !g_shm) return;
+    us = (u32)(rdtsc() - t0) / ((u32)(ck.hz / 1000000u) + 1u);
+    for (i = 0; i < 7 && us > lim[i]; i++) ;
+    hist[i]++;
+    if (us > *max) *max = us;
+}
+
 void __cdecl w98sb_tick(void)
 {
     u64 t0;
     u32 d;
-    if (!prof_on) { tick_body(); return; }
+    if (!prof_on) {
+        t0 = rdtsc();
+        tick_body();
+        if (g_shm) trace_time(t0, g_shm->trace.tick_hist, &g_shm->trace.tick_max);
+        return;
+    }
     t0 = rdtsc();
     prof_msr_publish();
     tick_body();
@@ -1343,7 +1368,13 @@ u32 __cdecl w98sb_io(u32 vm, u32 port, u32 type, u32 data)
 {
     u64 t0;
     u32 v, d, c;
-    if (vm == g.sys_vm || !g.ready || !prof_on) return io_body(vm, port, type, data);
+    if (vm == g.sys_vm || !g.ready) return io_body(vm, port, type, data);
+    if (!prof_on) {
+        t0 = rdtsc();
+        v = io_body(vm, port, type, data);
+        trace_time(t0, g_shm->trace.trap_hist, &g_shm->trace.trap_max);
+        return v;
+    }
     t0 = rdtsc();
     v = io_body(vm, port, type, data);
     d = (u32)(rdtsc() - t0);
@@ -1356,8 +1387,11 @@ u32 __cdecl w98sb_io(u32 vm, u32 port, u32 type, u32 data)
 
 static void irq_claim(void);
 
+static u32 io_run, io_last;         /* the last port access came while a transfer ran, and when */
+
 static u32 io_body(u32 vm, u32 port, u32 type, u32 data)
 {
+    int run;
     u32 now, v = 0xFF;
     u64 tp;
     int out = type == IO_BYTE_OUTPUT;
@@ -1375,9 +1409,16 @@ static u32 io_body(u32 vm, u32 port, u32 type, u32 data)
     g_shm->stat_io++;
     if (prof_on) {
         tp = rdtsc();
-        sb_poll(now);
+        run = sb_poll(now);
         pf.poll_cyc += rdtsc() - tp;
-    } else sb_poll(now);
+    } else run = sb_poll(now);
+    /* How evenly does the program get to its ports while it plays? A game reads the DMA count or the
+       status many times a frame, so a time in which it did not run shows here, on either path. */
+    if (run && io_run) {
+        if (now - io_last > g_shm->trace.io_max) g_shm->trace.io_max = now - io_last;
+        g_shm->trace.io_hist[clk_bucket(now - io_last)]++;
+    }
+    io_run = (u32)run; io_last = now;
     if (port == dma_port(g.dma, 0) || port == dma_port(g.dma, 1)) {
         v = dma_port_io(g.dma, port - dma_port(g.dma, 0), out, data, now);
     } else if (port == dma_port(g.hdma, 0) || port == dma_port(g.hdma, 1)) {
@@ -1474,6 +1515,7 @@ static u32 shm_alloc(void)
     g_shm->version = W98SB_VERSION;
     g_shm->ring_bytes = W98SB_RING_BYTES;
     g_shm->diag.magic = W98SB_DIAG_MAGIC;
+    g_shm->trace.magic = W98SB_TRACE_MAGIC;
     dsd_init(&g_shm->direct, g_shm->mixer);
     log_attach();
     return 1;

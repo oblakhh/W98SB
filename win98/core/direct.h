@@ -21,10 +21,12 @@
 #define DSD_PAIR_SLOW_MS 2u     /* a pair that took the helper longer than this says nothing */
 /* The automatic lead (docs/design.md section 14): AUTO_GAPS gaps within
  * WINDOW_MS make the lead grow by what the worst of them lacked and
- * MARGIN_MS, up to the limit, and so do AUTO_JUMPS pieces much longer than
- * the lead; CALM_MS without a gap take STEP_MS off again, down to where it
- * started. */
+ * MARGIN_MS, up to the limit, and so do AUTO_GAPS pieces that began behind
+ * the write cursor within SHORT_MS, and AUTO_JUMPS pieces much longer than
+ * the lead; CALM_MS without any of them take STEP_MS off again, down to
+ * what the pieces of that time need, and to where it started. */
 #define DSD_AUTO_WINDOW_MS 2000u
+#define DSD_AUTO_SHORT_MS  10000u
 #define DSD_AUTO_GAPS      4u
 #define DSD_AUTO_JUMPS     3u
 #define DSD_AUTO_MARGIN_MS 2u

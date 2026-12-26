@@ -40,8 +40,8 @@ static u32 played, played_sound, steps, last_v, max_silence, cur_silence;
 
 static u64 card_at(u32 t)
 {
-    u64 dt = (u32)(t - t0);
-    return dt * RATE * (u64)(1000000 + card_ppm) / ((u64)HZ * 1000000u);
+    u64 a = (u64)(u32)(t - t0) * RATE, m = (u64)(1000000 + card_ppm), den = (u64)HZ * 1000000u;
+    return a / den * m + a % den * m / den;     /* a * m would pass 64 bits after 700 s */
 }
 
 /* the card plays up to the present: look at each frame it takes */
@@ -438,30 +438,66 @@ int main(void)
     {
         u32 ms1 = RATE / 1000u, g, l, sil;
         /* a poll every ms with a hole of 25 ms every 100 ms (a program that holds interrupts off):
-           the fourth gap within 2 s makes the lead grow by the 10 ms that were missing and 2 more, and no gap follows */
+           the fourth piece that begins behind the write cursor makes the lead grow by the 20 ms that were missing there
+           and 2 more, and neither a gap nor a frame between the cursors follows */
         start(0);
         dsd_lead_max(40, now);
         CHECK(st.lead_limit == 40 * RATE / 1000 && st.lead == lead, "the limit %u, the lead %u", st.lead_limit, st.lead);
         run_holes(1000, 100, 25);
         g = st.gaps;
-        CHECK(g == 4 && st.lead_ups == 1, "holes of 25 ms: %u gaps, grown %u times in the first second", g, st.lead_ups);
-        CHECK(st.lead >= 15 * ms1 && st.lead <= 19 * ms1, "holes of 25 ms: the lead is %u frames (17 ms would be %u)", st.lead, 17 * ms1);
-        steps = 0; max_silence = cur_silence = 0; n = st.drops + st.dups;
+        CHECK(g == 3 && st.lead_ups == 1, "holes of 25 ms: %u gaps, grown %u times in the first second", g, st.lead_ups);
+        CHECK(st.lead >= 25 * ms1 && st.lead <= 29 * ms1, "holes of 25 ms: the lead is %u frames (27 ms would be %u)", st.lead, 27 * ms1);
+        steps = 0; max_silence = cur_silence = 0; n = st.drops + st.dups; sil = st.unsafe;
         run_holes(20000, 100, 25);
+        CHECK(st.unsafe == sil, "and nothing is written between the cursors any more (%u frames)", st.unsafe - sil);
+        CHECK(st.lead_downs == 0, "the lead stays while the pieces need it");
+        run_holes(100000, 100, 25);
+        CHECK(st.unsafe == sil && st.lead_downs == 0 && st.lead_ups == 1, "also after two minutes: %u frames, %u steps down, grown %u times",
+              st.unsafe - sil, st.lead_downs, st.lead_ups);
         CHECK(st.gaps == g && st.resyncs == 0 && steps == st.drops + st.dups - n, "then 20 s without a gap: gaps %u resyncs %u steps %u",
               st.gaps - g, st.resyncs, steps);
         CHECK(max_silence == 0, "and without silence (%u frames)", max_silence);
         guards("automatic lead");
         /* calm again (a poll every ms): a step down every 30 s, taken out frame by frame, back to 5 ms */
         l = st.lead;
-        CHECK(st.lead_downs == 0, "no step down within 30 s of the last gap (%u)", st.lead_downs);
         steps = 0; max_silence = cur_silence = 0; n = st.drops + st.dups;
-        run(600000, 0, 0);
-        CHECK(st.lead == lead && st.lead_downs >= 11 && st.lead_downs <= 15, "calm for 10 min: the lead is %u again, %u steps down",
+        run(900000, 0, 0);
+        CHECK(st.lead == lead && st.lead_downs >= 21 && st.lead_downs <= 25, "calm for 15 min: the lead is %u again, %u steps down",
               st.lead, st.lead_downs);
         CHECK(st.gaps == g && st.resyncs == 0 && max_silence == 0 && steps == st.drops + st.dups - n,
               "coming down: gaps %u resyncs %u silence %u, %u steps in the sound for %u frames left out or repeated", st.gaps - g,
               st.resyncs, max_silence, steps, st.drops + st.dups - n);
+
+        /* a game whose handler waits for the retrace with interrupts off in every frame: 20 ms without a poll in
+           every 25. The pieces are 21 ms long: 6 ms of each come too late and 10 lie between the cursors, until the
+           fourth makes the lead 23 ms. It stays, and nothing is written behind the write cursor again */
+        start(0);
+        dsd_lead_max(40, now);
+        run_holes(200, 25, 20);
+        CHECK(st.gaps == 3 && st.lead_ups == 1 && st.lead >= 22 * ms1 && st.lead <= 24 * ms1,
+              "20 ms of every 25 without a poll: gaps %u, grown %u times to %u frames (23 ms is %u)", st.gaps, st.lead_ups, st.lead, 23 * ms1);
+        sil = st.unsafe; steps = 0; n = st.drops + st.dups; g = st.gaps;
+        run_holes(120000, 25, 20);
+        CHECK(st.unsafe == sil && st.gaps == g && st.resyncs == 0 && st.lead_ups == 1 && st.lead_downs == 0 && steps == st.drops + st.dups - n,
+              "then two minutes: %u frames between the cursors, gaps %u resyncs %u, grown %u, down %u", st.unsafe - sil, st.gaps - g,
+              st.resyncs, st.lead_ups, st.lead_downs);
+        /* a game that polls every millisecond keeps the lead it was given, hiccups of 8 ms every 5 s or not */
+        start(0);
+        dsd_lead_max(40, now);
+        for (i = 0; i < 12; i++) run(5000, 2500, 8);
+        CHECK(st.lead == lead && st.lead_ups == 0 && st.gaps == 0, "a poll every ms: the lead stays %u (grown %u times)", st.lead, st.lead_ups);
+        /* so does one whose own timer makes pieces of 9 ms (Doom, Duke Nukem 3D on a real PC): they begin 4 ms
+           behind the write cursor, which is 10 ms ahead of the play cursor, and that is let pass */
+        start(0);
+        dsd_lead_max(40, now);
+        run_holes(60000, 9, 8);
+        CHECK(st.lead == lead && st.lead_ups == 0 && st.gaps == 0 && st.unsafe > 0, "pieces of 9 ms: the lead stays %u (grown %u times)",
+              st.lead, st.lead_ups);
+        /* pieces of 12 ms begin 7 ms behind it: the lead grows to cover them */
+        start(0);
+        dsd_lead_max(40, now);
+        run_holes(1000, 12, 11);
+        CHECK(st.lead_ups == 1 && st.lead >= 13 * ms1 && st.lead <= 15 * ms1, "pieces of 12 ms: grown %u times to %u frames", st.lead_ups, st.lead);
 
         /* sound in pieces of 30 ms, each with the time-out (a program that runs the timer itself): the lead
            becomes what the pieces give, and they lie end to end instead of each being a new start */

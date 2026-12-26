@@ -188,6 +188,21 @@ struct w98sb_clock {
     volatile s32 fix_sys_ms;    /* milliseconds kept from Windows' millisecond clock, less those added */
 };
 
+/* What the DOS program sees of time while it plays (docs/design.md section
+ * 14, "Is the program held up?"). Spacings as elsewhere: <=1.5 ms, 2, 3, 5,
+ * 10, 20, 50, more. Times in a handler: <=10 us, 20, 50, 100, 200, 500,
+ * 1000, more (counted where the time stamp counter's rate is known). */
+#define W98SB_TRACE_MAGIC 0x43415254u   /* "TRAC" */
+struct w98sb_trace {
+    u32 magic;
+    volatile u32 io_hist[8];    /* the time between two port accesses of the program while a transfer runs */
+    volatile u32 io_max;        /* the longest, ticks */
+    volatile u32 trap_hist[8];  /* the time W98SB took for one of them */
+    volatile u32 trap_max;      /* us */
+    volatile u32 tick_hist[8];  /* and for one time-out */
+    volatile u32 tick_max;      /* us */
+};
+
 struct w98sb_shm {
     u32 magic;              /* 0x00 W98SB_MAGIC */
     u32 version;            /* 0x04 */
@@ -215,6 +230,7 @@ struct w98sb_shm {
                                                stood still for them */
     volatile u32 other_vm_ms;   /* the longest run of time-outs during a transfer with another VM executing, ms */
     struct w98sb_clock clk;     /* appended */
+    struct w98sb_trace trace;   /* appended */
 };
 
 #endif
