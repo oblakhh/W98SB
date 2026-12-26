@@ -19,6 +19,17 @@
 #define DSD_JUMP_MS     10u     /* a lead this much too long is cut at once (a shorter one frame by frame) */
 #define DSD_ADJ_MS      10u     /* at most one frame is left out or repeated per this time */
 #define DSD_PAIR_SLOW_MS 2u     /* a pair that took the helper longer than this says nothing */
+/* The automatic lead (docs/design.md section 14): AUTO_GAPS gaps within
+ * WINDOW_MS make the lead grow by what the worst of them lacked and
+ * MARGIN_MS, up to the limit, and so do AUTO_JUMPS pieces much longer than
+ * the lead; CALM_MS without a gap take STEP_MS off again, down to where it
+ * started. */
+#define DSD_AUTO_WINDOW_MS 2000u
+#define DSD_AUTO_GAPS      4u
+#define DSD_AUTO_JUMPS     3u
+#define DSD_AUTO_MARGIN_MS 2u
+#define DSD_AUTO_CALM_MS   30000u
+#define DSD_AUTO_STEP_MS   1u
 #define DSD_MIN_FRAMES  4096u
 #define DSD_MAX_FRAMES  262144u
 
@@ -27,6 +38,12 @@ void dsd_init(struct w98sb_direct *st, const u8 *mixer);
 /* base: frames * 4 bytes the caller has checked and locked. Clears the
  * buffer. 0: taken, or W98SB_DS_ERR_FORMAT. */
 u32  dsd_attach(u8 *base, u32 frames, u32 rate, u32 lead_ms, u32 gain, u32 now);
+/* After an attach: the lead may grow by itself up to max_ms (docs/design.md
+ * section 14). A lead it had grown to before, less what the time since has
+ * taken off, is taken up again. Without this call the lead stays as given. */
+void dsd_lead_max(u32 max_ms, u32 now);
+/* Another program owns the card: the lead the last one had grown to is not taken up again. */
+void dsd_forget(void);
 /* Forgets the buffer (why: W98SB_DS_WHY_*); with wipe, clears it first.
  * Wipe only when the caller knows the memory is still the buffer. */
 void dsd_detach(u32 why, int wipe);

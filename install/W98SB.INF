@@ -99,6 +99,8 @@ system.ini,W98SB,"Prof=*",
 system.ini,W98SB,"EvFlags=*",
 system.ini,W98SB,"EvBoost=*",
 system.ini,W98SB,"PmWait=*",
+system.ini,W98SB,"TestHole=*",
+system.ini,W98SB,"TestHoleEvery=*",
 ; the helper is running and its file in use: WININIT deletes it at the next start
 wininit.ini,rename,,"NUL=%30%\W98SB\W98SBH.EXE"
 

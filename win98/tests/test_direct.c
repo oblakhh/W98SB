@@ -117,6 +117,31 @@ static void run(u32 ms, u32 late_at, u32 late_ms)
     }
 }
 
+/* ms of the model with a poll only every period ms: a program whose sound comes in pieces */
+static void run_period(u32 ms, u32 period)
+{
+    u32 i;
+    for (i = 0; i < ms; i++) {
+        now += MS(1);
+        card_run();
+        helper_run();
+        if (i % period == period - 1) poll(1);
+    }
+}
+
+/* ms of the model: a poll every millisecond, with a hole of hole ms every every ms */
+static void run_holes(u32 ms, u32 every, u32 hole)
+{
+    u32 i;
+    for (i = 0; i < ms; i++) {
+        now += MS(1);
+        card_run();
+        helper_run();
+        if (i % every >= every - hole) continue;
+        poll(1);
+    }
+}
+
 static void start(s32 ppm)
 {
     memset(&st, 0, sizeof st);
@@ -407,6 +432,120 @@ int main(void)
     dsd_pcm(W98SB_PCM_16BIT | W98SB_PCM_SIGNED, RATE, now, one, 2);
     for (i = 0; i < FRAMES; i++) if (*(s16 *)(buf + i * 4)) break;
     CHECK(i < FRAMES && *(s16 *)(buf + i * 4) == (0x400 * 16306 >> 12), "gain: %d", i < FRAMES ? *(s16 *)(buf + i * 4) : 0);
+
+    /* ---- the automatic lead (docs/design.md section 14). The write cursor is 10 ms ahead of the play
+       cursor here, so with a lead of 5 ms a piece that comes more than 15 ms late leaves a gap. */
+    {
+        u32 ms1 = RATE / 1000u, g, l, sil;
+        /* a poll every ms with a hole of 25 ms every 100 ms (a program that holds interrupts off):
+           the fourth gap within 2 s makes the lead grow by the 10 ms that were missing and 2 more, and no gap follows */
+        start(0);
+        dsd_lead_max(40, now);
+        CHECK(st.lead_limit == 40 * RATE / 1000 && st.lead == lead, "the limit %u, the lead %u", st.lead_limit, st.lead);
+        run_holes(1000, 100, 25);
+        g = st.gaps;
+        CHECK(g == 4 && st.lead_ups == 1, "holes of 25 ms: %u gaps, grown %u times in the first second", g, st.lead_ups);
+        CHECK(st.lead >= 15 * ms1 && st.lead <= 19 * ms1, "holes of 25 ms: the lead is %u frames (17 ms would be %u)", st.lead, 17 * ms1);
+        steps = 0; max_silence = cur_silence = 0; n = st.drops + st.dups;
+        run_holes(20000, 100, 25);
+        CHECK(st.gaps == g && st.resyncs == 0 && steps == st.drops + st.dups - n, "then 20 s without a gap: gaps %u resyncs %u steps %u",
+              st.gaps - g, st.resyncs, steps);
+        CHECK(max_silence == 0, "and without silence (%u frames)", max_silence);
+        guards("automatic lead");
+        /* calm again (a poll every ms): a step down every 30 s, taken out frame by frame, back to 5 ms */
+        l = st.lead;
+        CHECK(st.lead_downs == 0, "no step down within 30 s of the last gap (%u)", st.lead_downs);
+        steps = 0; max_silence = cur_silence = 0; n = st.drops + st.dups;
+        run(600000, 0, 0);
+        CHECK(st.lead == lead && st.lead_downs >= 11 && st.lead_downs <= 15, "calm for 10 min: the lead is %u again, %u steps down",
+              st.lead, st.lead_downs);
+        CHECK(st.gaps == g && st.resyncs == 0 && max_silence == 0 && steps == st.drops + st.dups - n,
+              "coming down: gaps %u resyncs %u silence %u, %u steps in the sound for %u frames left out or repeated", st.gaps - g,
+              st.resyncs, max_silence, steps, st.drops + st.dups - n);
+
+        /* sound in pieces of 30 ms, each with the time-out (a program that runs the timer itself): the lead
+           becomes what the pieces give, and they lie end to end instead of each being a new start */
+        start(0);
+        dsd_lead_max(40, now);
+        run_period(1000, 30);
+        CHECK(st.lead_ups == 1 && st.resyncs == 2 && st.gaps == 0, "pieces of 30 ms: grown %u times, resyncs %u gaps %u", st.lead_ups,
+              st.resyncs, st.gaps);
+        CHECK(st.lead >= 31 * ms1 && st.lead <= 33 * ms1, "pieces of 30 ms: the lead is %u frames (%u is 32 ms)", st.lead, 32 * ms1);
+        steps = 0; max_silence = cur_silence = 0; n = st.drops + st.dups;
+        run_period(20000, 30);
+        CHECK(st.resyncs == 2 && st.gaps == 0 && max_silence == 0 && steps == st.drops + st.dups - n,
+              "pieces of 30 ms for 20 s: resyncs %u gaps %u silence %u steps %u", st.resyncs, st.gaps, max_silence, steps);
+        /* pieces longer than the limit: started anew each time, as without the automatic */
+        start(0);
+        dsd_lead_max(20, now);
+        run_period(3000, 30);
+        CHECK(st.lead == lead && st.lead_ups == 0 && st.resyncs > 50, "pieces beyond the limit: lead %u, resyncs %u", st.lead, st.resyncs);
+
+        /* late polls now and then are hiccups: three within 2 s, and three more 3 s later, change nothing */
+        start(0);
+        dsd_lead_max(40, now);
+        run(1000, 500, 54); run(500, 100, 54); run(500, 100, 54);
+        run(3000, 0, 0);
+        run(500, 100, 54); run(500, 100, 54); run(500, 100, 54);
+        CHECK(st.gaps == 6 && st.lead_ups == 0 && st.lead == lead, "two times three hiccups: gaps %u, grown %u times", st.gaps, st.lead_ups);
+        /* a fourth within the 2 s: it grows, to the limit when more is missing than that */
+        run(300, 100, 54);
+        CHECK(st.lead_ups == 1 && st.lead == st.lead_limit && st.lead_top == st.lead_limit, "four within 2 s: grown %u times to %u (limit %u)",
+              st.lead_ups, st.lead, st.lead_limit);
+        /* one long first piece (a stream that starts late) is no reason either */
+        start(0);
+        dsd_lead_max(40, now);
+        now += MS(30); card_run(); helper_run(); poll(1);
+        run(2000, 0, 0);
+        CHECK(st.lead == lead && st.lead_ups == 0 && st.resyncs == 1, "one long piece: lead %u, grown %u, resyncs %u", st.lead,
+              st.lead_ups, st.resyncs);
+
+        /* holes longer than the limit covers: the lead is at the limit and the gaps go on (the helper's cue to fall back) */
+        start(0);
+        dsd_lead_max(20, now);
+        run_holes(3000, 200, 80);
+        g = st.gaps;
+        run_holes(3000, 200, 80);
+        CHECK(st.lead == 20 * RATE / 1000 && st.gaps >= g + 14, "beyond the limit: lead %u, %u more gaps in 3 s", st.lead, st.gaps - g);
+        guards("beyond the limit");
+
+        /* without the call the lead stays whatever comes (the fixed lead, and every test above) */
+        start(0);
+        run_holes(3000, 100, 25);
+        CHECK(st.lead == lead && st.lead_ups == 0 && st.gaps >= 29, "no limit given: the lead stays %u (%u gaps)", st.lead, st.gaps);
+
+        /* a new buffer goes on with what the last one had reached, less the calm time since; another rate too */
+        start(0);
+        dsd_lead_max(40, now);
+        run_holes(1000, 100, 25);
+        l = st.lead;
+        CHECK(l > lead, "grown to %u", l);
+        dsd_detach(W98SB_DS_WHY_HELPER, 1);
+        now += MS(1000);
+        CHECK(dsd_attach(buf, FRAMES, RATE, 5, 4096, now) == W98SB_DS_OK, "attach again");
+        CHECK(st.lead == lead, "a new buffer starts with the lead it is given");
+        dsd_lead_max(40, now);
+        CHECK(st.lead + 1 >= l && st.lead <= l + 1, "and takes up %u frames again (%u)", l, st.lead);
+        dsd_detach(W98SB_DS_WHY_HELPER, 1);
+        now += MS(95000);
+        CHECK(dsd_attach(buf, FRAMES, 11025, 5, 4096, now) == W98SB_DS_OK, "attach at another rate");
+        dsd_lead_max(40, now);
+        sil = (l * 1000u / RATE - 3u) * 11025u / 1000u;
+        CHECK(st.lead + 12 >= sil && st.lead <= sil + 12, "95 s later at 11025 Hz: %u frames (three steps down: about %u)", st.lead, sil);
+        dsd_detach(W98SB_DS_WHY_HELPER, 1);
+        dsd_init(&st, mixer);
+        CHECK(dsd_attach(buf, FRAMES, RATE, 5, 4096, now) == W98SB_DS_OK, "attach after init");
+        dsd_lead_max(40, now);
+        CHECK(st.lead == lead, "init forgets what was reached");
+        run_holes(1000, 100, 25);
+        CHECK(st.lead > lead, "grown again");
+        dsd_detach(W98SB_DS_WHY_HELPER, 1);
+        dsd_forget();
+        CHECK(dsd_attach(buf, FRAMES, RATE, 5, 4096, now) == W98SB_DS_OK, "attach for another program");
+        dsd_lead_max(40, now);
+        CHECK(st.lead == lead, "another program starts with the lead it is given");
+        dsd_detach(W98SB_DS_WHY_HELPER, 1);
+    }
 
     if (fails) { printf("test_direct: %d checks FAILED\n", fails); return 1; }
     puts("test_direct: all checks pass");

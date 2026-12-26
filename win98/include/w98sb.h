@@ -41,7 +41,10 @@ struct w98sb_ds_attach {
     u32 rate;
     u32 lead_ms;            /* sound is written this far beyond the write cursor: 1 to 200 */
     u32 gain;               /* the make-up gain, 4.12 fixed point (4096: none) */
+    u32 lead_max_ms;        /* the lead may grow to this by itself; lead_ms or less: it stays (a helper that
+                               sends the structure without this field gets the same) */
 };
+#define W98SB_DS_ATTACH_MIN 20u         /* bytes of the structure up to gain */
 struct w98sb_ds_pair {
     u32 time;               /* W98SB_IOCTL_DS_TIME's answer from just before GetCurrentPosition */
     u32 play, write;        /* what GetCurrentPosition gave, in bytes */
@@ -154,6 +157,8 @@ struct w98sb_direct {
     volatile u32 pair_gap_max;  /* the longest time without a fresh pair, ticks */
     volatile u32 err_sum, err_big, err_far;  /* reported minus extrapolated play cursor: |frames| summed, more than
                                                 5 ms away, the cursor set anew (five in a row more than 20 ms away) */
+    volatile u32 lead_ups, lead_downs;  /* the automatic lead: grown, come down a step */
+    volatile u32 lead_top, lead_limit;  /* the highest lead so far and the limit, frames */
 };
 
 struct w98sb_shm {
@@ -174,6 +179,14 @@ struct w98sb_shm {
     u8  ring[W98SB_RING_BYTES];
     struct w98sb_diag diag;
     struct w98sb_direct direct;
+    volatile u32 irq_again;     /* mode 1: requests made again by the 20 ms watchdog (appended: the layout before it stays) */
+    volatile u32 irq_held;      /* mode 1: requests that waited for the handler's IRET */
+    volatile u32 irq_nested;    /* mode 1: the handler started again before its IRET */
+    volatile u32 irq_iret_to;   /* mode 1: VPICD gave up waiting for the IRET (100 ms) */
+    volatile u32 irq_in_irq0;   /* mode 1: the handler started while IRQ 0 was in service in the VM's virtual PIC */
+    volatile u32 card_held, card_held_ms;   /* polls that came later than the core allows, and the time the card
+                                               stood still for them */
+    volatile u32 other_vm_ms;   /* the longest run of time-outs during a transfer with another VM executing, ms */
 };
 
 #endif

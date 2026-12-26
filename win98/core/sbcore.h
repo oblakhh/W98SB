@@ -27,6 +27,8 @@ struct sb_cfg {
  * delivered; fewer than n when the channel is masked, not programmed for
  * a read from memory, or at terminal count without auto-initialise. */
 u32  sbh_dma_read(u32 chan, u8 *dst, u32 n);
+/* The length in bytes of the buffer the channel plays in a loop (auto-initialise), 0 when it does not. */
+u32  sbh_dma_lap(u32 chan);
 /* The DSP is about to use the channel (called in the client's context). */
 void sbh_dma_prepare(u32 chan);
 /* The SB interrupt line: 1 = a new request (an edge), 0 = acknowledged. */
@@ -40,6 +42,11 @@ void sbh_out(u8 type, u8 flags, u32 time, const void *a, u32 alen, const void *b
 /* A transfer or a timed event is pending: sb_poll must be called about
  * every millisecond until it returns 0. */
 void sbh_wake(void);
+/* A single block shorter than 1 ms has started (called in the client's
+ * context, from sb_write). Nonzero: the environment calls sb_brief_end
+ * once the program has run a few instructions further; 0: the block ends
+ * within the command. */
+int  sbh_brief(void);
 void sbh_log(const char *fmt, ...);
 
 /* ---- what the environment calls ---- */
@@ -51,6 +58,7 @@ void sb_opl_write(u32 idx, u8 v, u32 now);
 u8   sb_mpu_read(u32 idx, u32 now);         /* idx: port - 330h, 0..1 */
 void sb_mpu_write(u32 idx, u8 v, u32 now);
 int  sb_poll(u32 now);                      /* advance the transfer; nonzero: keep polling */
+void sb_brief_end(u32 now);                 /* see sbh_brief */
 void sb_stop(u32 now);                      /* the client is gone */
 
 /* statistics the host publishes. late: block ends that came while the
@@ -59,7 +67,12 @@ void sb_stop(u32 now);                      /* the client is gone */
  * ack_idle: acknowledgements (DSP 0Eh/0Fh reads) with no interrupt pending,
  * as from a handler that ran for an interrupt the SB did not raise */
 #define SB_ACK_BUCKETS 7
-struct sb_stats { u32 irqs, blocks, pcm_bytes, opl, midi, stall, late, ack[SB_ACK_BUCKETS], ack_idle; };
+struct sb_stats { u32 irqs, blocks, pcm_bytes, opl, midi, stall, late, ack[SB_ACK_BUCKETS], ack_idle;
+                  u32 held, held_ticks; };  /* polls so late that the card stood still, and the time they did not count */
+/* How much a late poll makes up for (docs/design.md section 4): half a lap of the program's looping
+ * DMA buffer, within these bounds; all of SB_HOLE_MAX_MS for a transfer without such a buffer. */
+#define SB_HOLE_MIN_MS 25u
+#define SB_HOLE_MAX_MS 250u
 u32 sb_ms_bucket(u32 ticks);                /* the bucket of a delay in ticks, as for ack */
 extern struct sb_stats sb_stats;
 

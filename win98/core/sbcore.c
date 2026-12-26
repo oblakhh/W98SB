@@ -18,7 +18,6 @@
 #include "sbcore.h"
 
 #define HZ          W98SB_TICK_HZ
-#define MAX_DT      (HZ / 4u)       /* a poll later than 250 ms: the time beyond is dropped */
 #define CHUNK       1024u
 
 struct sb_stats sb_stats;
@@ -40,6 +39,7 @@ static struct {
 
     /* the transfer */
     u8 active, paused, autoinit, exit_auto, silence;
+    u8 brief;               /* a short single block whose end the environment announces (sbh_brief) */
     u8 flags;               /* W98SB_PCM_* */
     u8 bpf;                 /* bytes per frame */
     u8 irq16;               /* which status bit the block end sets */
@@ -135,6 +135,8 @@ static void xfer_stop(u32 now)
     s.active = s.paused = s.autoinit = s.exit_auto = 0;
 }
 
+static void xfer_bytes(u32 now, u32 bytes);
+
 static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silence)
 {
     s.flags = flags;
@@ -147,6 +149,7 @@ static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silen
     s.t_end_n = 0;
     s.silence = silence;
     s.block_bytes = s.left = block_bytes;
+    s.brief = 0;
     s.paused = 0;
     s.t_last = now;
     s.frac = 0;
@@ -157,6 +160,21 @@ static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silen
     sbh_log("dsp: play %u Hz flags %x %s block %u bytes on DMA %u at tick %x", s.rate, flags,
             autoinit ? "auto-init" : "single", block_bytes, s.chan, now);
     sbh_wake();
+    /* A single block shorter than 1 ms ends within the command: programs
+     * that test the card with a block of one byte wait for its interrupt in
+     * a counted loop without a port access, which a fast CPU leaves long
+     * before the time-out runs (docs/design.md section 9, "Findings that shaped
+     * the design"). */
+    if (!autoinit && (u64)(block_bytes / s.bpf) * 1000u < s.rate) {
+        if (sbh_brief()) s.brief = 1;
+        else xfer_bytes(now, s.left);
+    }
+}
+
+void sb_brief_end(u32 now)
+{
+    if (s.active && s.brief && !s.paused) xfer_bytes(now, s.left);
+    s.brief = 0;
 }
 
 /* The end of a block. A poll that came late may find several: the program
@@ -197,18 +215,10 @@ static void irq_ack(int is16, u32 now)
     if (s.backlog && s.irq16 == (u8)is16) { s.backlog--; *pend = 1; irq_update(1); }
 }
 
-static void xfer_run(u32 now)
+/* the transfer moves on by this many bytes */
+static void xfer_bytes(u32 now, u32 bytes)
 {
-    u32 dt, frames, bytes, n, got;
-    u64 acc;
-    if (!s.active || s.paused) { s.t_last = now; return; }
-    dt = now - s.t_last;
-    s.t_last = now;
-    if (dt > MAX_DT) dt = MAX_DT;
-    acc = (u64)dt * s.rate + s.frac;
-    frames = (u32)(acc / HZ);
-    s.frac = (u32)(acc % HZ);
-    bytes = frames * s.bpf;
+    u32 n, got;
     while (bytes && s.active) {
         n = bytes;
         if (n > s.left) n = s.left;
@@ -236,6 +246,43 @@ static void xfer_run(u32 now)
             break;
         }
     }
+}
+
+/* A late poll: how much of the lost time the card makes up for
+ * (docs/design.md section 4). Neither the time-out nor a port access came,
+ * so nothing ran for that long, the program neither. A program that fills a
+ * looping DMA buffer behind the position it reads (Epic Pinball's mixer, in
+ * its timer interrupt) has one lap of that buffer as its reserve, 46 ms at
+ * the least there: a card that made up for a hole of 60 ms at once would
+ * play sound of a lap ago. So with a looping buffer the card moves on by
+ * half a lap at most. A program with a long buffer that keeps its own time
+ * (Sierra's driver: 1.1 s, refilled from a 60 Hz tick, no port access
+ * between two interrupts) gets all of the lost time back, up to 250 ms, as
+ * a transfer without a looping buffer does. */
+static u32 max_dt(void)
+{
+    u32 lap = s.silence ? 0 : sbh_dma_lap(s.chan), lim = HZ / 1000u * SB_HOLE_MAX_MS, half;
+    if (!lap || !s.rate || !s.bpf) return lim;
+    half = (u32)(((u64)lap * HZ) / ((u64)s.rate * s.bpf * 2u));
+    if (half < HZ / 1000u * SB_HOLE_MIN_MS) half = HZ / 1000u * SB_HOLE_MIN_MS;
+    return half < lim ? half : lim;
+}
+
+static void xfer_run(u32 now)
+{
+    u32 dt, frames;
+    u64 acc;
+    if (!s.active || s.paused) { s.t_last = now; return; }
+    dt = now - s.t_last;
+    s.t_last = now;
+    if (dt > HZ / 1000u * SB_HOLE_MIN_MS) {      /* late: by more than the card makes up for? */
+        u32 lim = max_dt();
+        if (dt > lim) { sb_stats.held++; sb_stats.held_ticks += dt - lim; dt = lim; }
+    }
+    acc = (u64)dt * s.rate + s.frac;
+    frames = (u32)(acc / HZ);
+    s.frac = (u32)(acc % HZ);
+    xfer_bytes(now, frames * s.bpf);
 }
 
 /* ------------------------------------------------------------ DSP */

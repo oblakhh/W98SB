@@ -26,6 +26,7 @@ static void irq_virt_entry(void);
 static void irq_event_entry(void);
 static void irq_ret_entry(void);
 static void irq_iret_entry(void);
+static void step_entry(void);
 
 /* Exported as ordinal 1 (Makefile: export W98SB_DDB.1). */
 struct vxd_ddb W98SB_DDB = {
@@ -61,8 +62,12 @@ static struct {
     u32 pm_flags, ev_pm;                    /* the event flags that wait for protected mode ([W98SB] PmWait), the pending event has them */
     struct dma_chan ch[8];
     u32 tick, fast, idle;
+    u32 irq_want, irq_want_t;           /* mode 1: a request VPICD has not delivered yet, and when it was made */
+    u32 in_isr, irq_held;               /* mode 1: the game's handler runs (simulated, not yet at its IRET); a request
+                                           made meanwhile waits for that IRET */
     u32 last_tick_ms;
     u32 prof_iret;                  /* [W98SB] Prof=1: VPICD reports the end of each simulated interrupt */
+    u32 step, step_vm, step_ms;     /* instructions left until a short block ends, in this VM; when that began */
     u32 ds_page, ds_pages, ds_proc; /* the direct path: the locked pages of the helper's buffer, its process */
     u8  ready;
 } g;
@@ -187,11 +192,14 @@ const char w98sb_ow_notice[] =
 void copy_bytes(void *dst, const void *src, u32 n);
 #pragma aux copy_bytes = "rep movsb" parm [edi] [esi] [ecx] modify exact [edi esi ecx];
 
-static u32 now_ticks(void) { return (u32)vtd_get_real_time(); }
+/* A test aid ([W98SB] TestHole=ms, TestHoleEvery=s, docs/testing.md): the VxD's clock leaps ahead
+ * by so much every so often, which is what a time when nothing ran looks like to the core. */
+static u32 test_hole, test_hole_every, test_hole_t, test_hole_off;
+static u32 now_ticks(void) { return (u32)vtd_get_real_time() + test_hole_off; }
 
 /* interrupt timing (struct w98sb_diag): request and delivery times in ticks, 0 = none */
 static struct { u32 t_req, t_dlv, t_def, dlv[W98SB_DIAG_BUCKETS], isr[W98SB_DIAG_BUCKETS], def[W98SB_DIAG_BUCKETS],
-                 coalesced, masked, higher, lower, v86, v86_pm, deferred, pm_miss; } dg;
+                 coalesced, masked, higher, lower, v86, v86_pm, deferred, pm_miss, again, held, nested, iret_to, in_irq0, other_t, other_max; } dg;
 
 static void dg_delivered(void)
 {
@@ -265,7 +273,7 @@ static void ds_detach(u32 why, int wipe)
     ds_unlock();
 }
 
-static u32 ds_attach(const struct w98sb_ds_attach *a, u32 proc)
+static u32 ds_attach(const struct w98sb_ds_attach *a, u32 size, u32 proc)
 {
     const u32 *w;
     u32 r, page, pages;
@@ -287,7 +295,9 @@ static u32 ds_attach(const struct w98sb_ds_attach *a, u32 proc)
     else r = dsd_attach((u8 *)a->addr, a->bytes / 4u, a->rate, a->lead_ms, a->gain, now_ticks());
     if (r) { vmm_lin_page_unlock(page, pages, 0); return r; }
     g.ds_page = page; g.ds_pages = pages; g.ds_proc = proc;
-    sbh_log("direct: buffer at %x, %u bytes, %u Hz, %u ms beyond the write cursor", a->addr, a->bytes, a->rate, a->lead_ms);
+    if (size >= sizeof *a && a->lead_max_ms > a->lead_ms) dsd_lead_max(a->lead_max_ms, now_ticks());
+    sbh_log("direct: buffer at %x, %u bytes, %u Hz, %u ms beyond the write cursor, up to %u by itself", a->addr, a->bytes, a->rate,
+            a->lead_ms, size >= sizeof *a && a->lead_max_ms > a->lead_ms ? a->lead_max_ms : a->lead_ms);
     return W98SB_DS_OK;
 }
 
@@ -381,6 +391,12 @@ u32 sbh_dma_read(u32 chan, u8 *dst, u32 n)
     return done;
 }
 
+u32 sbh_dma_lap(u32 chan)
+{
+    const struct dma_chan *d = &g.ch[chan & 7];
+    return d->handle && d->have && !d->dirty && (d->mode & DMA_MODE_AUTOINIT) ? d->base_count : 0;
+}
+
 /* VDMAD: the VM wrote the channel's mode or mask (or its page register). */
 void __cdecl w98sb_dma_notify(u32 handle, u32 vm)
 {
@@ -449,14 +465,36 @@ void sbh_irq(int level)
     if (level && !dg.t_req) dg.t_req = now_ticks() | 1;
     if (g.verbose > 1 && level) sbh_log("irq: request at %u ms, tick %x", vmm_get_system_time(), now_ticks());
     if (g.irq_mode == 1) {
-        if (level) vpicd_set_int_request(g.irq_handle, g.owner);
-        else vpicd_clear_int_request(g.irq_handle, g.owner);
+        /* The state first: VPICD may start the handler (w98sb_irq_virt) before Set_Int_Request returns. */
+        if (level && !g.irq_want) g.irq_want_t = now_ticks();
+        g.irq_want = (u32)level;
+        /* While the handler runs, a request waits for its IRET (w98sb_irq_iret): VPICD takes one
+           that is set after the handler's EOI and then lets it lie until the next call (docs/design.md
+           section 5). */
+        if (level && g.in_isr) { if (!g.irq_held) dg.held++; g.irq_held = 1; }
+        else if (level) vpicd_set_int_request(g.irq_handle, g.owner);
+        else { vpicd_clear_int_request(g.irq_handle, g.owner); g.irq_held = 0; }
     } else if (g.irq_mode == 2 && level && !g.irq_event && !g.wait_pm) {  /* waiting for protected mode: the tick delivers it */
         g.ev_pm = 0;
         g.irq_event = vmm_call_priority_vm_event(g.ev_boost, g.owner, g.ev_flags | PEF_DONT_UNBOOST, 0, irq_event_entry, 0);
         if (g.verbose) sbh_log("irq: event %x scheduled for VM %x", g.irq_event, g.owner);
     }
     if (level && g_shm) g_shm->stat_irqs++;
+}
+
+#define IRQ_AGAIN_TICKS (20u * W98SB_TICK_HZ / 1000u)
+/* The watchdog: a request VPICD has had for 20 ms without starting the
+ * handler, outside a handler of ours, is made again (at the time-out and at
+ * port accesses), and counted for the log. Requests are held back while the
+ * handler runs, so this should stay rare: a VM that keeps interrupts off or
+ * the IRQ masked that long gets its request once more, which changes
+ * nothing for VPICD's level. */
+static void irq_again(u32 now)
+{
+    if (g.irq_mode != 1 || !g.irq_want || g.in_isr || !g.owner || (s32)(now - g.irq_want_t) < (s32)IRQ_AGAIN_TICKS) return;
+    vpicd_set_int_request(g.irq_handle, g.owner);
+    g.irq_want_t = now;
+    dg.again++;
 }
 
 /* VPICD has started the simulated interrupt: drop the request, or the
@@ -467,6 +505,10 @@ void __cdecl w98sb_irq_virt(u32 handle, u32 vm)
 {
     prof_delivered();
     dg_delivered();
+    if (g.in_isr) dg.nested++;          /* simulated again before the last one's IRET */
+    if (vpicd_get_irq_complete_status(0, vm) & VPICD_STAT_IN_SERVICE) dg.in_irq0++;
+    g.in_isr = 1;
+    g.irq_want = 0;
     if (g.verbose > 1) sbh_log("irq: simulated in VM %x, status %x", vm, vpicd_get_complete_status(handle, vm));
     vpicd_clear_int_request(handle, vm);
 }
@@ -604,6 +646,54 @@ void __cdecl w98sb_irq_returned(u32 vm, u32 timeout)
     }
 }
 
+/* ------------------------------------------------------------ a short block
+ * A program that tests the card with a block of one byte waits for the
+ * interrupt in a counted loop without a port access (docs/design.md section
+ * 9, "Findings that shaped the design"): a fast CPU leaves the loop in
+ * microseconds, long before a time-out can run, and an interrupt raised
+ * within the command comes before the program has cleared its flag. So the
+ * block ends BRIEF_STEPS instructions after the command: the VM runs them
+ * with the trap flag set, and the debug exceptions are counted here. V86
+ * mode only: a protected-mode program gets the end within the command.
+ * A copy of the flags the program saved meanwhile (PUSHF, an interrupt)
+ * can bring the trap flag back later: it is cleared for BRIEF_GUARD_MS. */
+#define BRIEF_STEPS     32u
+#define BRIEF_GUARD_MS  2000u
+#define CLIENT_EFLAGS   0x2Cu       /* Client_Reg_Struc: Client_EFlags */
+#define EFL_TF          0x00000100u
+#define EFL_VM          0x00020000u
+
+static u32 step_prev = 0xFFFFFFFFu;
+
+int sbh_brief(void)
+{
+    u32 *fl;
+    if (step_prev == 0xFFFFFFFFu || !g.owner || vmm_get_cur_vm_handle() != g.owner) return 0;
+    fl = (u32 *)(((const struct vm_cb *)g.owner)->client_regs + CLIENT_EFLAGS);
+    if (!(*fl & EFL_VM) || (*fl & EFL_TF)) return 0;    /* protected mode, or somebody steps it already */
+    *fl |= EFL_TF;
+    g.step = BRIEF_STEPS;
+    g.step_vm = g.owner;
+    g.step_ms = vmm_get_system_time();
+    return 1;
+}
+
+/* the debug exception of a V86 VM: nonzero when it was ours */
+u32 __cdecl w98sb_step(u32 vm, u32 crs)
+{
+    u32 *fl = (u32 *)(crs + CLIENT_EFLAGS);
+    if (!g.step_vm || vm != g.step_vm || vm != g.owner) return 0;
+    if (!g.step) {
+        if (vmm_get_system_time() - g.step_ms > BRIEF_GUARD_MS) { g.step_vm = 0; return 0; }
+        *fl &= ~EFL_TF;
+        return 1;
+    }
+    if (--g.step) return 1;
+    *fl &= ~EFL_TF;
+    sb_brief_end(now_ticks());
+    return 1;
+}
+
 /* ------------------------------------------------------------ the time-out */
 static void tick_arm(void)
 {
@@ -621,7 +711,15 @@ void sbh_wake(void)
 void __cdecl w98sb_irq_iret(u32 handle, u32 vm, u32 timed_out)
 {
     u32 d;
-    (void)handle; (void)vm;
+    (void)handle;
+    /* The handler is back (or VPICD gave up waiting for it, after iret_time_out): what a block end
+       or an acknowledgement asked for meanwhile is requested now, where VPICD acts on it. */
+    g.in_isr = 0;
+    if (timed_out) dg.iret_to++;
+    if (g.irq_held) {
+        g.irq_held = 0;
+        if (g.irq_want && vm == g.owner) { vpicd_set_int_request(g.irq_handle, vm); g.irq_want_t = now_ticks(); }
+    }
     if (!timed_out) dg_returned();
     if (!prof_on) return;
     if (timed_out) { pf.iret_to++; return; }
@@ -661,9 +759,20 @@ static void tick_body(void)
         if (g.last_tick_ms && ms - g.last_tick_ms > g_shm->stat_late_ms) g_shm->stat_late_ms = ms - g.last_tick_ms;
         g.last_tick_ms = ms;
     }
+    if (test_hole && (u32)vtd_get_real_time() - test_hole_t >= test_hole_every) {
+        test_hole_t = (u32)vtd_get_real_time();
+        test_hole_off += test_hole;
+    }
     now = now_ticks();
-    if (sb_poll(now)) g.idle = 0;
-    else g.idle++;
+    if (sb_poll(now)) {
+        g.idle = 0;
+        /* how long does the program go without the CPU while its sound plays? (a count for the log) */
+        if (g.owner && vmm_get_cur_vm_handle() != g.owner) {
+            if (!dg.other_t) dg.other_t = now | 1;
+            else if (now - dg.other_t > dg.other_max) dg.other_max = now - dg.other_t;
+        } else dg.other_t = 0;
+    } else { g.idle++; dg.other_t = 0; }
+    irq_again(now);
     dsd_tick(now);                      /* after the poll: it judges the lead the poll left */
     ds_unlock();
     if (g.wait_pm) irq_wait_pm_check();
@@ -698,6 +807,14 @@ static void stats(void)
     g_shm->diag.lower = dg.lower;
     g_shm->diag.pm_miss = dg.pm_miss;
     g_shm->diag.ack_idle = sb_stats.ack_idle;
+    g_shm->irq_again = dg.again;
+    g_shm->irq_held = dg.held;
+    g_shm->irq_nested = dg.nested;
+    g_shm->irq_iret_to = dg.iret_to;
+    g_shm->irq_in_irq0 = dg.in_irq0;
+    g_shm->card_held = sb_stats.held;
+    g_shm->card_held_ms = (u32)(((u64)sb_stats.held_ticks * 1000u) / W98SB_TICK_HZ);
+    g_shm->other_vm_ms = (u32)(((u64)dg.other_max * 1000u) / W98SB_TICK_HZ);
     prof_zero_check();
     if (prof_on) prof_publish();
 }
@@ -710,7 +827,10 @@ static void owner_release(u32 now)
     if (g.irq_mode == 1) vpicd_clear_int_request(g.irq_handle, g.owner);
     if (g.irq_event) { vmm_cancel_priority_vm_event(g.irq_event); g.irq_event = 0; }
     g.irq_pending = 0;
+    g.irq_want = g.irq_held = g.in_isr = 0;
+    dsd_forget();                       /* the next program starts with the lead it is given */
     g.wait_pm = 0;
+    g.step = g.step_vm = 0;
     for (c = 0; c < 8; c++) {
         dma_unlock(&g.ch[c]);
         g.ch[c].have = g.ch[c].logged = g.ch[c].ff = 0;
@@ -789,6 +909,7 @@ static u32 io_body(u32 vm, u32 port, u32 type, u32 data)
         if (out) sb_mpu_write(port - g.mpu, (u8)data, now);
         else v = sb_mpu_read(port - g.mpu, now);
     }
+    irq_again(now);
     if (g.verbose > 1) sbh_log("io %s %x %x", out ? "out" : "in ", port, out ? (data & 0xFF) : v);
     stats();
     return out ? data : v;
@@ -833,8 +954,8 @@ static void irq_claim(void)
         vid.virt_int_proc = (u32)irq_virt_entry;
         vid.eoi_proc = 0;       /* nothing to do at the VM's EOI: a request made meanwhile must survive it */
         vid.mask_change_proc = 0;
-        vid.iret_proc = g.prof_iret ? (u32)irq_iret_entry : 0;
-        vid.iret_time_out = 500;
+        vid.iret_proc = (u32)irq_iret_entry;        /* always: requests wait for the handler's IRET */
+        vid.iret_time_out = 100;
         vid.hw_int_ref = 0;
         g.irq_handle = vpicd_virtualize_irq(&vid);
         if (g.irq_handle) g.irq_mode = 1;
@@ -951,6 +1072,13 @@ static u32 device_init(void)
     g.ev_flags = vmm_get_profile_hex_int(PEF_WAIT_FOR_STI | PEF_ALWAYS_SCHED, sect, "EvFlags");
     g.ev_boost = vmm_get_profile_hex_int(TIME_CRITICAL_BOOST, sect, "EvBoost");
     g.prof_iret = vmm_get_profile_decimal_int(0, sect, "Prof");
+    test_hole = vmm_get_profile_decimal_int(0, sect, "TestHole");
+    if (test_hole > 1000) test_hole = 1000;
+    test_hole_every = vmm_get_profile_decimal_int(2, sect, "TestHoleEvery");
+    if (test_hole_every < 1 || test_hole_every > 3000) test_hole_every = 2;
+    if (test_hole) sbh_log("test: the clock leaps %u ms every %u s (TestHole)", test_hole, test_hole_every);
+    test_hole *= W98SB_TICK_HZ / 1000u;
+    test_hole_every *= W98SB_TICK_HZ;
     g.pm_flags = vmm_get_profile_hex_int(PEF_WAIT_IN_PM | PEF_TIME_OUT, sect, "PmWait");
     sbh_log("W98SB.VXD " W98SB_VERSION_STR ": A%x I%u D%u H%u P%x, IrqMode %u, sys VM %x", g.port, g.irq,
             g.dma, g.hdma, g.mpu, g.irq_mode_cfg, g.sys_vm);
@@ -965,6 +1093,8 @@ static u32 device_init(void)
     n += trap_range(g.mpu, 2);
     dma_claim(g.dma);
     dma_claim(g.hdma);
+    step_prev = vmm_hook_v86_fault(1, step_entry);
+    if (step_prev == 0xFFFFFFFFu) sbh_log("init: Hook_V86_Fault(1) failed: short blocks end within the command");
     g.irq_mode = 0;                     /* claimed at the first DOS access (irq_claim) */
     g.ready = 1;
     sbh_log("init: %u of 22 ports trapped, DMA handles %x %x, shared memory at %x", n, g.ch[g.dma].handle,
@@ -983,9 +1113,9 @@ static u32 ioctl(struct dioc_params *p)
         if (g.ds_pages && p->process_tag == g.ds_proc) ds_detach(W98SB_DS_WHY_CLOSED, 0);
         return 0;
     case W98SB_IOCTL_DS_ATTACH:
-        if (!g_shm || !p->in_buf || p->in_size < sizeof(struct w98sb_ds_attach) || !p->out_buf || p->out_size < 4)
+        if (!g_shm || !p->in_buf || p->in_size < W98SB_DS_ATTACH_MIN || !p->out_buf || p->out_size < 4)
             return ERROR_INVALID_PARAMETER;
-        *(u32 *)p->out_buf = ds_attach((const struct w98sb_ds_attach *)p->in_buf, p->process_tag);
+        *(u32 *)p->out_buf = ds_attach((const struct w98sb_ds_attach *)p->in_buf, p->in_size, p->process_tag);
         if (p->bytes_returned) *(u32 *)p->bytes_returned = 4;
         return 0;
     case W98SB_IOCTL_DS_DETACH:         /* in: u32, nonzero: the buffer may be gone (lost), do not clear it */
@@ -1163,6 +1293,29 @@ __declspec(naked) static void irq_iret_entry(void)
         call    w98sb_irq_iret
         add     esp, 12
         popad
+        ret
+    }
+}
+
+/* V86 fault 1 (debug exception): EBX VM, EBP client registers. Handled: a
+ * near return. Not ours: on to the previous handler, every register as it came. */
+__declspec(naked) static void step_entry(void)
+{
+    _asm {
+        pushad
+        push    ebp
+        push    ebx
+        call    w98sb_step
+        add     esp, 8
+        or      eax, eax
+        popad
+        jz      pass
+        ret
+    pass:
+        cmp     dword ptr step_prev, 0
+        jz      none
+        jmp     dword ptr step_prev
+    none:
         ret
     }
 }

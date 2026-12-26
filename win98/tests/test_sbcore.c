@@ -17,6 +17,8 @@ static int irq_line, irq_edges;
 static u32 pcm_bytes, pcm_rate, opl_recs, midi_recs, stops, wakes;
 static u8 pcm_flags, last_opl[4], last_midi;
 static int fails;
+static u8 capbuf[1 << 20];             /* the PCM as it leaves the card, while cap is set */
+static u32 cap, cap_n;
 
 u32 sbh_dma_read(u32 chan, u8 *dst, u32 n)
 {
@@ -32,17 +34,23 @@ u32 sbh_dma_read(u32 chan, u8 *dst, u32 n)
     return done;
 }
 void sbh_dma_prepare(u32 chan) { (void)chan; }
+u32 sbh_dma_lap(u32 chan) { (void)chan; return dma_auto ? dma_base_count : 0; }
 void sbh_irq(int level) { if (level && !irq_line) irq_edges++; irq_line = level; }  /* edges: a repeated request is none */
 void sbh_out(u8 type, u8 flags, u32 time, const void *a, u32 alen, const void *b, u32 blen)
 {
     (void)time; (void)alen;
-    if (type == W98SB_REC_PCM) { pcm_bytes += blen; pcm_flags = flags; memcpy(&pcm_rate, a, 4); (void)b; }
+    if (type == W98SB_REC_PCM) {
+        pcm_bytes += blen; pcm_flags = flags; memcpy(&pcm_rate, a, 4);
+        if (cap && cap_n + blen <= sizeof capbuf) { memcpy(capbuf + cap_n, b, blen); cap_n += blen; }
+    }
     if (type == W98SB_REC_OPL) { opl_recs++; memcpy(last_opl, a, 4); }
     if (type == W98SB_REC_MIDI) { midi_recs++; last_midi = *(const u8 *)a; }
     if (type == W98SB_REC_STOP) stops++;
 }
 int sbh_pcm(u8 flags, u32 rate, u32 now, const u8 *data, u32 n) { (void)flags; (void)rate; (void)now; (void)data; (void)n; return 0; }
 void sbh_wake(void) { wakes++; }
+static int brief_defer, briefs;
+int sbh_brief(void) { briefs++; return brief_defer; }
 void sbh_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); puts(""); }
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -127,6 +135,46 @@ int main(void)
     CHECK(irq_edges == 1);
     sb_read(0x0E, now);
 
+    /* a single block shorter than 1 ms (the interrupt test of Sierra's and
+       Creative's drivers: one byte at 6410 Hz) ends within the command; one
+       of 1.1 ms does not; a masked channel holds even the short one back */
+    irq_edges = 0; pcm_bytes = 0; dma_count = 1; dma_pos = 0;
+    dsp(0x40); dsp(100);
+    dsp(0x14); dsp(0); dsp(0);
+    CHECK(irq_edges == 1 && irq_line == 1 && pcm_bytes == 1 && dma_count == 0);
+    CHECK(sb_poll(now) == 0);
+    sb_read(0x0E, now);
+    irq_edges = 0; dma_count = 7; dma_pos = 0;
+    dsp(0x14); dsp(6); dsp(0);
+    CHECK(irq_edges == 0);
+    ms(1); CHECK(irq_edges == 0);
+    ms(1); CHECK(irq_edges == 1);
+    sb_read(0x0E, now);
+    irq_edges = 0; dma_masked = 1; dma_count = 1; dma_pos = 0;
+    dsp(0x14); dsp(0); dsp(0);
+    CHECK(irq_edges == 0);
+    dma_masked = 0;
+    ms(1); CHECK(irq_edges == 1);
+    sb_read(0x0E, now);
+    /* the environment lets the program run on first: the end when it says so, or by the clock */
+    irq_edges = 0; brief_defer = 1; dma_count = 1; dma_pos = 0;
+    dsp(0x14); dsp(0); dsp(0);
+    CHECK(irq_edges == 0);
+    sb_brief_end(now); CHECK(irq_edges == 1 && dma_count == 0);
+    sb_brief_end(now); CHECK(irq_edges == 1);
+    sb_read(0x0E, now);
+    irq_edges = 0; dma_count = 1; dma_pos = 0;
+    dsp(0x14); dsp(0); dsp(0);
+    ms(1); CHECK(irq_edges == 1);
+    sb_brief_end(now); CHECK(irq_edges == 1);
+    sb_read(0x0E, now);
+    brief_defer = 0;
+    irq_edges = 0;
+    dsp(0x80); dsp(0); dsp(0);              /* silence for one sample */
+    CHECK(irq_edges == 1);
+    sb_read(0x0E, now);
+    dsp(0x40); dsp(165);
+
     /* a late poll (120 ms) still ends the block and loses no interrupt */
     irq_edges = 0; dma_count = 500; dma_pos = 0;
     dsp(0x14); dsp(0xF3); dsp(1);
@@ -191,6 +239,79 @@ int main(void)
     CHECK(!(sb_mpu_read(1, now) & 0x40));
     sb_mpu_write(0, 0x90, now);
     CHECK(midi_recs == 1 && last_midi == 0x90);
+
+    /* A program that mixes behind the play position it reads (Epic Pinball's MASI driver: the mixer
+       runs in the timer interrupt, reads the DMA count and fills the buffer up to there, one lap of
+       2048 bytes ahead of its playing; auto-init, 8-bit stereo at 22050 Hz, a lap of 46 ms). Its timer
+       comes every 5 ms, now and then after 16 ms, and about once a second nothing runs for 60 to
+       250 ms. Every byte the card delivers must be the one the mixer wrote for that place, in order: a
+       card that made up for such a hole at once would run past the mixer and deliver sound of a lap ago. */
+    {
+        u32 mixed = 0, seed = 12345, t, bad = 0, h0 = sb_stats.held, holes = 0;
+        reset(); sb_read(0x0A, now);
+        memset(dmabuf, 0, sizeof dmabuf);
+        dma_pos = 0; dma_count = dma_base_count = 2048; dma_auto = 1; dma_masked = 0;
+        cap = 1; cap_n = 0; irq_edges = 0;
+        dsp(0xD1); dsp(0x41); dsp(0x56); dsp(0x22);         /* 22050 Hz */
+        dsp(0xC6); dsp(0x20); dsp(0xFF); dsp(0x07);         /* 8-bit stereo auto-init, 2048 bytes */
+        for (t = 0; t < 6000; t++) {
+            seed = seed * 1103515245u + 12345u;
+            i = (seed >> 16) % 200;
+            if (i == 0) { now += W98SB_TICK_HZ / 1000 * (60 + (seed >> 8) % 190); holes++; }
+            else now += W98SB_TICK_HZ / 1000 * (i < 20 ? 16 : 5);
+            sb_poll(now);                                   /* the mixer reads the count: the card is brought up to now */
+            if (irq_line) sb_read(0x0E, now);               /* its sound interrupt only acknowledges */
+            for (; mixed < cap_n; mixed++) dmabuf[mixed % 2048] = (u8)(mixed % 251 + 1);
+        }
+        cap = 0;
+        for (i = 2048; i < cap_n; i++) if (capbuf[i] != (u8)((i - 2048) % 251 + 1)) bad++;
+        CHECK(cap_n > 900000 && holes > 15);                /* 30 s of sound and some twenty holes */
+        CHECK(bad == 0);
+        if (bad) printf("  %u of %u bytes were not the mixer's for their place\n", bad, cap_n);
+        CHECK(sb_stats.held - h0 == holes);                 /* each hole was one poll the card stood still for */
+        reset(); sb_read(0x0A, now); dma_auto = 0;
+    }
+
+    /* A program with a long buffer that keeps its own time (Sierra's AUDBLAST.DRV: 11111 Hz, a looping
+       buffer of 2 x 6144 bytes, 1.1 s, auto-init blocks of 6145 bytes, refilled from the interpreter's
+       60 Hz tick; no port access between two interrupts, and the scripts go by the tick count). The
+       card is moved on by the time-out alone, which comes late when the game reads its file: holes of
+       60 to 250 ms. The card must keep real time through them, or the scripts cut every line short. */
+    {
+        u32 seed = 777, t, h0 = sb_stats.held, t0, b0, want, got;
+        reset(); sb_read(0x0A, now);
+        dma_pos = 0; dma_count = dma_base_count = 12288; dma_auto = 1; dma_masked = 0;
+        dsp(0xD1); dsp(0x40); dsp(166);                     /* 1000000 / 90 = 11111 Hz */
+        dsp(0x48); dsp(0x00); dsp(0x18);                    /* 6145 bytes a block */
+        t0 = now; b0 = sb_stats.pcm_bytes;
+        dsp(0x1C);
+        for (t = 0; t < 20000; t++) {
+            seed = seed * 1103515245u + 12345u;
+            if ((seed >> 16) % 300 == 0) now += W98SB_TICK_HZ / 1000 * (60 + (seed >> 8) % 190);
+            else now += W98SB_TICK_HZ / 1000;
+            sb_poll(now);
+            if (irq_line) sb_read(0x0E, now);
+        }
+        want = (u32)(((unsigned long long)(now - t0) * 11111u) / W98SB_TICK_HZ);
+        got = sb_stats.pcm_bytes - b0;
+        CHECK(sb_stats.held == h0);                         /* no time was left out */
+        CHECK(got + 2 >= want && got <= want + 2);          /* the card is where the clock is */
+        if (got + 2 < want) printf("  the card is %u bytes behind the clock after %u\n", want - got, want);
+        reset(); sb_read(0x0A, now); dma_auto = 0;
+    }
+
+    /* the bounds: a short looping buffer (512 bytes at 22050 Hz, 23 ms) still makes up for 25 ms */
+    {
+        u32 b0, h0 = sb_stats.held;
+        dma_pos = 0; dma_count = dma_base_count = 512; dma_auto = 1; dma_masked = 0;
+        dsp(0xD1); dsp(0x41); dsp(0x56); dsp(0x22);
+        dsp(0xC6); dsp(0x00); dsp(0xFF); dsp(0x00);
+        b0 = sb_stats.pcm_bytes;
+        now += W98SB_TICK_HZ / 1000 * 100; sb_poll(now);
+        CHECK(sb_stats.held == h0 + 1 && sb_stats.pcm_bytes - b0 >= 545 && sb_stats.pcm_bytes - b0 <= 555);
+        while (irq_line) sb_read(0x0E, now);
+        reset(); sb_read(0x0A, now); dma_auto = 0;
+    }
 
     printf("test_sbcore: %s\n", fails ? "FAILED" : "all checks pass");
     return fails ? 1 : 0;

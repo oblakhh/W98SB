@@ -42,6 +42,10 @@ static struct {
     u8 *base;
     u32 frames, mask, rate, gain;
     u32 lead, back, tol;            /* frames */
+    u32 lead_min, lead_max;         /* the automatic lead's range: where it started, how far it may grow */
+    u32 t_win, t_calm;              /* the window in which gaps are counted began; the last gap or step down */
+    u32 win_gaps, win_late;         /* gaps in the window, and the most frames one of them lacked */
+    u32 t_jwin, win_jumps;          /* the same for pieces much longer than the lead */
     u32 est, wpos, clr, dist;
     u32 t_est, rem;                 /* advance(): when est was right, and the fraction of a frame */
     u32 t_pair, t_tick, t_write, t_adj, t_gap;
@@ -52,6 +56,9 @@ static struct {
     u8  ticked;                     /* the stream already ran at the time-out before */
 } d;
 static u32 why_last;                /* why the buffer was last given up (ours: the shared copy is the helper's to read) */
+/* what the automatic lead had reached when the buffer was given up, for the next one (in ticks: the rate may differ) */
+static u32 keep_lead, keep_time;
+static u8 keep_valid;
 
 void dsd_init(struct w98sb_direct *stats, const u8 *mixer)
 {
@@ -62,6 +69,7 @@ void dsd_init(struct w98sb_direct *stats, const u8 *mixer)
     for (i = 30; i > 0; i--) voltab[i] = voltab[i + 1] * 26029 >> 15;   /* - 2 dB */
     voltab[0] = 0;
     d.base = 0;
+    keep_valid = 0;
 }
 
 int dsd_attached(void) { return d.base != 0; }
@@ -140,6 +148,67 @@ static void clean(void)
     if ((s32)(d.clr - d.wpos) >= 0) d.dirty = 0;
 }
 
+static void set_lead(u32 frames)
+{
+    d.lead = frames;
+    d.tol = d.lead / 4u;
+    st->lead = d.lead;
+    if (d.lead > st->lead_top) st->lead_top = d.lead;
+}
+
+/* A gap has just ended: late frames came after the play cursor had passed.
+ * A late poll now and then is a hiccup, and every game has them. Only
+ * DSD_AUTO_GAPS of them within DSD_AUTO_WINDOW_MS say that this program's
+ * sound comes in pieces longer than the lead (its own timer rate,
+ * interrupts held off): the lead grows by what the worst of them lacked and
+ * a margin. The sound moves that much further ahead at once, which
+ * lengthens this gap and makes no other break. */
+static void lead_grow(u32 late, u32 now)
+{
+    u32 want;
+    d.t_calm = now;
+    if (!d.win_gaps || now - d.t_win >= MS_TICKS(DSD_AUTO_WINDOW_MS)) { d.t_win = now; d.win_gaps = 0; d.win_late = 0; }
+    d.win_gaps++;
+    if (late > d.win_late) d.win_late = late;
+    if (d.win_gaps < DSD_AUTO_GAPS || d.lead >= d.lead_max) return;
+    want = d.lead + d.win_late + DSD_AUTO_MARGIN_MS * d.rate / 1000u;
+    if (want > d.lead_max) want = d.lead_max;
+    d.wpos += want - d.lead;
+    set_lead(want);
+    d.win_gaps = 0;
+    st->lead_ups++;
+}
+
+/* DSD_AUTO_CALM_MS without a gap: a step down. The drift correction then
+ * takes the surplus out frame by frame (dsd_tick). */
+static void lead_calm(u32 now)
+{
+    u32 step = DSD_AUTO_STEP_MS * d.rate / 1000u;
+    if (d.lead <= d.lead_min || now - d.t_calm < MS_TICKS(DSD_AUTO_CALM_MS)) return;
+    d.t_calm = now;
+    set_lead(d.lead - d.lead_min > step ? d.lead - step : d.lead_min);
+    st->lead_downs++;
+}
+
+void dsd_forget(void) { keep_valid = 0; }
+
+void dsd_lead_max(u32 max_ms, u32 now)
+{
+    u32 m, steps, l, dec;
+    if (!d.base) return;
+    if (max_ms > 200u) max_ms = 200u;
+    m = max_ms * d.rate / 1000u;
+    d.lead_max = m > d.lead_min ? m : d.lead_min;
+    st->lead_limit = d.lead_max;
+    if (!keep_valid) return;
+    steps = (now - keep_time) / MS_TICKS(DSD_AUTO_CALM_MS);
+    l = (u32)((u64)keep_lead * d.rate / HZ);
+    dec = steps * (DSD_AUTO_STEP_MS * d.rate / 1000u);
+    l = l > dec ? l - dec : 0;
+    if (l > d.lead_max) l = d.lead_max;
+    if (l > d.lead_min) { set_lead(l); d.t_calm = now; }
+}
+
 u32 dsd_attach(u8 *base, u32 frames, u32 rate, u32 lead_ms, u32 gain, u32 now)
 {
     u32 i;
@@ -149,9 +218,11 @@ u32 dsd_attach(u8 *base, u32 frames, u32 rate, u32 lead_ms, u32 gain, u32 now)
     for (i = 0; i < sizeof d; i++) ((u8 *)&d)[i] = 0;
     d.base = base;
     d.frames = frames; d.mask = frames - 1; d.rate = rate; d.gain = gain;
-    d.lead = lead_ms * rate / 1000u;
+    d.lead = d.lead_min = d.lead_max = lead_ms * rate / 1000u;
     d.back = DSD_BACK_MS * rate / 1000u;
     d.tol = d.lead / 4u;
+    d.t_calm = now;
+    st->lead_top = st->lead_limit = d.lead;
     silence(0, frames);                     /* the helper's magic words too */
     d.est = d.wpos = d.clr = 4u * frames;
     d.t_est = d.t_pair = d.t_tick = d.t_adj = now;
@@ -165,6 +236,11 @@ void dsd_detach(u32 why, int wipe)
 {
     if (!d.base) return;
     if (wipe) silence(0, d.frames);
+    if (d.lead_max > d.lead_min) {      /* the automatic lead: the next buffer goes on from here */
+        keep_lead = (u32)((u64)d.lead * HZ / d.rate);
+        keep_time = d.t_calm;
+        keep_valid = 1;
+    }
     d.base = 0;
     why_last = why;
     st->state = W98SB_DS_OFF;
@@ -240,6 +316,8 @@ int dsd_pcm(u8 flags, u32 rate, u32 now, const u8 *data, u32 n)
          * belongs lead frames beyond the write cursor; a first chunk longer
          * than the lead starts at the write cursor instead of being cut. */
         d.wpos = d.est + d.dist + d.lead - (nf < d.lead ? nf : d.lead);
+        /* with the automatic lead such a long piece gets a margin: the next ones will be as long (dsd_tick) */
+        if (nf >= d.lead && d.lead_max > d.lead) d.wpos += DSD_AUTO_MARGIN_MS * d.rate / 1000u;
         d.run = 1;
         d.adj = 0;
         st->starts++;
@@ -252,6 +330,7 @@ int dsd_pcm(u8 flags, u32 rate, u32 now, const u8 *data, u32 n)
         if (d.gap_cur > st->gap_max) st->gap_max = d.gap_cur;
         st->lost += k;
         d.wpos += k; data += k * bpf; nf -= k;
+        if (nf) lead_grow(d.gap_cur, now);  /* the rest of the chunk is in time: the gap is over */
     }
     x = (s32)(d.est + d.dist - d.wpos);
     if (x > 0) st->unsafe += (u32)x < nf ? (u32)x : nf;
@@ -297,6 +376,7 @@ void dsd_tick(u32 now)
     if (!d.pairs) return;
     advance(now);
     clean();
+    lead_calm(now);
     if (!d.run) return;
     ahead = (s32)(d.wpos - d.est - d.dist);
     if (d.t_write != now) {                 /* no sound in this poll: paused, stalled or over */
@@ -311,7 +391,20 @@ void dsd_tick(u32 now)
     st->ahead_sum += (u32)(ahead > 0 ? ahead : 0);
     st->ahead_n++;
     dev = ahead - (s32)d.lead;
-    if (dev < -(s32)(d.lead / 2u) || dev > (s32)(DSD_JUMP_MS * d.rate / 1000u)) {
+    if (dev > (s32)(DSD_JUMP_MS * d.rate / 1000u) && (u32)ahead <= d.lead_max && d.lead_max > d.lead_min) {
+        if (!d.win_jumps || now - d.t_jwin >= MS_TICKS(DSD_AUTO_WINDOW_MS)) { d.t_jwin = now; d.win_jumps = 0; }
+        d.win_jumps++;
+    }
+    if (dev > (s32)(DSD_JUMP_MS * d.rate / 1000u) && (u32)ahead <= d.lead_max && d.win_jumps >= DSD_AUTO_JUMPS) {
+        /* The automatic lead: sound that comes in pieces much longer than the lead (the stream's first
+           piece lies from the write cursor on) keeps the lead its pieces give it, once DSD_AUTO_JUMPS
+           of them have come within the window. Started anew for good, every piece would be a first
+           one, laid down by the cursor of its moment, with seams between. */
+        set_lead((u32)ahead);
+        d.t_calm = now;
+        d.win_jumps = 0;
+        st->lead_ups++;
+    } else if (dev < -(s32)(d.lead / 2u) || dev > (s32)(DSD_JUMP_MS * d.rate / 1000u)) {
         d.run = d.ticked = 0;               /* sound was missing (a stalled DMA channel), or the cursor leapt */
         st->resyncs++;
     } else if (now - d.t_adj >= MS_TICKS(DSD_ADJ_MS)) {

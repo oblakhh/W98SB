@@ -56,6 +56,7 @@
 struct w98sb_preset {
     const char *name;
     unsigned short q, p, dl, fl;
+    unsigned short dlmax;       /* /DLMAX: how far the driver may raise /DL by itself */
 };
 /* How much sound is buffered ahead, as the page and the status show it: one
  * figure per kind of sound for the path in use, or both paths while it is
@@ -68,8 +69,8 @@ struct w98sb_preset {
 #define W98SB_FMT_BOTH       "DirectSound: %u / %u ms, compatible: %u / %u ms"
 #define W98SB_PRESETS        3
 #define W98SB_PRESET_DEFAULT 2
-#define W98SB_PRESET_TABLE   { { "Aggressive", 40, 20, 5, 10 }, \
-                               { "Balanced",   60, 30, 5, 20 }, \
-                               { "Relaxed",   100, 50, 10, 40 } }
+#define W98SB_PRESET_TABLE   { { "Aggressive", 40, 20, 5, 10, 20 }, \
+                               { "Balanced",   60, 30, 5, 20, 40 }, \
+                               { "Relaxed",   100, 50, 10, 40, 60 } }
 
 #endif

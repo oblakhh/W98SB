@@ -180,6 +180,13 @@ u32 vmm_get_profile_hex_int(u32 def, const char *section, const char *key);
 /* Adjust_Exec_Priority 001Eh: EAX boost (signed), EBX VM */
 void vmm_adjust_exec_priority(s32 boost, u32 vm);
 #pragma aux vmm_adjust_exec_priority = 0xCD 0x20 0x1E 0x00 0x01 0x00 parm [eax] [ebx] modify exact [];
+/* Hook_V86_Fault 007Fh: EAX fault number, ESI handler -> ESI the previous handler (0: none), carry: not
+ * installed (returned as FFFFFFFFh). The handler: EBX VM, EBP client registers, interrupts disabled; a
+ * near return when it handled the fault, a jump to the previous handler with every register as it came
+ * otherwise. */
+u32 vmm_hook_v86_fault(u32 fault, void (*handler)(void));
+#pragma aux vmm_hook_v86_fault = 0xCD 0x20 0x7F 0x00 0x01 0x00 0x73 0x03 0x83 0xCE 0xFF \
+    parm [eax] [esi] value [esi] modify exact [esi];
 u32 vmm_call_priority_vm_event(u32 boost, u32 vm, u32 flags, u32 ref, void (*cb)(void), u32 timeout);
 #pragma aux vmm_call_priority_vm_event = 0xCD 0x20 0x14 0x00 0x01 0x00 \
     parm [eax] [ebx] [ecx] [edx] [esi] [edi] value [esi] modify exact [esi];
