@@ -16,6 +16,8 @@
  * our handlers, so the core needs no lock.
  */
 #include "vxd.h"
+#include "timerfix.h"
+#include "w98sbcfg.h"
 
 static void vxd_control(void);
 static void io_entry(void);
@@ -65,7 +67,7 @@ static struct {
     u32 irq_want, irq_want_t;           /* mode 1: a request VPICD has not delivered yet, and when it was made */
     u32 in_isr, irq_held;               /* mode 1: the game's handler runs (simulated, not yet at its IRET); a request
                                            made meanwhile waits for that IRET */
-    u32 last_tick_ms;
+    u32 last_tick;
     u32 prof_iret;                  /* [W98SB] Prof=1: VPICD reports the end of each simulated interrupt */
     u32 step, step_vm, step_ms;     /* instructions left until a short block ends, in this VM; when that began */
     u32 ds_page, ds_pages, ds_proc; /* the direct path: the locked pages of the helper's buffer, its process */
@@ -192,10 +194,147 @@ const char w98sb_ow_notice[] =
 void copy_bytes(void *dst, const void *src, u32 n);
 #pragma aux copy_bytes = "rep movsb" parm [edi] [esi] [ecx] modify exact [edi esi ecx];
 
-/* A test aid ([W98SB] TestHole=ms, TestHoleEvery=s, docs/testing.md): the VxD's clock leaps ahead
- * by so much every so often, which is what a time when nothing ran looks like to the core. */
-static u32 test_hole, test_hole_every, test_hole_t, test_hole_off;
-static u32 now_ticks(void) { return (u32)vtd_get_real_time() + test_hole_off; }
+/* ------------------------------------------------------------ the card's clock
+ * docs/design.md section 15, "The card's clock". VTD_Get_Real_Time counts the
+ * timer chip's interrupts, and Windows 98 hands that chip to a DOS program
+ * that programs it: a program that keeps interrupts off for longer than its
+ * own timer period, or sets the timer anew before it has run out (Epic
+ * Pinball, at every vertical retrace), makes VTD's clock lose that time, and
+ * the card would play too slowly. So the card's time is the CPU's time stamp
+ * counter, in VTD's unit (W98SB_TICK_HZ), on a CPU that says its counter
+ * keeps one rate (CPUID 80000007h EDX bit 8), and with [W98SB] Clock=2 on
+ * any CPU that has one. Its rate is measured against VTD
+ * after Windows has started, in windows of 250 ms: VTD's clock only loses
+ * time, so a window in which it did shows too many cycles per tick, and the
+ * rate is that of the lowest three windows of the last 16 that agree within
+ * 0.1 %. That rate stays: VTD's clock is no measure once a DOS program has
+ * the timer. Until it is found, on any other CPU and with Clock=0 the
+ * clock is VTD's, through the timer fix's hook when that is on. It never
+ * steps back: VTD's does, by up to a timer period, while a program writes
+ * the timer's ports. */
+#define CLK_WINDOWS 16u
+#define CLK_CAL_MS  250u
+#define CLK_CAL_MAX 2400u           /* give up after 10 minutes */
+static struct {
+    u32 cfg, ok, have;
+    u64 hz, tsc0;                   /* cycles per second; ticks = base + (TSC - tsc0) in ticks */
+    u32 base, vtd0, last;           /* without the TSC: base + (VTD - vtd0) */
+    u32 cal_to, cal_n, cal_vtd, win[CLK_WINDOWS];   /* windows: cycles per second / 16 */
+    u64 cal_tsc;
+    u32 cmp_vtd, cmp_own, cmp_on;
+    u64 run, lost, ahead;           /* clk_compare's sums, ticks */
+} ck;
+static void cal_entry(void);
+static u32 __cdecl vtd_raw(void);
+
+u32 cpuid_d(u32 leaf);
+#pragma aux cpuid_d = 0x31 0xC9 0x0F 0xA2 parm [eax] value [edx] modify exact [eax ebx ecx edx];
+/* nonzero: the CPU has CPUID (the ID bit of EFLAGS can be changed) */
+u32 cpu_has_cpuid(void);
+#pragma aux cpu_has_cpuid = "pushfd" "pop eax" "mov ecx, eax" "xor eax, 200000h" "push eax" "popfd" "pushfd" "pop eax" \
+    "push ecx" "popfd" "xor eax, ecx" "and eax, 200000h" value [eax] modify exact [eax ecx];
+
+static u32 clk_raw(void)
+{
+    u64 d;
+    if (!ck.ok) return ck.base + ((u32)vtd_get_real_time() - ck.vtd0);
+    d = rdtsc() - ck.tsc0;
+    return ck.base + (u32)(d / ck.hz) * W98SB_TICK_HZ + (u32)(((d % ck.hz) * W98SB_TICK_HZ) / ck.hz);
+}
+
+/* Not for interrupt time: it keeps the last value. */
+static u32 now_ticks(void)
+{
+    u32 t = clk_raw(), back = ck.last - t;
+    if (ck.have && back - 1u < W98SB_TICK_HZ) {     /* behind the last value by up to a second: VTD stepped back */
+        t = ck.last;
+        if (g_shm) g_shm->clk.back++;
+    }
+    ck.last = t;
+    ck.have = 1;
+    return t;
+}
+
+/* the lowest rate that three windows share, 0: none yet */
+static u32 clk_cluster(void)
+{
+    u32 i, j, n, sum, best = 0;
+    for (i = 0; i < CLK_WINDOWS; i++) {
+        if (!ck.win[i] || (best && ck.win[i] >= best)) continue;
+        for (j = 0, n = 0, sum = 0; j < CLK_WINDOWS; j++)
+            if (ck.win[j] >= ck.win[i] && ck.win[j] - ck.win[i] <= ck.win[i] >> 10 && n < 3) { n++; sum += ck.win[j] - ck.win[i]; }
+        if (n == 3) best = ck.win[i] + sum / 3;
+    }
+    return best;
+}
+
+void __cdecl w98sb_cal(void)
+{
+    u32 f, vtd, dv, r;
+    u64 tsc;
+    ck.cal_to = 0;
+    if (!g.ready) return;
+    f = cpu_save_flags_cli();
+    vtd = (u32)vtd_get_real_time();
+    tsc = rdtsc();
+    cpu_restore_flags(f);
+    dv = vtd - ck.cal_vtd;
+    if (ck.cal_n && dv > W98SB_TICK_HZ / 8u && dv < W98SB_TICK_HZ)
+        ck.win[ck.cal_n % CLK_WINDOWS] = (u32)((((tsc - ck.cal_tsc) * W98SB_TICK_HZ) / dv) >> 4);
+    ck.cal_vtd = vtd; ck.cal_tsc = tsc; ck.cal_n++;
+    r = clk_cluster();
+    if (r) {
+        ck.base = now_ticks();
+        ck.tsc0 = rdtsc();
+        ck.hz = (u64)r << 4;
+        ck.ok = 1;
+        if (g_shm) { g_shm->clk.mode = 1; g_shm->clk.khz = (u32)(ck.hz / 1000u); g_shm->clk.windows = ck.cal_n - 1; }
+        sbh_log("clock: the time stamp counter at %u kHz, measured in %u windows", (u32)(ck.hz / 1000u), ck.cal_n - 1);
+        return;
+    }
+    if (ck.cal_n < CLK_CAL_MAX) ck.cal_to = vmm_set_global_time_out(CLK_CAL_MS, 0, cal_entry);
+    else sbh_log("clock: the time stamp counter shows no steady rate: VTD_Get_Real_Time stays the clock");
+}
+
+static void clk_start(void)
+{
+    if (g_shm) g_shm->clk.magic = W98SB_CLK_MAGIC;
+    if (!ck.cfg) { sbh_log("clock: VTD_Get_Real_Time (Clock=0)"); return; }
+    if (!cpu_has_cpuid() || cpuid_a(0) < 1 || !(cpuid_d(1) & 0x10)) { sbh_log("clock: VTD_Get_Real_Time (the CPU has no time stamp counter)"); return; }
+    if (ck.cfg != 2 && !(cpuid_a(0x80000000u) >= 0x80000007u && (cpuid_d(0x80000007u) & 0x100u))) {
+        sbh_log("clock: VTD_Get_Real_Time (the CPU does not say that its time stamp counter keeps one rate)");
+        return;
+    }
+    w98sb_cal();
+}
+
+static u32 clk_bucket(u32 t)        /* <=1.5 ms, 2, 3, 5, 10, 20, 50, more */
+{
+    return t <= 1790u ? 0 : t <= 2386u ? 1 : t <= 3580u ? 2 : t <= 5966u ? 3 : t <= 11932u ? 4 : t <= 23864u ? 5 :
+           t <= 59659u ? 6 : 7;
+}
+
+/* At each time-out: how the time-outs of a running transfer are spaced, and
+ * what VTD's clock did meanwhile (counts for the helper's log). */
+static void clk_compare(u32 now, int running)
+{
+    u32 vtd = vtd_raw(), dt = now - ck.cmp_own;    /* VTD's own figure, not the timer fix's */
+    s32 d;
+    if (!g_shm) return;
+    if (running && ck.cmp_on) {
+        g_shm->clk.tick_hist[clk_bucket(dt)]++;
+        if (dt > g_shm->clk.tick_max) g_shm->clk.tick_max = dt;
+    }
+    if (running && ck.cmp_on && ck.ok) {
+        ck.run += dt;
+        d = (s32)(dt - (vtd - ck.cmp_vtd));
+        if (d > 0) ck.lost += (u32)d; else ck.ahead += (u32)-d;
+        g_shm->clk.run_ms = (u32)(ck.run * 1000u / W98SB_TICK_HZ);
+        g_shm->clk.vtd_lost_ms = (u32)(ck.lost * 1000u / W98SB_TICK_HZ);
+        g_shm->clk.vtd_ahead_ms = (u32)(ck.ahead * 1000u / W98SB_TICK_HZ);
+    }
+    ck.cmp_on = (u32)running; ck.cmp_own = now; ck.cmp_vtd = vtd;
+}
 
 /* interrupt timing (struct w98sb_diag): request and delivery times in ticks, 0 = none */
 static struct { u32 t_req, t_dlv, t_def, dlv[W98SB_DIAG_BUCKETS], isr[W98SB_DIAG_BUCKETS], def[W98SB_DIAG_BUCKETS],
@@ -732,6 +871,350 @@ void __cdecl w98sb_irq_iret(u32 handle, u32 vm, u32 timed_out)
     }
 }
 
+#define TICKS_US(t) ((u32)(((u64)(t) * 1000000u) / W98SB_TICK_HZ))
+
+/* ------------------------------------------------------------ the timer fix
+ * docs/design.md section 15, "The timer fix". Windows' timer device (VTD)
+ * never passes a DOS program's control word on to the timer chip: it writes
+ * the count alone, and the chip takes that when the running period ends. A
+ * program that sets a long count and soon after a short one (Epic Pinball,
+ * at every vertical retrace) can be left waiting 55 ms for its next tick.
+ * The fix does what the program asked for:
+ *   - hooks on fault 0Dh (V86 and protected mode) see every trapped port
+ *     access before VMM hands it on, and remember an OUT to port 43h that
+ *     carries a control word for counter 0. They only look.
+ *   - VTD calls its service VTD_Adjust_VM_Count with every count a VM has
+ *     written, before it programs the chip, and the service does nothing by
+ *     itself. The hook there starts the chip anew (34h and the count) when
+ *     a control word came with the count, and leaves a count alone to VTD,
+ *     which is the 8254's rule. Only for the VM whose count VTD writes to
+ *     the chip: the one with the focus (VTD's rule, followed in
+ *     w98sb_control), and a count that is not 65536 (Windows' own period
+ *     stays then).
+ *   - VTD credits a period it believes has ended at each IRQ 0, so a period
+ *     cut short makes its clock gain what the chip had left, less the new
+ *     count. That is known to the tick, and hooks on VTD_Get_Real_Time and
+ *     on VMM's Update_System_Clock (through which VTD feeds Get_System_Time,
+ *     timeGetTime, GetTickCount and the time-outs) take it out
+ *     (win98/core/timerfix.c). The time of day is counted by VTD itself:
+ *     the helper sets it right (SetSystemTime) by the same sum.
+ * The switch is the registry's HKLM\Software\W98SB, TimerFix. "0" at
+ * Device_Init: nothing is hooked. Otherwise the hooks are installed for good
+ * (a static VxD does not unhook) and act while timer_on is set, which the
+ * helper passes on when the Settings page changes it (W98SB_IOCTL_TIMERFIX).
+ * The hooks run with interrupts off and call no service but the one before
+ * them; the two clock hooks also run at interrupt time. */
+#define FX_MIN  0x4A7u              /* VTD's lowest count for a VM */
+#define FX_NEAR 120u                /* ticks before a period's end: 100 us */
+static struct tfx tx;
+static u32 timer_on;                /* the hooks act */
+static struct { u32 hooked, why, focus, cw, cw_n, starts, alone, waited, missed; } fx;  /* cw: the focus VM sent a control word */
+static u32 grt_prev, usc_prev, avc_prev, gpv_prev, gpp_prev;    /* written by VMM: the handlers before ours */
+
+/* VTD's own clock, whether or not VTD_Get_Real_Time is hooked */
+__declspec(naked) static u32 __cdecl vtd_raw(void)
+{
+    _asm {
+        cmp     dword ptr grt_prev, 0
+        jz      plain
+        call    dword ptr grt_prev
+        ret
+    plain:
+        int     20h
+        dw      0007h
+        dw      0005h
+        ret
+    }
+}
+
+static void fx_publish(void)
+{
+    struct w98sb_clock *c;
+    u32 f;
+    if (!g_shm) return;
+    c = &g_shm->clk;
+    f = cpu_save_flags_cli();           /* the clock hooks write tx at interrupt time */
+    c->fix_ms = tfx_ahead_ms(&tx);
+    c->fix_sys_ms = (s32)(tx.ms_out - tx.ms_in);
+    cpu_restore_flags(f);
+    c->fix = fx.hooked | (timer_on ? 2u : 0u) | (fx.why << 8);
+    c->fix_cw = fx.cw_n; c->fix_starts = fx.starts; c->fix_alone = fx.alone;
+    c->fix_waited = fx.waited; c->fix_missed = fx.missed;
+}
+
+/* the hook on VTD_Get_Real_Time, interrupts off: VTD's value in, ours out */
+void __cdecl w98sb_grt(u64 *v) { *v = tfx_real_time(&tx, *v); }
+/* the hook on Update_System_Clock, interrupts off: the milliseconds VTD says have passed */
+void __cdecl w98sb_usc(u32 *ms) { *ms = tfx_clock_ms(&tx, *ms); }
+
+/* A hook procedure as Windows 95 wants it (section 3): eight bytes before
+ * its entry, a short jump over a jump through the variable VMM keeps the
+ * previous handler in. The entry is the naked function's address + 8. */
+__declspec(naked) static void grt_hook(void)    /* VTD_Get_Real_Time: -> EDX:EAX, everything else as it came */
+{
+    _asm {
+        jmp     short body
+        jmp     dword ptr grt_prev
+    body:
+        pushfd
+        cli
+        call    dword ptr grt_prev
+        push    edx
+        push    eax
+        push    ecx
+        lea     ecx, [esp + 4]
+        push    ecx
+        call    w98sb_grt
+        add     esp, 4
+        pop     ecx
+        pop     eax
+        pop     edx
+        popfd
+        ret
+    }
+}
+
+__declspec(naked) static void usc_hook(void)    /* Update_System_Clock: ECX ms. With none left it is not called */
+{
+    _asm {
+        jmp     short body
+        jmp     dword ptr usc_prev
+    body:
+        pushfd
+        cli
+        push    eax
+        push    edx
+        push    ecx
+        push    esp
+        call    w98sb_usc
+        add     esp, 4
+        pop     ecx
+        pop     edx
+        pop     eax
+        or      ecx, ecx
+        jz      none
+        popfd
+        jmp     dword ptr usc_prev
+    none:
+        popfd
+        ret
+    }
+}
+
+/* Fault 0Dh of the VM with the focus (only its counts reach the chip): is
+ * it an OUT of a control word for counter 0? Only looked at.
+ * Client_Reg_Struc (section 3): EDX 14h, EAX 1Ch, EIP 24h, CS 28h. The
+ * bytes are read only where the instruction can be: TFX_CODE_BYTES within
+ * the code segment's limit (a program that jumped past it faults with any
+ * EIP), and in V86 mode within the segment's 64 KB. */
+u32 cpu_lsl(u32 sel);               /* the selector's limit, 0 when it has none */
+#pragma aux cpu_lsl = 0x0F 0x03 0xC0 /* lsl eax, eax */ 0x74 0x02 /* jz +2 */ 0x33 0xC0 parm [eax] value [eax] modify exact [eax];
+
+void __cdecl w98sb_gp(u32 vm, u32 crs, u32 pm)
+{
+    const u32 *r = (const u32 *)crs;
+    u32 base, ip = r[0x24 / 4], cs = r[0x28 / 4] & 0xFFFFu, k;
+    if (vm != fx.focus || vm == g.sys_vm) return;
+    if (!pm) {
+        if (!(r[CLIENT_EFLAGS / 4] & EFL_VM)) return;
+        ip &= 0xFFFFu;
+        if (!tfx_code_ok(ip, 0xFFFFu)) return;
+        base = cs << 4;
+    } else {
+        if (!tfx_code_ok(ip, cpu_lsl(cs))) return;
+        base = vmm_selector_map_flat(vm, cs, 0);
+        if (base == 0xFFFFFFFFu) return;
+    }
+    k = (u32)tfx_out43((const u8 *)(base + ip), r[0x14 / 4], r[0x1C / 4]);
+    if (!k) return;
+    fx.cw = k == 1;
+    if (k == 1) fx.cw_n++;
+}
+
+__declspec(naked) static void gpv_hook(void)    /* V86 fault 0Dh: EBX VM, EBP client registers */
+{
+    _asm {
+        jmp     short body
+        jmp     dword ptr gpv_prev
+    body:
+        cmp     dword ptr timer_on, 0
+        jz      on
+        pushfd
+        pushad
+        push    0
+        push    ebp
+        push    ebx
+        call    w98sb_gp
+        add     esp, 12
+        popad
+        popfd
+    on:
+        jmp     dword ptr gpv_prev
+    }
+}
+
+__declspec(naked) static void gpp_hook(void)    /* the same of a protected-mode program */
+{
+    _asm {
+        jmp     short body
+        jmp     dword ptr gpp_prev
+    body:
+        cmp     dword ptr timer_on, 0
+        jz      on
+        pushfd
+        pushad
+        push    1
+        push    ebp
+        push    ebx
+        call    w98sb_gp
+        add     esp, 12
+        popad
+        popfd
+    on:
+        jmp     dword ptr gpp_prev
+    }
+}
+
+/* The counter as VTD reads it: the latch command, two bytes. Interrupts off. */
+static u32 pit_latch(void)
+{
+    u32 v;
+    io_out8(0x43, 0x00);
+    v = io_in8(0x40);
+    return v | ((u32)io_in8(0x40) << 8);
+}
+
+/* VTD_Adjust_VM_Count: the count a VM has written (0: 65536) */
+void __cdecl w98sb_avc(u32 count, u32 vm)
+{
+    u32 n = count & 0xFFFFu, f, c, c2, i, d = 4, cw;
+    u64 t0;
+    if (vm != fx.focus) return;
+    cw = fx.cw;
+    fx.cw = 0;
+    if (!timer_on || !g.ready || vm == g.sys_vm || !n) return;
+    if (n < FX_MIN) n = FX_MIN;
+    if (!cw) { fx.alone++; fx_publish(); return; }      /* a count alone: VTD's way is the chip's */
+    f = cpu_save_flags_cli();
+    t0 = rdtsc();
+    c = pit_latch();
+    /* Near a period's end VTD keeps off the chip until the next has begun, and the count it wrote
+       last is loaded first: ours would wait for that period's end (seen on a real PC, with a
+       retrace wait of just one period). And a period that ends between our reading and our
+       writing would spoil the sum. So wait for the start, at most FX_NEAR ticks, and act then. */
+    if (c < FX_NEAR) {
+        for (i = 0, c2 = c; i < 400u && c2 <= c; i++) { c = c2; c2 = pit_latch(); }
+        if (c2 <= c) { fx.missed++; cpu_restore_flags(f); fx_publish(); return; }
+        fx.waited++;
+        t0 = rdtsc();
+        c = pit_latch();
+    }
+    /* three port accesses to read the counter; the chip starts with the fifth after the latch
+       command, 5/3 of that time later (about 3 us on a PC when the counter's rate is not known) */
+    if (ck.ok) d = (u32)(((rdtsc() - t0) * W98SB_TICK_HZ) / ck.hz);
+    io_out8(0x43, 0x34);
+    io_out8(0x40, (u8)n);
+    io_out8(0x40, (u8)(n >> 8));
+    tfx_start(&tx, c - d * 5u / 3u, n);
+    fx.starts++;
+    cpu_restore_flags(f);
+    fx_publish();
+}
+
+__declspec(naked) static void avc_hook(void)    /* VTD_Adjust_VM_Count: EAX count, EBX VM -> EAX */
+{
+    _asm {
+        jmp     short body
+        jmp     dword ptr avc_prev
+    body:
+        call    dword ptr avc_prev
+        pushfd
+        pushad
+        push    ebx
+        push    eax
+        call    w98sb_avc
+        add     esp, 8
+        popad
+        popfd
+        ret
+    }
+}
+
+/* 1: the function starts with the eight bytes VMM looks for */
+static u32 hook_shape(const u8 *p, const u32 *prev)
+{
+    return p[0] == 0xEB && p[1] == 6 && p[2] == 0xFF && p[3] == 0x25 && *(const u32 *)(p + 4) == (u32)prev;
+}
+
+static u32 reg_read(const char *key, const char *value, void *buf, u32 size);
+
+/* The fix rests on how one VTD keeps its books (section 15): Windows 98's,
+ * VMM 4.10, whose VTD has 18 services, a bare return as VTD_Adjust_VM_Count
+ * and a VTD_Get_Real_Time that begins as the one read does. Anything else,
+ * another VxD's hook in front of those services included: no fix. */
+static u32 timer_vtd_known(void)
+{
+    static const u8 grt[4] = { 0x56, 0x9C, 0x33, 0xD2 };
+    const struct vxd_ddb *d = (const struct vxd_ddb *)vmm_get_ddb(5, NULL);
+    const u8 *const *tab;
+    u32 i;
+    if ((vmm_get_vmm_version() & 0xFFFFu) != 0x040Au || !d || d->service_count != 18u || !d->service_table) return 0;
+    tab = (const u8 *const *)d->service_table;
+    if (*tab[9] != 0xC3) return 0;
+    for (i = 0; i < 4; i++) if (tab[7][i] != grt[i]) return 0;
+    return 1;
+}
+
+/* Device_Init: VTD is there (its init order comes before ours). All or
+ * nothing: the shapes are checked first, and the hook that starts the chip
+ * comes last, so that it never acts without the clock hooks. A fault hook
+ * must be able to pass the fault on: VMM writes the handler before ours
+ * into the variable (Windows 95 and later), and what the service returns is
+ * taken where it did not. */
+static void timer_start(void)
+{
+    char v[4] = { 0, 0, 0, 0 };
+    u32 pm, e;
+    fx.focus = g.sys_vm;
+    if (reg_read(W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v - 1) && v[0] == '0' && !v[1]) {
+        fx.why = W98SB_FIX_WHY_OFF;
+        sbh_log("timer: the timer fix is switched off (TimerFix=0 in the registry): nothing hooked");
+        return;
+    }
+    if (!timer_vtd_known()) {
+        fx.why = W98SB_FIX_WHY_VERSION;
+        sbh_log("timer: this is not the VTD of Windows 98 (VMM %x): no timer fix", vmm_get_vmm_version() & 0xFFFFu);
+        return;
+    }
+    fx.why = W98SB_FIX_WHY_HOOK;
+    if (!hook_shape((const u8 *)grt_hook, &grt_prev) || !hook_shape((const u8 *)usc_hook, &usc_prev) ||
+        !hook_shape((const u8 *)avc_hook, &avc_prev) || !hook_shape((const u8 *)gpv_hook, &gpv_prev) ||
+        !hook_shape((const u8 *)gpp_hook, &gpp_prev)) { sbh_log("timer: the hook procedures are not built right: nothing hooked"); return; }
+    if (!vmm_hook_device_service(0x00050007u, (u32)grt_hook + 8) || !vmm_hook_device_service(0x000100C0u, (u32)usc_hook + 8)) {
+        sbh_log("timer: VTD_Get_Real_Time or Update_System_Clock could not be hooked: no timer fix");
+        return;
+    }
+    e = vmm_hook_v86_fault(0x0D, (void (*)(void))((u32)gpv_hook + 8));
+    if (e != 0xFFFFFFFFu && !gpv_prev) gpv_prev = e;
+    if (e == 0xFFFFFFFFu) { sbh_log("timer: fault 0Dh could not be hooked: no timer fix"); return; }
+    if (!gpv_prev) sbh_log("timer: no handler of fault 0Dh before ours: DOS programs will stop at their first trapped port");
+    e = vmm_hook_pm_fault(0x0D, (void (*)(void))((u32)gpp_hook + 8));
+    if (e != 0xFFFFFFFFu && !gpp_prev) gpp_prev = e;
+    pm = e != 0xFFFFFFFFu;
+    if (pm && !gpp_prev) sbh_log("timer: no handler of protected-mode fault 0Dh before ours");
+    if (!gpv_prev || (pm && !gpp_prev)) return;
+    if (!vmm_hook_device_service(0x00050009u, (u32)avc_hook + 8)) {
+        sbh_log("timer: VTD_Adjust_VM_Count could not be hooked: no timer fix");
+        return;
+    }
+    fx.why = 0;
+    fx.hooked = 1;
+    timer_on = 1;
+    sbh_log("timer: the timer fix is on%s", pm ? "" : " (not for protected-mode programs: their fault 0Dh could not be hooked)");
+    fx_publish();
+}
+
+
 static void tick_body(void);
 
 void __cdecl w98sb_tick(void)
@@ -751,20 +1234,20 @@ void __cdecl w98sb_tick(void)
 static void tick_body(void)
 {
     u32 ms, now;
+    int run;
     g.tick = 0;
     if (!g.ready) return;
+    now = now_ticks();
     if (g_shm) {
         g_shm->stat_ticks++;
-        ms = vmm_get_system_time();
-        if (g.last_tick_ms && ms - g.last_tick_ms > g_shm->stat_late_ms) g_shm->stat_late_ms = ms - g.last_tick_ms;
-        g.last_tick_ms = ms;
+        ms = TICKS_US(now - g.last_tick) / 1000u;
+        if (g.last_tick && ms > g_shm->stat_late_ms) g_shm->stat_late_ms = ms;
+        g.last_tick = now | 1;
     }
-    if (test_hole && (u32)vtd_get_real_time() - test_hole_t >= test_hole_every) {
-        test_hole_t = (u32)vtd_get_real_time();
-        test_hole_off += test_hole;
-    }
-    now = now_ticks();
-    if (sb_poll(now)) {
+    run = sb_poll(now);
+    clk_compare(now, run);
+    fx_publish();
+    if (run) {
         g.idle = 0;
         /* how long does the program go without the CPU while its sound plays? (a count for the log) */
         if (g.owner && vmm_get_cur_vm_handle() != g.owner) {
@@ -778,7 +1261,7 @@ static void tick_body(void)
     if (g.wait_pm) irq_wait_pm_check();
     if (g.idle < 2000 || g.wait_pm) { tick_arm(); return; }
     if (g.fast) { vtd_end_min_int_period(1); g.fast = 0; }     /* two seconds without a transfer */
-    g.last_tick_ms = 0;
+    g.last_tick = 0;
 }
 
 /* ------------------------------------------------------------ I/O traps */
@@ -1072,13 +1555,7 @@ static u32 device_init(void)
     g.ev_flags = vmm_get_profile_hex_int(PEF_WAIT_FOR_STI | PEF_ALWAYS_SCHED, sect, "EvFlags");
     g.ev_boost = vmm_get_profile_hex_int(TIME_CRITICAL_BOOST, sect, "EvBoost");
     g.prof_iret = vmm_get_profile_decimal_int(0, sect, "Prof");
-    test_hole = vmm_get_profile_decimal_int(0, sect, "TestHole");
-    if (test_hole > 1000) test_hole = 1000;
-    test_hole_every = vmm_get_profile_decimal_int(2, sect, "TestHoleEvery");
-    if (test_hole_every < 1 || test_hole_every > 3000) test_hole_every = 2;
-    if (test_hole) sbh_log("test: the clock leaps %u ms every %u s (TestHole)", test_hole, test_hole_every);
-    test_hole *= W98SB_TICK_HZ / 1000u;
-    test_hole_every *= W98SB_TICK_HZ;
+    ck.cfg = vmm_get_profile_decimal_int(1, sect, "Clock");
     g.pm_flags = vmm_get_profile_hex_int(PEF_WAIT_IN_PM | PEF_TIME_OUT, sect, "PmWait");
     sbh_log("W98SB.VXD " W98SB_VERSION_STR ": A%x I%u D%u H%u P%x, IrqMode %u, sys VM %x", g.port, g.irq,
             g.dma, g.hdma, g.mpu, g.irq_mode_cfg, g.sys_vm);
@@ -1096,6 +1573,7 @@ static u32 device_init(void)
     step_prev = vmm_hook_v86_fault(1, step_entry);
     if (step_prev == 0xFFFFFFFFu) sbh_log("init: Hook_V86_Fault(1) failed: short blocks end within the command");
     g.irq_mode = 0;                     /* claimed at the first DOS access (irq_claim) */
+    timer_start();
     g.ready = 1;
     sbh_log("init: %u of 22 ports trapped, DMA handles %x %x, shared memory at %x", n, g.ch[g.dma].handle,
             g.ch[g.hdma & 7].handle, (u32)g_shm);
@@ -1131,6 +1609,14 @@ static u32 ioctl(struct dioc_params *p)
         dsd_pair(((const struct w98sb_ds_pair *)p->in_buf)->time, ((const struct w98sb_ds_pair *)p->in_buf)->play,
                  ((const struct w98sb_ds_pair *)p->in_buf)->write, now_ticks());
         return 0;
+    case W98SB_IOCTL_TIMERFIX:          /* in: u32, the Settings page's switch. It acts where the hooks are (timer_start) */
+        if (!p->in_buf || p->in_size < 4) return ERROR_INVALID_PARAMETER;
+        if (fx.hooked && timer_on != (*(const u32 *)p->in_buf != 0))
+            sbh_log("timer: the timer fix is switched %s (the Settings page's switch)", timer_on ? "off" : "on");
+        timer_on = fx.hooked && *(const u32 *)p->in_buf;
+        fx.cw = 0;
+        fx_publish();
+        return 0;
     case W98SB_IOCTL_INFO:
         if (!p->out_buf || p->out_size < sizeof *info) return ERROR_INVALID_PARAMETER;
         info = (struct w98sb_info *)p->out_buf;
@@ -1145,8 +1631,12 @@ static u32 ioctl(struct dioc_params *p)
     }
 }
 
-u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi)
+u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi, u32 edx)
 {
+    /* Whose count VTD writes to the timer chip (the timer fix): the VM with the focus, set for all devices or for
+       the keyboard's, and the System VM again when that VM is suspended or ends (VTD's rule, section 15). */
+    if (msg == SET_DEVICE_FOCUS && (!edx || edx == VKD_DEVICE_ID) && fx.focus != vm) { fx.focus = vm; fx.cw = 0; }
+    if ((msg == VM_SUSPEND || msg == VM_NOT_EXECUTEABLE) && vm == fx.focus) { fx.focus = g.sys_vm; fx.cw = 0; }
     switch (msg) {
     case DEVICE_INIT:
         return device_init();
@@ -1154,6 +1644,7 @@ u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi)
         if (g.ready) {
             dma_ports_take(g.dma);
             if (g.hdma != g.dma) dma_ports_take(g.hdma);
+            clk_start();
         }
         return 0;
     case VM_NOT_EXECUTEABLE:
@@ -1167,6 +1658,7 @@ u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi)
         if (g_shm) ds_detach(W98SB_DS_WHY_EXIT, 0);
         g.ready = 0;
         if (g.tick) { vmm_cancel_time_out(g.tick); g.tick = 0; }
+        if (ck.cal_to) { vmm_cancel_time_out(ck.cal_to); ck.cal_to = 0; }
         if (g.fast) { vtd_end_min_int_period(1); g.fast = 0; }
         return 0;
     case W32_DEVICEIOCONTROL:
@@ -1185,11 +1677,12 @@ __declspec(naked) static void vxd_control(void)
     _asm {
         push    ecx
         push    edx
+        push    edx
         push    esi
         push    ebx
         push    eax
         call    w98sb_control
-        add     esp, 12
+        add     esp, 16
         pop     edx
         pop     ecx
         cmp     eax, 1
@@ -1237,6 +1730,16 @@ __declspec(naked) static void tick_entry(void)
     _asm {
         pushad
         call    w98sb_tick
+        popad
+        ret
+    }
+}
+
+__declspec(naked) static void cal_entry(void)
+{
+    _asm {
+        pushad
+        call    w98sb_cal
         popad
         ret
     }

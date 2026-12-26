@@ -29,6 +29,10 @@ typedef unsigned long long u64;
                                                  nonzero: the buffer may be gone, it is not touched any more */
 #define W98SB_IOCTL_DS_TIME   6u              /* out: u32, the VxD's clock (ticks) */
 #define W98SB_IOCTL_DS_PAIR   7u              /* in: struct w98sb_ds_pair */
+#define W98SB_IOCTL_TIMERFIX  8u              /* in: u32, 0: the timer fix rests, else it acts (where its hooks are installed) */
+#define W98SB_FIX_WHY_OFF     1u              /* switched off in the registry when Windows started */
+#define W98SB_FIX_WHY_VERSION 2u              /* not the VTD it was made for */
+#define W98SB_FIX_WHY_HOOK    3u              /* a hook could not be installed */
 
 /* The buffer is 16-bit signed stereo and plays in a loop at rate frames per
  * second. The helper puts the two magic words at its start and at its end;
@@ -58,7 +62,7 @@ struct w98sb_info {
     u32 ring_bytes;
 };
 
-#define W98SB_TICK_HZ     1193182u            /* time stamps: VTD_Get_Real_Time's low dword (PIT ticks) */
+#define W98SB_TICK_HZ     1193182u            /* time stamps: the card's clock, in VTD_Get_Real_Time's unit */
 #define W98SB_RING_BYTES  0x40000u            /* 256 KB, a power of two */
 #define W98SB_LOG_BYTES   0x4000u
 
@@ -161,6 +165,29 @@ struct w98sb_direct {
     volatile u32 lead_top, lead_limit;  /* the highest lead so far and the limit, frames */
 };
 
+/* The card's clock (docs/design.md section 15). */
+#define W98SB_CLK_MAGIC 0x4B4C4353u     /* "SCLK" */
+struct w98sb_clock {
+    u32 magic;
+    volatile u32 mode;          /* 0 VTD_Get_Real_Time, 1 the CPU's time stamp counter */
+    volatile u32 khz, windows;  /* the counter's rate, and how many 250 ms windows it took to measure it */
+    volatile u32 back;          /* times the clock would have stepped back */
+    volatile u32 run_ms;        /* time between time-outs of a running transfer, summed */
+    volatile u32 vtd_lost_ms, vtd_ahead_ms; /* what VTD_Get_Real_Time lost and gained against the clock in that time */
+    volatile u32 tick_hist[8];  /* the time between two such time-outs: <=1.5 ms, 2, 3, 5, 10, 20, 50, more */
+    volatile u32 tick_max;      /* the longest, ticks */
+    volatile s32 time_done_ms;  /* written by the helper: what it has taken out of Windows' time of day so far */
+    /* the timer fix (docs/design.md section 15) */
+    volatile u32 fix;           /* bit 0: the hooks are installed, bit 1: they act, bits 8-15: W98SB_FIX_WHY_* when not installed */
+    volatile u32 fix_cw;        /* control words for the timer's counter 0 seen */
+    volatile u32 fix_starts;    /* the chip started anew for one */
+    volatile u32 fix_alone;     /* counts that came without one, left to VTD */
+    volatile u32 fix_waited;    /* of the starts, after waiting for a period's end */
+    volatile u32 fix_missed;    /* that end did not come in time: left to VTD */
+    volatile s32 fix_ms;        /* how far VTD's clock is ahead by the starts, ms (the time of day is set back by this much) */
+    volatile s32 fix_sys_ms;    /* milliseconds kept from Windows' millisecond clock, less those added */
+};
+
 struct w98sb_shm {
     u32 magic;              /* 0x00 W98SB_MAGIC */
     u32 version;            /* 0x04 */
@@ -187,6 +214,7 @@ struct w98sb_shm {
     volatile u32 card_held, card_held_ms;   /* polls that came later than the core allows, and the time the card
                                                stood still for them */
     volatile u32 other_vm_ms;   /* the longest run of time-outs during a transfer with another VM executing, ms */
+    struct w98sb_clock clk;     /* appended */
 };
 
 #endif

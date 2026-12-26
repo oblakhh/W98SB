@@ -17,6 +17,8 @@
 #define W98SB_REG_KEY       "Software\\W98SB"
 #define W98SB_REG_PRESET    "Preset"
 #define W98SB_REG_COMPAT    "Compatible"
+#define W98SB_REG_TIMERFIX  "TimerFix"      /* "0": the timer fix is off (docs/design.md section 15). Read by the VxD
+                                               when Windows starts, and by the helper */
 /* The status, strings in plain words: the helper writes them when it starts,
  * when it ends and when the page asks, and only what has changed. It writes
  * only below a W98SB key that is there: after the removal nothing comes back. */
@@ -33,6 +35,7 @@
  * not decide. */
 #define W98SB_ST_PATH       "Path"
 #define W98SB_ST_DETAIL     "Detail"    /* the exact reasons, for the export */
+#define W98SB_ST_TIMER      "Timer"     /* why the timer fix is not as the switch says, empty when it is */
 #define W98SB_ST_LOG        "Log"       /* the helper's /LOG file, empty without one */
 /* W98SBH /EXPORT writes here what the page shows when the export is done
  * (the page empties the value before it starts the export). */

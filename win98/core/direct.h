@@ -7,7 +7,7 @@
  * like the core: the VxD is one environment (win98/vxd/main.c checks and
  * locks the memory), win98/tests/test_direct.c another.
  *
- * Time is the core's: the low dword of VTD_Get_Real_Time (W98SB_TICK_HZ).
+ * Time is the core's: the card's clock in units of 1/W98SB_TICK_HZ s.
  */
 #ifndef DIRECT_H
 #define DIRECT_H

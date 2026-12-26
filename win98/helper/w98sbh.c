@@ -65,6 +65,7 @@
 #include "nuked/opl3.h"
 #include "latency.h"
 #include "dsmix.h"
+#include "timerfix.h"
 
 typedef long long s64;
 
@@ -390,8 +391,12 @@ static void midi_byte(u8 b)
  * (W98SB_TICK_HZ) is related to timeGetTime() by the largest
  * "stamp - time read" seen in the last two windows of 2 s: a byte is
  * never read before it was written, so that bound approaches the true
- * offset from below and follows a slow drift.
+ * offset from below and follows a slow drift. That is the fallback: "now"
+ * is asked of the VxD (W98SB_IOCTL_DS_TIME), whose clock does not run off
+ * when a DOS program makes Windows' gain or lose time (docs/design.md
+ * section 15).
  */
+static BOOL ds_ioctl(u32 code, void *in, u32 in_n, void *out, u32 out_n);
 static struct { u32 time; u8 b; } mq[MIDIQ];
 static u32 mq_rd, mq_n;
 static u32 midi_lat_ms = MIDI_LAT;
@@ -436,7 +441,7 @@ static u32 midi_pump(u32 now_ms)
     u32 now, lat = ms_ticks(midi_lat_ms), late;
     s32 d;
     if (!mq_n) return POLL_MS;
-    now = clk_off + ms_ticks(now_ms);
+    if (!ds_ioctl(W98SB_IOCTL_DS_TIME, NULL, 0, &now, 4)) now = clk_off + ms_ticks(now_ms);
     while (mq_n) {
         d = (s32)(now - (mq[mq_rd].time + lat));
         if (d < 0) {
@@ -653,6 +658,63 @@ static void fput(HANDLE f, const char *fmt, ...)
 
 static void direct_log(HANDLE f);
 
+/* ------------------------------------------------------------ Windows' time of day
+ * The timer fix makes VTD's clock gain or lose, by an amount the VxD knows
+ * to the tick (docs/design.md section 15, "The timer fix"). The millisecond
+ * clocks are put right in the VxD. The time of day is counted by VTD itself,
+ * so the helper takes the same sum out of it, in whole seconds
+ * (tfx_tod_step). What it has done is kept in the shared memory: a helper
+ * started anew goes on from there. Nothing else moves the time of day. */
+static s32 time_done;           /* ms taken out so far */
+static u32 n_time, time_t0, time_have;
+
+static void clock_right(u32 now)
+{
+    SYSTEMTIME st;
+    FILETIME ft;
+    ULARGE_INTEGER u;
+    s32 d;
+    if (shm_bytes < sizeof *shm || shm->clk.magic != W98SB_CLK_MAGIC || now - time_t0 < 1000u) return;
+    time_t0 = now;
+    if (!time_have) { time_done = shm->clk.time_done_ms; time_have = 1; }
+    d = tfx_tod_step(shm->clk.fix_ms, time_done);
+    if (!d) return;
+    GetSystemTime(&st);
+    if (!SystemTimeToFileTime(&st, &ft)) return;
+    u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
+    if (d > 0) u.QuadPart -= (ULONGLONG)(u32)d * 10000u; else u.QuadPart += (ULONGLONG)(u32)-d * 10000u;
+    ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
+    if (!FileTimeToSystemTime(&ft, &st) || !SetSystemTime(&st)) return;
+    time_done += d;
+    shm->clk.time_done_ms = time_done;
+    n_time++;
+}
+
+/* The timer fix's switch (the Settings page's check box): passed on to the VxD,
+ * which acts on it where its hooks are installed. */
+static int timer_want = 1;
+static BOOL ds_ioctl(u32 code, void *in, u32 in_n, void *out, u32 out_n);
+
+static void timer_switch(void)
+{
+    u32 on = (u32)timer_want;
+    ds_ioctl(W98SB_IOCTL_TIMERFIX, &on, 4, NULL, 0);
+}
+
+/* for the page: why the fix is not as the switch says, empty when it is */
+static const char *timer_text(void)
+{
+    u32 fix;
+    if (!shm || shm_bytes < sizeof *shm || shm->clk.magic != W98SB_CLK_MAGIC) return "";
+    fix = shm->clk.fix;
+    if (fix & 1) return "";
+    switch (fix >> 8) {
+    case W98SB_FIX_WHY_OFF:     return timer_want ? "On after a restart of Windows" : "";
+    case W98SB_FIX_WHY_VERSION: return "Not available on this Windows version";
+    default:                    return "Not available (could not be installed)";
+    }
+}
+
 static void save_log(const char *dev)
 {
     HANDLE f;
@@ -684,6 +746,27 @@ static void save_log(const char *dev)
                  "time-out and no port access for longer than it makes up for: half a lap of the DMA buffer); longest time "
                  "with another VM running during a transfer %lu ms\r\n", shm->irq_in_irq0, shm->card_held,
                  shm->card_held_ms, shm->other_vm_ms);
+            if (shm->clk.magic == W98SB_CLK_MAGIC) {
+                const struct w98sb_clock *c = &shm->clk;
+                if (c->mode) fput(f, "clock: the CPU's time stamp counter at %lu kHz (measured in %lu windows of 250 ms)", c->khz, c->windows);
+                else fput(f, "clock: VTD_Get_Real_Time");
+                fput(f, "; in %lu s of sound VTD_Get_Real_Time fell %lu ms behind it and got %lu ms ahead; steps back not taken "
+                     "%lu\r\n", c->run_ms / 1000u, c->vtd_lost_ms, c->vtd_ahead_ms, c->back);
+                fput(f, "clock: time-outs while a transfer ran, the time between two: <=1.5 ms %lu, <=2 %lu, <=3 %lu, <=5 %lu, "
+                     "<=10 %lu, <=20 %lu, <=50 %lu, more %lu; longest %lu us\r\n", c->tick_hist[0], c->tick_hist[1], c->tick_hist[2],
+                     c->tick_hist[3], c->tick_hist[4], c->tick_hist[5], c->tick_hist[6], c->tick_hist[7],
+                     (u32)((u64)c->tick_max * 1000000u / W98SB_TICK_HZ));
+                fput(f, "timer: the timer fix is %s%s; control words for the timer seen %lu, the timer chip started anew %lu times "
+                     "(%lu after waiting for a period's end, %lu not: that end did not come), counts without a control word "
+                     "left alone %lu\r\n", !(c->fix & 1) ? "not installed" : (c->fix & 2) ? "on" : "installed and switched off",
+                     !(c->fix & 1) ? ((c->fix >> 8) == W98SB_FIX_WHY_OFF ? " (switched off when Windows started)" :
+                     (c->fix >> 8) == W98SB_FIX_WHY_VERSION ? " (not this Windows version's timer device)" : " (a hook failed)") : "",
+                     c->fix_cw, c->fix_starts, c->fix_waited, c->fix_missed, c->fix_alone);
+                fput(f, "timer: by that Windows' timer device is %ld ms %s; %ld ms kept from the millisecond clocks (negative: "
+                     "added); the time of day set right %lu times by this helper, by %ld ms in all since Windows started\r\n",
+                     c->fix_ms < 0 ? -c->fix_ms : c->fix_ms, c->fix_ms < 0 ? "behind" : "ahead", c->fix_sys_ms, n_time,
+                     c->time_done_ms);
+            }
             fput(f, "vxd: mode 2 delivered while masked %lu, while a higher IRQ was in service %lu, while a lower one was %lu, "
                  "in V86 mode %lu (with a protected-mode program %lu); held back until the program was in protected mode "
                  "again %lu, for (ms as above) %lu %lu %lu %lu %lu %lu %lu, still in V86 mode when the wait ended %lu\r\n",
@@ -1340,6 +1423,8 @@ static void cfg_load(int *target)
     if (v[0] >= '1' && v[0] < '1' + W98SB_PRESETS && !v[1]) cfg_preset = v[0] - '0';
     reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, v, sizeof v);
     if (v[0] == '1' && !v[1]) { ds_allow = 0; ds_why = WHY_SETTING; }
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
+    timer_want = !(v[0] == '0' && !v[1]);
     *target = presets[cfg_preset - 1].q / 10;
     pcm_target = MS_FRAMES(presets[cfg_preset - 1].p);
     ds_lead_ms = presets[cfg_preset - 1].dl;
@@ -1361,7 +1446,7 @@ static int status_key(HKEY *k)
 
 static void st_set(HKEY k, int i, const char *name, const char *text)
 {
-    static char old[7][W98SB_ST_MAX];
+    static char old[8][W98SB_ST_MAX];
     if (!lstrcmpA(old[i], text)) return;
     lstrcpynA(old[i], text, W98SB_ST_MAX);
     RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)old[i], (DWORD)lstrlenA(old[i]) + 1);
@@ -1420,6 +1505,7 @@ static void status_write(const char *driver)
         st_set(k, 5, W98SB_ST_PATH, path);
         wsprintfA(b, "preset %s; digital sound: %s; FM and the mix: %s", presets[cfg_preset - 1].name, ds_why, mix_why);
         st_set(k, 6, W98SB_ST_DETAIL, b);
+        st_set(k, 7, W98SB_ST_TIMER, timer_text());
     }
     RegCloseKey(k);
 }
@@ -1485,7 +1571,9 @@ static void export_log(void)
         }
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_PRESET, v, sizeof v);
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, c, sizeof c);
-        fput(f, "Settings: Preset=%s Compatible=%s\r\n", v, c);
+        fput(f, "Settings: Preset=%s Compatible=%s", v, c);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
+        fput(f, " TimerFix=%s\r\n", v);
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_RUN, W98SB_REG_RUN_NAME, v, sizeof v);
         fput(f, "Run value: %s\r\n", v);
         if (logp[0]) in = CreateFileA(logp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
@@ -1635,6 +1723,7 @@ void __stdcall start(void)
     shm_bytes = info.shm_bytes;
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
+    timer_switch();
     status_window();
     status_write(NULL);
 
@@ -1671,6 +1760,7 @@ void __stdcall start(void)
         gap = now - last;
         last = now;
         shm->helper++;
+        clock_right(now);
         dry = -1;
         if (hwo && fed) {                       /* everything queued has played: the card ran dry */
             for (i = 0; i < NBUF && (hdr[i].dwFlags & WHDR_DONE); i++) ;

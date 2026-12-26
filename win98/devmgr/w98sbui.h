@@ -11,4 +11,6 @@
 #define IDC_VALUES      130
 #define IDC_COMPAT      131
 #define IDC_EXPORT      132
+#define IDC_TIMER       133
+#define IDC_TIMERNOTE   134
 #define IDC_LABEL       30      /* a status line's label: its number plus this */

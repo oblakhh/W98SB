@@ -24,7 +24,8 @@ Options of run/start:
                      default) flips on every read, precise follows a frame
     --seconds N      give up after N seconds (default 240) and quit QEMU
     --shot-every S   screenshot period (default 10 s; OUT/shotNNN.png)
-    --keys "T:key key;T:key"   sendkey at T seconds after start
+    --keys "T:key key;T:key"   sendkey at T seconds after start (key/MS holds it
+                     that long: a game that reads the keyboard once a frame)
     --mem MB         default 256
     --golden NAME    the image a run starts from (default golden.img; golden-snd.img
                      has Windows' SB16 driver for QEMU's sb16 at 220h)
@@ -284,7 +285,7 @@ def cmd_run(a):
         now = time.time() - t0
         while keys and keys[0][0] <= now:
             for k in keys.pop(0)[1]:
-                m.cmd("sendkey " + k)
+                m.cmd("sendkey " + k.replace("/", " "))
         if now >= next_shot:
             ppm = os.path.join(out, "shot%03d.ppm" % nshot)
             m.cmd("screendump " + ppm)
@@ -382,7 +383,7 @@ def main():
     m = Mon(os.path.join(out, "mon.sock"))
     if a.cmd == "key":
         for k in a.args:
-            m.cmd("sendkey " + k)
+            m.cmd("sendkey " + k.replace("/", " "))
     elif a.cmd == "type":
         for ch in " ".join(a.args):
             if ch in KEYMAP:
@@ -391,7 +392,7 @@ def main():
                 k = "shift-" + ch.lower()
             else:
                 k = ch
-            m.cmd("sendkey " + k)
+            m.cmd("sendkey " + k.replace("/", " "))
     elif a.cmd == "shot":
         ppm = os.path.abspath(a.args[0]) + ".ppm"
         m.cmd("screendump " + ppm)

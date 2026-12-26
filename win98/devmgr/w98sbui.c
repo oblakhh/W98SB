@@ -63,6 +63,7 @@ static HINSTANCE inst;
 static const struct w98sb_preset presets[W98SB_PRESETS] = W98SB_PRESET_TABLE;
 static int saved;           /* the preset in the registry, 1 to 3 */
 static int saved_compat;    /* the compatible path chosen there */
+static int saved_timer;     /* the timer fix chosen there */
 static int export_looks;    /* how often the export's answer has been looked for */
 static int grey;            /* the line under the presets is drawn in the colour of disabled text */
 static HBRUSH face;         /* the page's background, for that line */
@@ -109,6 +110,13 @@ static int compat_get(void)
     char v[8];
     reg_get(HKLM, W98SB_REG_KEY, W98SB_REG_COMPAT, v, sizeof v);
     return v[0] == '1' && !v[1];
+}
+
+static int timer_get(void)     /* on unless the registry says "0" */
+{
+    char v[8];
+    reg_get(HKLM, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
+    return !(v[0] == '0' && !v[1]);
 }
 
 /* a text only when it differs: no flicker once a second. TRUE: it changed. */
@@ -217,6 +225,10 @@ static void status(HWND dlg)
         reg_get(HKLM, W98SB_REG_STATUS, W98SB_ST_PATH, path, sizeof path);
         if (!path[0]) lstrcpy(path, "??");
     } else path[0] = 0;
+    /* under the timer fix's check box: what it is for, or the helper's word on why it is not as the box says */
+    b[0] = 0;
+    if (helper) reg_get(HKLM, W98SB_REG_STATUS, W98SB_ST_TIMER, b, sizeof b);
+    text(dlg, IDC_TIMERNOTE, b[0] ? b : "Gives games the timer rate they ask for (Epic Pinball)");
     values(dlg);
     if (changed) reflow(dlg);
 }
@@ -273,6 +285,8 @@ BOOL CALLBACK __loadds PageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         saved_compat = compat_get();
         CheckRadioButton(dlg, IDC_PRESET1, IDC_PRESET1 + W98SB_PRESETS - 1, IDC_PRESET1 + saved - 1);
         CheckDlgButton(dlg, IDC_COMPAT, saved_compat);
+        saved_timer = timer_get();
+        CheckDlgButton(dlg, IDC_TIMER, saved_timer);
         status(dlg);
         SetTimer(dlg, 1, 1000, NULL);
         return TRUE;
@@ -289,19 +303,21 @@ BOOL CALLBACK __loadds PageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_COMMAND:
         if (wp == IDC_EXPORT) export_start(dlg);
-        else if ((wp >= IDC_PRESET1 && wp < IDC_PRESET1 + W98SB_PRESETS) || wp == IDC_COMPAT) {
+        else if ((wp >= IDC_PRESET1 && wp < IDC_PRESET1 + W98SB_PRESETS) || wp == IDC_COMPAT || wp == IDC_TIMER) {
             values(dlg);
-            if (chosen(dlg) != saved || (int)IsDlgButtonChecked(dlg, IDC_COMPAT) != saved_compat)
+            if (chosen(dlg) != saved || (int)IsDlgButtonChecked(dlg, IDC_COMPAT) != saved_compat ||
+                (int)IsDlgButtonChecked(dlg, IDC_TIMER) != saved_timer)
                 SendMessage(GetParent(dlg), PSM_CHANGED, (WPARAM)dlg, 0);
         }
         return TRUE;
     case WM_NOTIFY:
         if (((NMHDR FAR *)lp)->code == PSN_APPLY) {
-            int p = chosen(dlg), c = IsDlgButtonChecked(dlg, IDC_COMPAT) != 0;
-            if (p != saved || c != saved_compat) {
-                if (digit_set(W98SB_REG_PRESET, p) && digit_set(W98SB_REG_COMPAT, c)) {
+            int p = chosen(dlg), c = IsDlgButtonChecked(dlg, IDC_COMPAT) != 0, t = IsDlgButtonChecked(dlg, IDC_TIMER) != 0;
+            if (p != saved || c != saved_compat || t != saved_timer) {
+                if (digit_set(W98SB_REG_PRESET, p) && digit_set(W98SB_REG_COMPAT, c) && digit_set(W98SB_REG_TIMERFIX, t)) {
                     saved = p;
                     saved_compat = c;
+                    saved_timer = t;
                     restart(dlg);
                 } else MessageBox(dlg, "The settings could not be written to the registry.", "W98SB", MB_OK | MB_ICONSTOP);
             }

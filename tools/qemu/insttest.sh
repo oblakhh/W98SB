@@ -117,6 +117,7 @@ regval 1 RUN.REG W98SBH | sed 's/^/        /' || true
 check "1: the Run key sets no delay (the preset does)" sh -c "! tr -d '\\000' < '$OUT/res1/RUN.REG' | grep -i W98SBH | grep -q -i '/Q '"
 check "1: the delay preset is Balanced" regval 1 SET.REG '"Preset"="2"'
 check "1: the compatible path is not forced" regval 1 SET.REG '"Compatible"="0"'
+check "1: the timer fix is on" regval 1 SET.REG '"TimerFix"="1"'
 check "1: the entry's driver key names the page (EnumPropPages)" \
   regval 1 CLASS.REG '"EnumPropPages"="C:\\W98SB\\W98SBUI.DLL,EnumPropPages"'
 check "1: Add/Remove Programs has the UninstallString" regval 1 UNINST.REG '"UninstallString"='
@@ -131,7 +132,7 @@ cp "$KIT/TEST/"* "$ST/"
 { printf '@ECHO OFF\r\nC:\r\nCD \\SB\r\nCALL SBHTEST.BAT /NOPAUSE\r\nCOPY SBHTEST.TXT C:\\SB\\RES\r\n'
   printf 'ECHO done > C:\\SB\\RES\\DONE\r\n'; } > "$ST/T.BAT"
 printf '%s\n"CSConfigFlags"=hex:01,00,00,00\n' "[$CSKEY]" | regfile DISABLE.REG
-printf '%s\n"Preset"="3"\n"Compatible"="1"\n' "[$REGSET]" | regfile PRESET3.REG
+printf '%s\n"Preset"="3"\n"Compatible"="1"\n"TimerFix"="0"\n' "[$REGSET]" | regfile PRESET3.REG
 { printf '120 C:\\COMMAND.COM /C C:\\SB\\T.BAT\r\n'
   printf '10 C:\\W98SB\\W98SBH.EXE /SAVELOG\r\n'
   printf '10 C:\\COMMAND.COM /C COPY C:\\W98SB\\W98SBH.LOG C:\\SB\\RES\\HLOG1.TXT\r\n'
@@ -205,6 +206,8 @@ setexport > "$ST/RUN.TXT"
 boot 5 --keep
 check "5: the INF kept the chosen preset (3)" regval 5 SET.REG '"Preset"="3"'
 check "5: the INF kept the choice of the compatible path" regval 5 SET.REG '"Compatible"="1"'
+check "5: the INF kept the timer fix switched off" regval 5 SET.REG '"TimerFix"="0"'
+check "5: switched off, the VxD hooks nothing" grep -q 'timer: the timer fix is switched off' "$OUT/res5/debugcon.log"
 check "5: reinstalled: W98SB.VXD loads and traps its ports" grep -q 'init: 22 of 22 ports trapped' "$OUT/res5/debugcon.log"
 
 # ---- boot 6: remove, with the helper running

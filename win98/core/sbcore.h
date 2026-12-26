@@ -6,7 +6,7 @@
  * win98/tests); the environment supplies the sbh_* functions.
  *
  * Time is the low dword of a free-running counter at W98SB_TICK_HZ
- * (1193182 Hz, VTD_Get_Real_Time); only differences are used.
+ * (1193182 Hz, the VxD's clock: docs/design.md section 15); only differences are used.
  */
 #ifndef SBCORE_H
 #define SBCORE_H

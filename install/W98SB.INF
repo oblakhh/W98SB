@@ -125,6 +125,8 @@ HKLM,System\CurrentControlSet\Services\Class\MEDIA\W98SB,EnumPropPages,,"%30%\W9
 ; choice)
 HKLM,Software\W98SB,Preset,2,"2"
 HKLM,Software\W98SB,Compatible,2,"0"
+; the timer fix for DOS games (docs/design.md section 15): on unless the user chose otherwise
+HKLM,Software\W98SB,TimerFix,2,"1"
 HKLM,Software\Microsoft\Windows\CurrentVersion\Run,W98SBH,,"%30%\W98SB\W98SBH.EXE /LOG %30%\W98SB\W98SBH.LOG"
 HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB,DisplayName,,"%Product%"
 HKLM,Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB,UninstallString,,"RunDll setupx.dll,InstallHinfSection W98SB.Remove 4 W98SB.INF"

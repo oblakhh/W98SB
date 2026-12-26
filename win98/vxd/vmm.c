@@ -52,6 +52,12 @@ __declspec(naked) u32 __cdecl vmm_reg_query_value_ex(u32 hkey, const char *name,
     VMM_JMP(0x0151)
 }
 
+__declspec(naked) u32 __cdecl vmm_selector_map_flat(u32 vm, u32 selector, u32 flags)
+{
+    (void)vm; (void)selector; (void)flags;
+    VMM_JMP(0x006E)
+}
+
 #define VMM_CALL(svc) _asm { int 20h } _asm { dw svc } _asm { dw 0x0001 }
 
 /* A hardware interrupt simulated the way VPICD does it, without waiting in

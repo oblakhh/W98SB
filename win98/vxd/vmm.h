@@ -84,6 +84,9 @@ typedef char vmm_ddb_size_check[sizeof(struct vxd_ddb) == 0x50 ? 1 : -1];
 #define CREATE_VM                0x07
 #define VM_TERMINATE             0x0A
 #define VM_NOT_EXECUTEABLE       0x0B
+#define VM_SUSPEND               0x0D
+#define SET_DEVICE_FOCUS         0x0F     /* EBX VM, EDX device ID (0: every device) */
+#define VKD_DEVICE_ID            0x000Du
 #define DESTROY_VM               0x0C
 #define DEVICE_REBOOT_NOTIFY     0x17
 #define CRIT_REBOOT_NOTIFY       0x18
@@ -138,6 +141,8 @@ u32 vmm_get_cur_vm_handle(void);            /* 0001h */
 #pragma aux vmm_get_cur_vm_handle = 0xCD 0x20 0x01 0x00 0x01 0x00 value [ebx] modify exact [ebx];
 u32 vmm_get_sys_vm_handle(void);            /* 0003h */
 #pragma aux vmm_get_sys_vm_handle = 0xCD 0x20 0x03 0x00 0x01 0x00 value [ebx] modify exact [ebx];
+u32 vmm_get_vmm_version(void);              /* 0000h: AH major, AL minor */
+#pragma aux vmm_get_vmm_version = 0xCD 0x20 0x00 0x00 0x01 0x00 value [eax] modify exact [eax ecx];
 u32 vmm_get_system_time(void);              /* 003Fh, ms */
 #pragma aux vmm_get_system_time = 0xCD 0x20 0x3F 0x00 0x01 0x00 value [eax] modify exact [eax];
 
@@ -187,6 +192,12 @@ void vmm_adjust_exec_priority(s32 boost, u32 vm);
 u32 vmm_hook_v86_fault(u32 fault, void (*handler)(void));
 #pragma aux vmm_hook_v86_fault = 0xCD 0x20 0x7F 0x00 0x01 0x00 0x73 0x03 0x83 0xCE 0xFF \
     parm [eax] [esi] value [esi] modify exact [esi];
+/* Hook_PM_Fault 0080h: as Hook_V86_Fault, for faults of protected-mode programs in a VM. */
+u32 vmm_hook_pm_fault(u32 fault, void (*handler)(void));
+#pragma aux vmm_hook_pm_fault = 0xCD 0x20 0x80 0x00 0x01 0x00 0x73 0x03 0x83 0xCE 0xFF \
+    parm [eax] [esi] value [esi] modify exact [esi];
+/* _SelectorMapFlat 006Eh (vmm.c), C convention: the base address of a selector of that VM, -1 when there is none. */
+u32 __cdecl vmm_selector_map_flat(u32 vm, u32 selector, u32 flags);
 u32 vmm_call_priority_vm_event(u32 boost, u32 vm, u32 flags, u32 ref, void (*cb)(void), u32 timeout);
 #pragma aux vmm_call_priority_vm_event = 0xCD 0x20 0x14 0x00 0x01 0x00 \
     parm [eax] [ebx] [ecx] [edx] [esi] [edi] value [esi] modify exact [esi];
@@ -205,6 +216,15 @@ void vmm_simulate_int(u32 n);
  * carry set on the time-out. EBX/EBP set from the arguments. */
 void __cdecl vmm_simulate_hw_int(u32 vec, u32 vm, u32 crs, void (*cb)(void), s32 timeout);
 #pragma aux vmm_simulate_int = 0xCD 0x20 0x46 0x00 0x01 0x00 parm [eax] modify exact [];
+
+/* Hook_Device_Service 0090h: EAX device ID << 16 | service, ESI hook procedure; carry: not hooked.
+ * The procedure is entered as the service is. Windows 95 and later want eight bytes before its
+ * entry: a short jump over them (EB 06) and a jump through a variable (FF 25, its address), into
+ * which VMM itself writes the handler that was there before. Returns 1 when hooked. */
+u32 vmm_hook_device_service(u32 service, u32 hook);
+#pragma aux vmm_hook_device_service = 0xCD 0x20 0x90 0x00 0x01 0x00 \
+    0x0F 0x93 0xC0 0x0F 0xB6 0xC0 \
+    parm [eax] [esi] value [eax] modify exact [eax esi];
 
 /* ------------------------------------------------------------ VMM, C-convention services (vmm.c) */
 #define PR_SHARED          0x80060000u
