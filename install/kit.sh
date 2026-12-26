@@ -35,6 +35,7 @@ txt() {     # source (- for stdin), name in the kit: CR LF line ends
 
 bin build/win98/W98SB.VXD             W98SB.VXD
 bin build/win98/W98SBH.EXE            W98SBH.EXE
+bin build/win98/W98SBUI.DLL           W98SBUI.DLL
 txt install/W98SB.INF                 W98SB.INF
 # README.TXT: README.md down to its kit-end marker (the rest is for developers),
 # the development label in its version line
@@ -72,8 +73,9 @@ EOF
 { printf 'W98SB %s\n' "$LABEL"
   printf 'commit %s%s\n' "$(git -c safe.directory='*' rev-parse --short HEAD 2>/dev/null || echo unknown)" \
     "$(git -c safe.directory='*' diff --quiet HEAD -- 2>/dev/null || echo ' (with uncommitted changes)')"
-  printf 'W98SB.VXD %s\nW98SBH.EXE %s\n' "$(sha256sum build/win98/W98SB.VXD | cut -d' ' -f1)" \
-    "$(sha256sum build/win98/W98SBH.EXE | cut -d' ' -f1)"; } | txt - VERSION.TXT
+  for f in W98SB.VXD W98SBH.EXE W98SBUI.DLL; do
+    printf '%s %s\n' "$f" "$(sha256sum "build/win98/$f" | cut -d' ' -f1)"
+  done; } | txt - VERSION.TXT
 
 bin build/dos/sbtest/SBTEST.EXE     TEST/SBTEST.EXE
 bin build/dos/sbtest/SBTEST32.EXE   TEST/SBTEST32.EXE

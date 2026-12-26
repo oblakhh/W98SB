@@ -6,8 +6,10 @@
  * sections 4 and 7).
  *
  *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/P ms] [/M ms] [/V dB] [/IDLE ms] [/NODS] [/DL ms] [/FL ms] [/DSSW]
+ *   W98SBH /RESTART [options]    end the running instance, then start as usual
  *   W98SBH /STOP                 end the running instance
  *   W98SBH /SAVELOG              the running instance writes its log (/LOG) now and plays on
+ *   W98SBH /EXPORT               the status and the log (saved now when an instance runs) to the desktop
  *   W98SBH /ZERO                 reset the VxD's profiling counters
  *   W98SBH /DUMP file            write the profiling counters to a file
  *
@@ -44,13 +46,20 @@
  * cursor (default 20; section 12). /DSSW takes a software buffer too (for tests: its cursor
  * leaps, and waveOut stays closed, so FM is not played).
  *
- * CRT-free (kernel32, user32, winmm), no window.
+ * /Q, /P, /DL and /FL come as one of three presets from the registry
+ * (w98sbcfg.h); an option on the command line goes before the preset. The
+ * value Compatible there is /NODS as a setting. The
+ * page in Device Manager (win98/devmgr, docs/design.md section 13) sets the
+ * preset and shows the status the helper writes to the registry for it.
+ *
+ * CRT-free (kernel32, user32, advapi32, winmm), one hidden window.
  */
 #include <windows.h>
 #include <mmsystem.h>
 #include <dsound.h>
 #include "w98sb.h"
 #include "version.h"
+#include "w98sbcfg.h"
 #include "nuked/opl3.h"
 #include "latency.h"
 #include "dsmix.h"
@@ -99,6 +108,12 @@ static u64 pcm_lvl_sum;
 static u32 fm_lag[6], fm_lag_max, fm_drain_ticks, fm_jumps, fm_jump_ticks, n_dry, n_dry_ms;
 static s32 makeup_db = MAKEUP_DB, makeup = 4096;    /* 4.12 fixed point */
 static u32 idle_ms = IDLE_MS;
+static int cfg_preset = W98SB_PRESET_DEFAULT;  /* 1 to 3 (w98sbcfg.h) */
+static u32 cfg_over;                    /* /Q, /P, /DL or /FL on the command line: bits 0 to 3 */
+static const struct w98sb_preset presets[W98SB_PRESETS] = W98SB_PRESET_TABLE;
+static const char *cfg_text(void);
+static const char WHY_SETTING[] = "your choice on the Settings page in Device Manager";
+static int memcmp_n(const char *a, const char *b, int n) { while (n--) if (*a++ != *b++) return 1; return 0; }
 
 /* the direct path (below, before start) */
 #define DS_FRAMES   16384u          /* the DirectSound buffer: 16-bit stereo, 0.34 s at 48 kHz, 4 s at 4 kHz */
@@ -687,6 +702,8 @@ static void save_log(const char *dev)
              "<=20 %lu, <=40 %lu, more %lu; clock mismatches %lu\r\n", midi_lat_ms, n_midi_late[0], n_midi_late[1],
              n_midi_late[2], n_midi_late[3], n_midi_late[4], n_midi_late[5], n_midi_clock);
         fput(f, "helper: make-up gain %ld dB, limited samples %lu\r\n", makeup_db, n_limited);
+        fput(f, "helper: delays: %s; waveOut: /Q %lu ms, /P %lu ms; DirectSound: /DL %lu ms, /FL %lu ms\r\n", cfg_text(),
+             (u32)g_target * 10, pcm_target * 1000u / RATE, ds_lead_ms, dsm_lead_ms);
         direct_log(f);
         fput(f, "helper: devices close when idle after %lu ms (MIDI %lu ms); waveOut opened %lu times, midiOut %lu times\r\n",
              idle_ms, idle_ms * 10, n_wave_open, n_midi_open);
@@ -1247,6 +1264,205 @@ static void dsm_round(u32 now)
     }
 }
 
+/* ------------------------------------------------------------ settings and status
+ * The delays come as a preset from the registry, and the status goes there
+ * in plain words, for the page in Device Manager (docs/design.md section
+ * 13). The page is a 16-bit DLL: it sees the registry and windows, not the
+ * helper's memory. The status is written only when the page asks (a posted
+ * message) and when the helper starts or ends, and only what has changed. */
+static HWND st_wnd;
+static int st_ask;
+static int dig_last, mix_last;          /* the path last taken: 0 none yet, 1 DirectSound, 2 waveOut */
+
+static const char *cfg_text(void)
+{
+    static char b[96];
+    wsprintfA(b, cfg_over == 15 ? "set by options on the command line" :
+              cfg_over ? "preset %s, changed by options on the command line" : "preset %s", presets[cfg_preset - 1].name);
+    return b;
+}
+
+/* a string from the registry; empty when it is not there */
+static void reg_str(HKEY root, const char *key, const char *name, char *out, DWORD size)
+{
+    DWORD type = 0;
+    HKEY k;
+    out[0] = 0;
+    if (RegOpenKeyExA(root, key, 0, KEY_READ, &k) != ERROR_SUCCESS) return;
+    size--;
+    if (RegQueryValueExA(k, name, NULL, &type, (BYTE *)out, &size) != ERROR_SUCCESS || type != REG_SZ) size = 0;
+    out[size] = 0;
+    RegCloseKey(k);
+}
+
+static void cfg_load(int *target)
+{
+    char v[8];
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_PRESET, v, sizeof v);
+    if (v[0] >= '1' && v[0] < '1' + W98SB_PRESETS && !v[1]) cfg_preset = v[0] - '0';
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, v, sizeof v);
+    if (v[0] == '1' && !v[1]) { ds_allow = 0; ds_why = WHY_SETTING; }
+    *target = presets[cfg_preset - 1].q / 10;
+    pcm_target = MS_FRAMES(presets[cfg_preset - 1].p);
+    ds_lead_ms = presets[cfg_preset - 1].dl;
+    dsm_lead_ms = presets[cfg_preset - 1].fl;
+}
+
+/* The status key, made below the installer's key only: a helper that still
+ * runs after the removal must not bring the key back. */
+static int status_key(HKEY *k)
+{
+    HKEY top;
+    LONG r;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, 0, KEY_READ | KEY_WRITE, &top) != ERROR_SUCCESS) return 0;
+    r = RegCreateKeyA(top, W98SB_REG_STATUS_SUB, k);
+    RegCloseKey(top);
+    return r == ERROR_SUCCESS;
+}
+
+static void st_set(HKEY k, int i, const char *name, const char *text)
+{
+    static char old[7][W98SB_ST_MAX];
+    if (!lstrcmpA(old[i], text)) return;
+    lstrcpynA(old[i], text, W98SB_ST_MAX);
+    RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)old[i], (DWORD)lstrlenA(old[i]) + 1);
+}
+
+/* driver: NULL when the VxD runs, else why the helper cannot work */
+/* the constants the page computes with are the helper's (w98sbcfg.h) */
+typedef char fm_wave_ms_ok[(OPL_LAT * 1000u + W98SB_TICK_HZ / 2) / W98SB_TICK_HZ == W98SB_FM_WAVE_MS ? 1 : -1];
+typedef char fm_ds_ms_ok[(OPL_LAT_DS * 1000u + W98SB_TICK_HZ / 2) / W98SB_TICK_HZ == W98SB_FM_DS_MS ? 1 : -1];
+
+static int has(const char *s, const char *part)
+{
+    int n = lstrlenA(part);
+    for (; *s; s++) if (!memcmp_n(s, part, n)) return 1;
+    return 0;
+}
+
+/* The compatible path and, in a word, why: the user's setting, no hardware
+ * buffers, or anything else that keeps DirectSound away (the log has it). */
+static const char *compat_text(const char *why)
+{
+    if (why == WHY_SETTING || !lstrcmpA(why, "/NODS")) return "Compatible path (forced by setting)";
+    if (has(why, "hardware buffer") || has(why, "software buffer")) return "Compatible path (hardware buffers not available)";
+    return "Compatible path (DirectSound not available)";
+}
+
+/* driver: NULL when the VxD runs, else why the helper cannot work */
+static void status_write(const char *driver)
+{
+    char b[512], path[4];
+    const char *mix_why = ds_allow ? dsm_why : ds_why;
+    u32 q = (u32)g_target * 10, p = pcm_target * 1000u / RATE;
+    HKEY k;
+    if (!status_key(&k)) return;
+    st_set(k, 0, W98SB_ST_DRIVER, driver ? driver : "Running");
+    if (!driver) {
+        path[0] = (ds_on && shm->direct.state == W98SB_DS_ON) || dig_last == 1 ? 'D' : dig_last == 2 || !ds_allow ? 'C' : '?';
+        path[1] = dsm_on || mix_last == 1 ? 'D' : mix_last == 2 || !ds_allow || !dsm_ok ? 'C' : '?';
+        path[2] = cfg_over ? '*' : 0;       /* an option on the command line goes before the preset */
+        path[3] = 0;
+        st_set(k, 1, W98SB_ST_DIGITAL, path[0] == 'D' ? (ds_hw || !ds_on ? "DirectSound (hardware buffers)" :
+               "DirectSound (software buffer)") : path[0] == 'C' ? compat_text(ds_why) : "Idle");
+        st_set(k, 2, W98SB_ST_FM, path[1] == 'D' ? (dsm_hw || !dsm ? "DirectSound (hardware buffers)" :
+               "DirectSound (software buffer)") : path[1] == 'C' ? compat_text(mix_why) : "Idle");
+        if (path[0] == '?' || path[1] == '?')
+            wsprintfA(b, W98SB_FMT_BOTH, ds_lead_ms, dsm_lead_ms + W98SB_FM_DS_MS, q + p, q + W98SB_FM_WAVE_MS);
+        else
+            wsprintfA(b, W98SB_FMT_ONE, path[0] == 'D' ? ds_lead_ms : q + p,
+                      path[1] == 'D' ? dsm_lead_ms + W98SB_FM_DS_MS : q + W98SB_FM_WAVE_MS);
+        if (cfg_over) lstrcatA(b, " (set on command line)");
+        st_set(k, 3, W98SB_ST_BUFFERS, b);
+        st_set(k, 4, W98SB_ST_LOG, log_path ? log_path : "");
+        st_set(k, 5, W98SB_ST_PATH, path);
+        wsprintfA(b, "preset %s; digital sound: %s; FM and the mix: %s", presets[cfg_preset - 1].name, ds_why, mix_why);
+        st_set(k, 6, W98SB_ST_DETAIL, b);
+    }
+    RegCloseKey(k);
+}
+
+static LRESULT CALLBACK st_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == W98SB_STATUS_ASK) { st_ask = 1; return 0; }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+/* The hidden window by which the page finds the helper. Its messages are
+ * taken in every round of the loop, so a broadcast never waits for us. */
+static void status_window(void)
+{
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = st_proc;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = W98SB_STATUS_CLASS;
+    RegisterClassA(&wc);
+    st_wnd = CreateWindowExA(0, W98SB_STATUS_CLASS, "W98SBH", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+}
+
+/* /EXPORT: the status and the log as one text file on the desktop, for
+ * the page's button "Export log" (a 16-bit DLL writes no long file names,
+ * and nothing may keep Device Manager waiting, so the page starts this and
+ * looks for the answer in the registry). A running helper is asked for a
+ * fresh log first. The file is written anew each time; its first line has
+ * the date. */
+static void export_log(void)
+{
+    static const char *const row[5][2] = { { "Driver", W98SB_ST_DRIVER }, { "Digital sound", W98SB_ST_DIGITAL },
+                                           { "FM music", W98SB_ST_FM }, { "Buffers", W98SB_ST_BUFFERS },
+                                           { "In detail", W98SB_ST_DETAIL } };
+    static char buf[4096], msg[W98SB_EXPORT_MAX];
+    char desk[MAX_PATH], path[MAX_PATH + 32], logp[MAX_PATH], v[512], c[8];
+    HANDLE e, f, in = INVALID_HANDLE_VALUE;
+    SYSTEMTIME t;
+    DWORD n, w;
+    HKEY k;
+    int i, running;
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_STATUS, W98SB_ST_LOG, logp, sizeof logp);
+    e = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_SAVELOG");
+    running = e != NULL;
+    if (e) {
+        if (logp[0]) { SetEvent(e); Sleep(700); }       /* the running helper writes its log now */
+        CloseHandle(e);
+    }
+    reg_str(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "Desktop", desk,
+            sizeof desk);
+    if (!desk[0]) { GetWindowsDirectoryA(desk, sizeof desk - 16); lstrcatA(desk, "\\Desktop"); }
+    wsprintfA(path, "%s\\" W98SB_EXPORT_NAME, desk);
+    f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) wsprintfA(msg, "The log could not be written to %s.", path);
+    else {
+        GetLocalTime(&t);
+        fput(f, "W98SB log, exported %04u-%02u-%02u %02u:%02u:%02u by W98SBH " W98SB_VERSION_STR "\r\n", t.wYear, t.wMonth,
+             t.wDay, t.wHour, t.wMinute, t.wSecond);
+        fput(f, "Helper: %s\r\n", running ? "Running" : "Not running (what follows is from its last run)");
+        for (i = 0; i < 5; i++) {
+            reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_STATUS, row[i][1], v, sizeof v);
+            fput(f, "%s: %s\r\n", row[i][0], v);
+        }
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_PRESET, v, sizeof v);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, c, sizeof c);
+        fput(f, "Settings: Preset=%s Compatible=%s\r\n", v, c);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_RUN, W98SB_REG_RUN_NAME, v, sizeof v);
+        fput(f, "Run value: %s\r\n", v);
+        if (logp[0]) in = CreateFileA(logp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (in != INVALID_HANDLE_VALUE) {
+            fput(f, "---- %s%s\r\n", logp, running ? ", written just now" : ", from the helper's last run");
+            while (ReadFile(in, buf, sizeof buf, &n, NULL) && n) WriteFile(f, buf, n, &w, NULL);
+            CloseHandle(in);
+        } else fput(f, "---- no log file%s%s\r\n", logp[0] ? ": " : " (the helper's command line has no /LOG)", logp);
+        CloseHandle(f);
+        wsprintfA(msg, "The log is saved as %s.%s", path, in == INVALID_HANDLE_VALUE ?
+                  "\n\nThe helper has written no log file, so it holds the status only." :
+                  running ? "" : "\n\nThe helper is not running, so it holds the log of its last run.");
+    }
+    if (status_key(&k)) {
+        RegSetValueExA(k, W98SB_ST_EXPORT, 0, REG_SZ, (const BYTE *)msg, (DWORD)lstrlenA(msg) + 1);
+        RegCloseKey(k);
+    }
+}
+
 void __stdcall start(void)
 {
     static s16 buf[NBUF][BLOCK * 2];
@@ -1266,6 +1482,7 @@ void __stdcall start(void)
 
     lstrcpynA(cmd, GetCommandLineA(), sizeof cmd);
     arg_next(&p);
+    cfg_load(&target);
     while ((a = arg_next(&p)) != NULL) {
         if (!lstrcmpiA(a, "/ZERO")) {
             struct w98sb_shm *m = open_shm();
@@ -1278,6 +1495,15 @@ void __stdcall start(void)
             stop = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_STOP");
             if (stop) { SetEvent(stop); Sleep(1500); }
             ExitProcess(stop ? 0 : 1);
+        } else if (!lstrcmpiA(a, "/EXPORT")) {
+            export_log();
+            ExitProcess(0);
+        } else if (!lstrcmpiA(a, "/RESTART")) {   /* the running instance ends (up to 5 s), this one takes over */
+            for (i = 0; i < 100 && (stop = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_STOP")) != NULL; i++) {
+                SetEvent(stop);
+                CloseHandle(stop);
+                Sleep(50);
+            }
         } else if (!lstrcmpiA(a, "/SAVELOG")) {   /* the log is kept in memory and written on request only */
             HANDLE e = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_SAVELOG");
             if (e) { SetEvent(e); Sleep(500); }
@@ -1292,12 +1518,14 @@ void __stdcall start(void)
             u32 m = 0;
             while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
             dsm_lead_ms = m < 5 ? 5 : m > 200 ? 200 : m;
+            cfg_over |= 8;
         }
         else if (!lstrcmpiA(a, "/DL")) {
             const char *q = arg_next(&p);
             u32 m = 0;
             while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
             ds_lead_ms = m < 1 ? 1 : m > 200 ? 200 : m;
+            cfg_over |= 4;
         }
         else if (!lstrcmpiA(a, "/Q")) {
             const char *q = arg_next(&p);
@@ -1306,6 +1534,7 @@ void __stdcall start(void)
             target = (target + 9) / 10;
             if (target < 2) target = 2;
             if (target > NBUF - 2) target = NBUF - 2;
+            cfg_over |= 1;
         } else if (!lstrcmpiA(a, "/P")) {
             const char *q = arg_next(&p);
             u32 m = 0;
@@ -1313,6 +1542,7 @@ void __stdcall start(void)
             if (m < 5) m = 5;
             if (m > 300) m = 300;
             pcm_target = MS_FRAMES(m);
+            cfg_over |= 2;
         } else if (!lstrcmpiA(a, "/M")) {
             const char *q = arg_next(&p);
             u32 m = 0;
@@ -1343,8 +1573,11 @@ void __stdcall start(void)
     memset(&info, 0, sizeof info);
     if (dev == INVALID_HANDLE_VALUE || !DeviceIoControl(dev, W98SB_IOCTL_INFO, NULL, 0, &info, sizeof info, &n, NULL) ||
         info.version != W98SB_VERSION || !info.shm) {
-        save_log(info.version && info.version != W98SB_VERSION ?
-                 "W98SB.VXD is of another version than W98SBH.EXE: install both from the same kit" : "no W98SB.VXD");
+        const char *why = info.version && info.version != W98SB_VERSION ?
+            "W98SB.VXD is of another version than W98SBH.EXE: install both from the same kit" : "no W98SB.VXD";
+        save_log(why);
+        status_write(info.version ? "Not loaded (W98SBH.EXE is of another version)" :
+                     "Not loaded (disabled, or Windows not restarted)");
         ExitProcess(3);
     }
     g_dev = dev;
@@ -1353,6 +1586,8 @@ void __stdcall start(void)
     shm_bytes = info.shm_bytes;
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
+    status_window();
+    status_write(NULL);
 
     makeup = 4096;                              /* 10^(dB/20), one dB = 36766/32768 */
     for (i = 0; i < (makeup_db < 0 ? -makeup_db : makeup_db); i++)
@@ -1397,7 +1632,8 @@ void __stdcall start(void)
         fed = 0;
         ds_want = 0;
         consume(now);
-        if (ds_wnd) while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
+        if (st_ask) { st_ask = 0; status_write(NULL); }
         if (ds_on && shm->direct.state == W98SB_DS_WAIT) {
             /* the VxD has the buffer and takes no pair (each took this thread too long): the sound
                stays on the ring meanwhile. After five such pairs the buffer is taken back, and
@@ -1409,6 +1645,8 @@ void __stdcall start(void)
             ds_round(now);
             if (ds_act == now) last_pcm_ms = now;
         }
+        if (ds_on && shm->direct.state == W98SB_DS_ON) dig_last = 1;
+        else if (!ds_on && n_pcm_rec != before) dig_last = 2;
         if (ds && idle_ms && now - ds_act > idle_ms * 10) {  /* as midiOut: closed when long unused */
             ds_close();
             ds_why = "closed after a time without digital sound";
@@ -1451,6 +1689,7 @@ void __stdcall start(void)
             if (gap > max_gap_ms) max_gap_ms = gap;
             gaps[gap <= 10 ? 0 : gap <= 20 ? 1 : gap <= 40 ? 2 : gap <= 80 ? 3 : gap <= 160 ? 4 : 5]++;
         }
+        if (active) mix_last = dsm_on ? 1 : hwo ? 2 : mix_last;
         if (dsm_on) {
             vq = 0;
             dsm_round(now);
@@ -1478,6 +1717,7 @@ void __stdcall start(void)
     timeEndPeriod(1);
     if (wavf != INVALID_HANDLE_VALUE) { wav_header(); CloseHandle(wavf); }
     save_log(devname);
+    status_write(NULL);
     ds_close();
     ExitProcess(0);
 }

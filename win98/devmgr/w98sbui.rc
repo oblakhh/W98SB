@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 W98SB contributors */
+/* w98sbui.rc - the page W98SBUI.DLL adds to W98SB's entry in Device Manager
+ * (docs/design.md section 13). The caption is the tab's name. 0x0004 is
+ * DS_3DLOOK, which the 16-bit header does not name. */
+#include <windows.h>
+#include "w98sbui.h"
+
+IDD_PAGE DIALOG 0, 0, 252, 218
+STYLE WS_CHILD | WS_CAPTION | 0x0004L
+CAPTION "Settings"
+FONT 8, "MS Sans Serif"
+BEGIN
+    /* the status lines are placed anew whenever a text changes (w98sbui.c,
+       reflow): each as high as its text, one below the other. The group
+       has room for six lines: five, and one that wraps. */
+    GROUPBOX "Status", -1, 7, 4, 238, 70
+    LTEXT "Driver:", IDC_DRIVER + IDC_LABEL, 14, 15, 50, 8
+    LTEXT "", IDC_DRIVER, 66, 15, 174, 8, SS_NOPREFIX
+    LTEXT "Helper:", IDC_HELPER + IDC_LABEL, 14, 24, 50, 8
+    LTEXT "", IDC_HELPER, 66, 24, 174, 8, SS_NOPREFIX
+    LTEXT "Digital sound:", IDC_DIGITAL + IDC_LABEL, 14, 33, 50, 8
+    LTEXT "", IDC_DIGITAL, 66, 33, 174, 8, SS_NOPREFIX
+    LTEXT "FM music:", IDC_FM + IDC_LABEL, 14, 42, 50, 8
+    LTEXT "", IDC_FM, 66, 42, 174, 8, SS_NOPREFIX
+    LTEXT "Buffers:", IDC_DELAYS + IDC_LABEL, 14, 51, 50, 8
+    LTEXT "", IDC_DELAYS, 66, 51, 174, 8, SS_NOPREFIX
+
+    GROUPBOX "Buffer size", -1, 7, 79, 238, 66
+    CONTROL "&Aggressive: Fastest, but short gaps are possible", IDC_PRESET1, "BUTTON", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 14, 91, 226, 10
+    CONTROL "&Balanced: Safe choice in most cases", IDC_PRESET1 + 1, "BUTTON", BS_AUTORADIOBUTTON, 14, 103, 226, 10
+    CONTROL "&Relaxed: For slower PCs, if sound stutters", IDC_PRESET1 + 2, "BUTTON", BS_AUTORADIOBUTTON, 14, 115, 226, 10
+    LTEXT "", IDC_VALUES, 26, 130, 214, 8, WS_GROUP | SS_NOPREFIX
+
+    CONTROL "Always use &compatible path", IDC_COMPAT, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 152, 226, 10
+    LTEXT "Changes will pause running audio playback.", -1, 14, 170, 164, 8
+    PUSHBUTTON "&Export log", IDC_EXPORT, 185, 167, 60, 14
+END
