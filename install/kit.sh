@@ -35,6 +35,7 @@ txt() {     # source (- for stdin), name in the kit: CR LF line ends
 
 bin build/win98/W98SB.VXD             W98SB.VXD
 bin build/win98/W98SBH.EXE            W98SBH.EXE
+bin build/win98/W98SBUI.DLL           W98SBUI.DLL
 txt install/W98SB.INF                 W98SB.INF
 # README.TXT: README.md down to its kit-end marker (the rest is for developers),
 # the development label in its version line
@@ -42,6 +43,7 @@ sed '/^<!-- kit-end/,$d' README.md \
   | sed "1,12s/Version $VER\([^-0-9]\)/Version $LABEL\1/" | txt - README.TXT
 txt INSTALL.md                        INSTALL.TXT
 txt RELEASE-NOTES.md                  RELNOTES.TXT
+txt docs/settings.md                  SETTINGS.TXT
 txt LICENSE                           LICENSE.TXT
 # the copyright notices exactly as in Nuked OPL3's own files, never typed by hand
 NUKED_COPYRIGHT=$(grep -h '^ \* Copyright (C)' win98/helper/nuked/*.[ch] | sed 's/^ \* //' | sort -u)
@@ -52,7 +54,8 @@ Nuked OPL3, the OPL3 emulation inside W98SBH.EXE
 
 W98SBH.EXE contains Nuked-OPL3-fast by Tony Gies, a faster version of
 Nuked OPL3 by Nuke.YKT (opl3.c, opl3.h and wf_rom.h), unmodified,
-under the GNU Lesser General Public License 2.1 or later; its text follows.
+under the GNU Lesser General Public License 2.1 or later. Its text
+follows.
 
 Copyright notices of Nuked OPL3, as in its source files:
 $NUKED_COPYRIGHT
@@ -72,8 +75,9 @@ EOF
 { printf 'W98SB %s\n' "$LABEL"
   printf 'commit %s%s\n' "$(git -c safe.directory='*' rev-parse --short HEAD 2>/dev/null || echo unknown)" \
     "$(git -c safe.directory='*' diff --quiet HEAD -- 2>/dev/null || echo ' (with uncommitted changes)')"
-  printf 'W98SB.VXD %s\nW98SBH.EXE %s\n' "$(sha256sum build/win98/W98SB.VXD | cut -d' ' -f1)" \
-    "$(sha256sum build/win98/W98SBH.EXE | cut -d' ' -f1)"; } | txt - VERSION.TXT
+  for f in W98SB.VXD W98SBH.EXE W98SBUI.DLL; do
+    printf '%s %s\n' "$f" "$(sha256sum "build/win98/$f" | cut -d' ' -f1)"
+  done; } | txt - VERSION.TXT
 
 bin build/dos/sbtest/SBTEST.EXE     TEST/SBTEST.EXE
 bin build/dos/sbtest/SBTEST32.EXE   TEST/SBTEST32.EXE

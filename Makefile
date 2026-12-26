@@ -23,15 +23,15 @@ MINGW  ?= i686-w64-mingw32-gcc
 MCFLAGS := -O2 -march=i686 -mno-sse -mfpmath=387 -fno-asynchronous-unwind-tables -Wall -Wextra -Iwin98/include
 MLDFLAGS := -nostartfiles -nodefaultlibs -Wl,-e,_start@0 -Wl,--disable-dynamicbase,--disable-nxcompat,--no-insert-timestamp -s
 
-VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj
+VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj $(VOUT)/direct.obj $(VOUT)/timerfix.obj
 VHDRS  := $(wildcard win98/vxd/*.h win98/core/*.h win98/include/*.h)
 
-all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/W98SBH.EXE dos
+all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/W98SBH.EXE $(OUT)/W98SBUI.DLL dos
 
 $(VOUT)/%.obj: win98/vxd/%.c $(VHDRS)
 	@mkdir -p $(VOUT)
 	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $<
-$(VOUT)/sbcore.obj: win98/core/sbcore.c $(VHDRS)
+$(VOUT)/sbcore.obj $(VOUT)/direct.obj $(VOUT)/timerfix.obj: $(VOUT)/%.obj: win98/core/%.c $(VHDRS)
 	@mkdir -p $(VOUT)
 	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $<
 
@@ -70,14 +70,36 @@ $(OUT)/opl3.o: win98/helper/nuked/opl3.c win98/helper/nuked/opl3.h win98/helper/
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) -O3 $(OPLFLAGS) -c $< -o $@
 
-$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h $(OUT)/opl3.o win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/version.h
+$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h win98/helper/dsmix.h win98/core/timerfix.c win98/core/timerfix.h $(OUT)/opl3.o win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/w98sbcfg.h win98/include/version.h
 	@mkdir -p $(OUT)
-	$(MINGW) $(MCFLAGS) $(OPLFLAGS) -Iwin98/helper win98/helper/w98sbh.c $(OUT)/opl3.o $(MLDFLAGS) \
-	    -Wl,--subsystem,windows -lkernel32 -luser32 -lwinmm -lgcc -o $@
+	$(MINGW) $(MCFLAGS) $(OPLFLAGS) -Iwin98/helper -Iwin98/core win98/helper/w98sbh.c win98/core/timerfix.c $(OUT)/opl3.o $(MLDFLAGS) \
+	    -Wl,--subsystem,windows -lkernel32 -luser32 -ladvapi32 -lwinmm -lgcc -o $@
+
+# Device Manager's page: a 16-bit DLL (win98/devmgr, docs/build.md "Flags and
+# why"). The imports are by ordinal, as seen in Windows 98 SE's KRNL386.EXE and
+# COMMCTRL.DLL (docs/design.md section 3).
+UOUT   := $(OUT)/devmgr
+UCFLAGS := -q -wx -we -bt=windows -bd -ml -zu -s -os -2 -d0 -zastd=c99 -Iwin98/include -Iwin98/devmgr -I$(WATCOM)/h/win
+UWENV  := WATCOM=$(WATCOM) PATH=$(WATCOM)/binl64:$$PATH INCLUDE=$(WATCOM)/h/win:$(WATCOM)/h
+$(OUT)/W98SBUI.DLL: win98/devmgr/w98sbui.c win98/devmgr/w98sbui.rc win98/devmgr/w98sbui.h win98/include/w98sbcfg.h tools/dos/ownotice.h Makefile
+	@mkdir -p $(UOUT)
+	$(UWENV) wcc $(UCFLAGS) -fo=$(UOUT)/w98sbui.obj win98/devmgr/w98sbui.c
+	$(UWENV) wrc -q -r -bt=windows -Iwin98/devmgr -fo=$(UOUT)/w98sbui.res win98/devmgr/w98sbui.rc
+	@{ echo "system windows_dll"; \
+	   echo "option quiet, map=$(UOUT)/w98sbui.map, description 'W98SB - the page in Device Manager'"; \
+	   echo "name $@"; echo "file $(UOUT)/w98sbui.obj"; \
+	   echo "export ENUMPROPPAGES.1"; \
+	   echo "import CREATEPROPERTYSHEETPAGE COMMCTRL.160"; \
+	   echo "import KREGOPENKEY KERNEL.217"; echo "import KREGCREATEKEY KERNEL.218"; \
+	   echo "import KREGCLOSEKEY KERNEL.220"; echo "import KREGQUERYVALUEEX KERNEL.225"; \
+	   echo "import KREGSETVALUEEX KERNEL.226"; } > $(UOUT)/w98sbui.lnk
+	$(UWENV) wlink @$(UOUT)/w98sbui.lnk
+	$(UWENV) wrc -q -bt=windows $(UOUT)/w98sbui.res $@
 
 dos:
 	WATCOM=$(WATCOM) tools/dos/sbtest/build.sh > /dev/null
 	WATCOM=$(WATCOM) tools/dos/fmtest/build.sh > /dev/null
+	WATCOM=$(WATCOM) tools/dos/ticktest/build.sh > /dev/null
 
 test:
 	@mkdir -p $(OUT)
@@ -85,6 +107,12 @@ test:
 	$(OUT)/test_sbcore
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_latency.c -o $(OUT)/test_latency
 	$(OUT)/test_latency
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_direct.c win98/core/direct.c -o $(OUT)/test_direct
+	$(OUT)/test_direct
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_dsmix.c -o $(OUT)/test_dsmix
+	$(OUT)/test_dsmix
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_timerfix.c win98/core/timerfix.c -o $(OUT)/test_timerfix
+	$(OUT)/test_timerfix
 	python3 -I tools/check_version.py
 
 kit: all
@@ -94,6 +122,6 @@ docker:
 	tools/docker-build.sh
 
 clean:
-	rm -rf $(OUT) build/dos/sbtest build/dos/fmtest build/kit build/w98sb-*.zip
+	rm -rf $(OUT) build/dos/sbtest build/dos/fmtest build/dos/ticktest build/kit build/w98sb-*.zip
 
 .PHONY: all dos test kit docker clean

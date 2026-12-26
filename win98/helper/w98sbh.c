@@ -5,9 +5,11 @@
  * program sends to the emulated Sound Blaster (docs/design.md
  * sections 4 and 7).
  *
- *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/P ms] [/M ms] [/V dB] [/IDLE ms]
+ *   W98SBH [/WAV file] [/LOG file] [/NODEV] [/Q ms] [/P ms] [/M ms] [/V dB] [/IDLE ms] [/NODS] [/DL ms] [/DLMAX ms] [/FL ms] [/DSSW]
+ *   W98SBH /RESTART [options]    end the running instance, then start as usual
  *   W98SBH /STOP                 end the running instance
  *   W98SBH /SAVELOG              the running instance writes its log (/LOG) now and plays on
+ *   W98SBH /EXPORT               the status and the log (saved now when an instance runs) to the desktop
  *   W98SBH /ZERO                 reset the VxD's profiling counters
  *   W98SBH /DUMP file            write the profiling counters to a file
  *
@@ -33,15 +35,37 @@
  * waveOut closes after /IDLE ms without anything to play (default 3000,
  * 0 keeps it open), midiOut after ten times as long without MIDI. A card
  * whose driver hangs with Windows then has no stream left to loop.
+ * Where the sound card's driver has DirectSound hardware buffers, the
+ * digital sound does not pass through the helper at all: the helper lends
+ * the VxD such a buffer, and the VxD writes the samples into it (the direct
+ * path, docs/design.md section 11). /NODS keeps the digital sound on
+ * waveOut, /DL sets how far beyond DirectSound's write cursor the VxD writes
+ * (default 5 ms), and /DLMAX how far the VxD may raise that by itself when
+ * a program's sound keeps coming too late (the preset's limit: 20, 40 or
+ * 60 ms; 0 keeps the lead fixed; section 14). On such a card the helper's own mix (FM, and what
+ * digital sound still comes through the ring) also skips waveOut's queue:
+ * it is rendered into a second DirectSound buffer, /FL ms beyond the write
+ * cursor (default 20; section 12). /DSSW takes a software buffer too (for tests: its cursor
+ * leaps, and waveOut stays closed, so FM is not played).
  *
- * CRT-free (kernel32, user32, winmm), no window.
+ * /Q, /P, /DL and /FL come as one of three presets from the registry
+ * (w98sbcfg.h); an option on the command line goes before the preset. The
+ * value Compatible there is /NODS as a setting. The
+ * page in Device Manager (win98/devmgr, docs/design.md section 13) sets the
+ * preset and shows the status the helper writes to the registry for it.
+ *
+ * CRT-free (kernel32, user32, advapi32, winmm), one hidden window.
  */
 #include <windows.h>
 #include <mmsystem.h>
+#include <dsound.h>
 #include "w98sb.h"
 #include "version.h"
+#include "w98sbcfg.h"
 #include "nuked/opl3.h"
 #include "latency.h"
+#include "dsmix.h"
+#include "timerfix.h"
 
 typedef long long s64;
 
@@ -58,7 +82,8 @@ typedef long long s64;
 #define WIN_DRAIN_MS (LAT_WIN_MS * LAT_DRAIN_PPM / 1000000)
 #define POLL_MS     5
 #define OPLQ        4096
-#define OPL_LAT     (W98SB_TICK_HZ / 50)    /* FM events play 20 ms after their time stamp */
+#define OPL_LAT     (W98SB_TICK_HZ / 50)    /* FM events play 20 ms after their time stamp (waveOut) */
+#define OPL_LAT_DS  (W98SB_TICK_HZ / 333)   /* and 3 ms after it when the render cursor follows the VxD's clock (dsmix.h) */
 #define OPL_IDLE    (RATE * 5)      /* frames of silence after which the synthesizer rests */
 #define MIDIQ       8192            /* MIDI bytes waiting for their time, a power of two */
 #define MIDI_LAT    40              /* ms between a MIDI byte's time stamp and its output; /M ms changes it */
@@ -79,6 +104,8 @@ static int g_target = TARGET;
 /* statistics */
 static u32 n_pcm_rec, n_pcm_frames, n_opl, n_midi, n_lapped, n_underrun, n_dropped, n_blocks, n_midi_msgs, n_resync;
 static u32 max_fifo, max_gap_ms, gaps[6], last_pcm_ms;
+static u32 work[8], work_max;           /* how long a round's work took while a stream ran, us */
+static u32 ds_pair_ms = 5, ds_pair_t;   /* /CP: a cursor pair for the VxD at most this often */
 static u32 n_wave_open, n_midi_open;
 static u32 n_midi_late[6], n_midi_clock, n_limited;
 static u32 pcm_lvl[6], pcm_lvl_n, pcm_lvl_max, pcm_drain_frames, pcm_jumps, pcm_jump_frames;
@@ -86,6 +113,50 @@ static u64 pcm_lvl_sum;
 static u32 fm_lag[6], fm_lag_max, fm_drain_ticks, fm_jumps, fm_jump_ticks, n_dry, n_dry_ms;
 static s32 makeup_db = MAKEUP_DB, makeup = 4096;    /* 4.12 fixed point */
 static u32 idle_ms = IDLE_MS;
+static int cfg_preset = W98SB_PRESET_DEFAULT;  /* 1 to 3 (w98sbcfg.h) */
+static u32 cfg_over;                    /* /Q, /P, /DL or /FL on the command line: bits 0 to 3 */
+static const struct w98sb_preset presets[W98SB_PRESETS] = W98SB_PRESET_TABLE;
+static const char *cfg_text(void);
+static const char WHY_SETTING[] = "your choice on the Settings page in Device Manager";
+static int memcmp_n(const char *a, const char *b, int n) { while (n--) if (*a++ != *b++) return 1; return 0; }
+
+/* the direct path (below, before start) */
+#define DS_FRAMES   16384u          /* the DirectSound buffer: 16-bit stereo, 0.34 s at 48 kHz, 4 s at 4 kHz */
+#define DS_LEAD_MS  5               /* the VxD writes this far beyond the write cursor; /DL ms changes it */
+static int ds_on;                   /* the VxD has our buffer */
+static u32 ds_rate, ds_want;        /* the buffer's rate; the rate of digital sound that came through the ring */
+static u32 n_ds_old;                /* records read after the VxD took over: played in the mix, nothing is left out */
+static HANDLE g_dev = INVALID_HANDLE_VALUE;
+static int ds_allow = 1, ds_soft;           /* /NODS, /DSSW */
+static u32 ds_lead_ms = DS_LEAD_MS, ds_lead_max_ms = DS_LEAD_MS;   /* /DL, /DLMAX (the automatic lead's limit) */
+static u32 ds_gaps0, ds_gaps_t, ds_bad;     /* the VxD's gap count at the start of the 10 s that are being watched; such
+                                               periods in a row with the lead at its limit and 50 gaps or more */
+static u32 n_ds_late;
+static const char *ds_why = "no digital sound has come yet";    /* why it goes through waveOut */
+static u32 ds_hr;                           /* the HRESULT that goes with ds_why */
+static LPDIRECTSOUND ds;
+static LPDIRECTSOUNDBUFFER dsb;
+static HWND ds_wnd;
+static int ds_hw, ds_freq, ds_retry_set;    /* a hardware buffer; SetFrequency works on it; ds_retry counts */
+static u32 ds_retry, ds_act, ds_seen;       /* not before this time; when the VxD last wrote; its frame count then */
+static u32 ds_att_ms, ds_slow0;             /* when the VxD got the buffer, and its count of slow pairs then */
+static int ds_lost;                         /* the buffer is lost: its memory may be gone, the VxD must not clear it */
+static int wave_other;                      /* waveOut does not open, and DirectSound is not why */
+static u32 n_ds_open, n_ds_buf, n_ds_attach, n_ds_retune, n_ds_lost, n_ds_gone, n_wave_busy;
+
+/* the mix in DirectSound (below, after the direct path) */
+#define DSM_FRAMES  65536u          /* 1.5 s at 44.1 kHz: a pause of the helper shorter than that plays no old sound */
+#define DSM_LEAD_MS 20              /* the mix is rendered this far beyond the write cursor; /FL ms changes it */
+#define DSM_BACK_MS 10              /* silence starts this far behind the play cursor */
+static LPDIRECTSOUNDBUFFER dsm;
+static struct dsmix dm;
+static int dsm_ok = 1, dsm_hw, dsm_retry_set;
+static u32 dsm_lead_ms = DSM_LEAD_MS, dsm_retry, dsm_last;
+static const char *dsm_why = "nothing has played yet";
+static u32 dsm_hr;
+static u32 n_ds_wiped;
+static u32 n_dsm_start, n_dsm_rounds, n_dsm_gaps, dsm_gap_frames, dsm_gap_max, dsm_unsafe, n_dsm_wipe, n_dsm_lost, n_dsm_far;
+static u32 dsm_tie[5], dsm_gapms[6];
 
 /* ------------------------------------------------------------ PCM */
 static s16 fifo[FIFO][2];
@@ -142,7 +213,7 @@ static void pcm_in(u32 rate, u32 flags, const u8 *p, u32 len)
     if (fifo_n > max_fifo) max_fifo = fifo_n;
 }
 
-static void pcm_reset(void) { fifo_n = 0; playing = 0; pcm_frac = 0; pcm_drain = 0; }
+static void pcm_reset(void) { fifo_n = 0; playing = 0; pcm_frac = 0; pcm_drain = 0; rs_have = 0; rs_pos = 0; }
 
 /* the next frame of digital sound for the mix; 0 when none plays. While
    draining, the FIFO is read 2 % faster (linear interpolation). */
@@ -176,6 +247,8 @@ static u32 opl_cur;                 /* the render cursor's time in ticks */
 static u32 opl_frac;
 static u32 opl_quiet = OPL_IDLE;    /* frames since the last register write */
 
+static u32 opl_lat = OPL_LAT;       /* ticks from a register write's time stamp to its place in the render */
+static int dsm_on;                  /* the mix goes into a DirectSound buffer, and the cursor follows the VxD's clock */
 static u32 opl_newest;              /* the time stamp of the last register write read */
 static int opl_newest_have;
 static int opl_synced;              /* the cursor follows the time stamps (after the first resync) */
@@ -184,7 +257,7 @@ static void opl_in(u32 time, u32 array, u8 reg, u8 val)
 {
     opl_newest = time;
     opl_newest_have = 1;
-    s32 ahead = (s32)(time + OPL_LAT - opl_cur);    /* OPL_LAT: on time; more: the cursor lags */
+    s32 ahead = (s32)(time + opl_lat - opl_cur);    /* opl_lat: on time; more: the cursor lags */
     if (opl_synced && ahead > -(s32)(W98SB_TICK_HZ / 4)) lat_see_min(&fm_win, ahead);  /* far below: render resyncs */
     if (oplq_n >= OPLQ) { oplq_rd = (oplq_rd + 1) & (OPLQ - 1); oplq_n--; }
     oplq[(oplq_rd + oplq_n) & (OPLQ - 1)].time = time;
@@ -206,7 +279,7 @@ static void opl_advance(u32 frames)
 static void opl_skip(u32 ticks)
 {
     opl_cur += ticks;
-    while (oplq_n && (s32)(oplq[oplq_rd].time + OPL_LAT - opl_cur) <= 0) {
+    while (oplq_n && (s32)(oplq[oplq_rd].time + opl_lat - opl_cur) <= 0) {
         OPL3_WriteReg(&chip, oplq[oplq_rd].reg, oplq[oplq_rd].val);
         oplq_rd = (oplq_rd + 1) & (OPLQ - 1);
         oplq_n--;
@@ -220,9 +293,9 @@ static void opl_render(s16 *buf, u32 n)
     u32 pos = 0, until;
     s32 dt;
     while (pos < n && oplq_n) {
-        dt = (s32)(oplq[oplq_rd].time + OPL_LAT - opl_cur);
+        dt = (s32)(oplq[oplq_rd].time + opl_lat - opl_cur);
         if (dt > (s32)(W98SB_TICK_HZ / 4) || dt < -(s32)(W98SB_TICK_HZ / 4)) {  /* the clocks are apart */
-            opl_cur = oplq[oplq_rd].time + OPL_LAT;
+            opl_cur = oplq[oplq_rd].time + opl_lat;
             opl_frac = 0;
             n_resync++;
             opl_synced = 1;
@@ -320,8 +393,12 @@ static void midi_byte(u8 b)
  * (W98SB_TICK_HZ) is related to timeGetTime() by the largest
  * "stamp - time read" seen in the last two windows of 2 s: a byte is
  * never read before it was written, so that bound approaches the true
- * offset from below and follows a slow drift.
+ * offset from below and follows a slow drift. That is the fallback: "now"
+ * is asked of the VxD (W98SB_IOCTL_DS_TIME), whose clock does not run off
+ * when a DOS program makes Windows' gain or lose time (docs/design.md
+ * section 15).
  */
+static BOOL ds_ioctl(u32 code, void *in, u32 in_n, void *out, u32 out_n);
 static struct { u32 time; u8 b; } mq[MIDIQ];
 static u32 mq_rd, mq_n;
 static u32 midi_lat_ms = MIDI_LAT;
@@ -366,7 +443,7 @@ static u32 midi_pump(u32 now_ms)
     u32 now, lat = ms_ticks(midi_lat_ms), late;
     s32 d;
     if (!mq_n) return POLL_MS;
-    now = clk_off + ms_ticks(now_ms);
+    if (!ds_ioctl(W98SB_IOCTL_DS_TIME, NULL, 0, &now, 4)) now = clk_off + ms_ticks(now_ms);
     while (mq_n) {
         d = (s32)(now - (mq[mq_rd].time + lat));
         if (d < 0) {
@@ -408,7 +485,16 @@ static void consume(u32 now_ms)
         rd += 8 + ((h.len + 3u) & ~3u);
         switch (h.type) {
         case W98SB_REC_PCM:
-            if (h.len > 4) { n_pcm_rec++; pcm_in(*(u32 *)pay, h.flags, pay + 4, h.len - 4u); }
+            if (h.len <= 4) break;
+            n_pcm_rec++;
+            pcm_in(*(u32 *)pay, h.flags, pay + 4, h.len - 4u);
+            /* Written before the VxD took the sound over, read after: the VxD never played it, so
+               it plays here, at once and to its end. It comes later than the VxD's sound, over
+               what follows it, but nothing of the game's sound is left out. */
+            if (ds_on && shm->direct.state == W98SB_DS_ON && shm->direct.rate == *(u32 *)pay) {
+                n_ds_old++;
+                if (fifo_n) playing = 1;
+            } else ds_want = *(u32 *)pay;
             break;
         case W98SB_REC_STOP:
             if (fifo_n) playing = 1;            /* play out what is there */
@@ -462,7 +548,7 @@ static void lat_dry(u32 ms, u32 refill)
     fm_win.have = 0;
     if (playing || fifo_n >= pcm_target) lat_see_min(&pcm_win, (s32)fifo_n - (s32)refill);
     if (opl_newest_have && opl_synced) {
-        ahead = (s32)(opl_newest + OPL_LAT - opl_cur) - (s32)((u64)refill * W98SB_TICK_HZ / RATE);
+        ahead = (s32)(opl_newest + opl_lat - opl_cur) - (s32)((u64)refill * W98SB_TICK_HZ / RATE);
         if (ahead > -(s32)(W98SB_TICK_HZ / 4)) lat_see_min(&fm_win, ahead);
     }
     lat_window();
@@ -494,6 +580,7 @@ static void lat_window(void)
         pcm_drain = 0;
         break;
     }
+    if (dsm_on) { fm_win.have = 0; return; }    /* there the cursor is tied to the VxD's clock every round (dsm_round) */
     if (fm_win.have) {
         ms = fm_win.v > (s32)OPL_LAT ? (u32)((u64)(u32)(fm_win.v - (s32)OPL_LAT) * 1000 / W98SB_TICK_HZ) : 0;
         fm_lag[hist6(ms)]++;
@@ -571,6 +658,65 @@ static void fput(HANDLE f, const char *fmt, ...)
     WriteFile(f, b, lstrlenA(b), &w, NULL);
 }
 
+static void direct_log(HANDLE f);
+
+/* ------------------------------------------------------------ Windows' time of day
+ * The timer fix makes VTD's clock gain or lose, by an amount the VxD knows
+ * to the tick (docs/design.md section 15, "The timer fix"). The millisecond
+ * clocks are put right in the VxD. The time of day is counted by VTD itself,
+ * so the helper takes the same sum out of it, in whole seconds
+ * (tfx_tod_step). What it has done is kept in the shared memory: a helper
+ * started anew goes on from there. Nothing else moves the time of day. */
+static s32 time_done;           /* ms taken out so far */
+static u32 n_time, time_t0, time_have;
+
+static void clock_right(u32 now)
+{
+    SYSTEMTIME st;
+    FILETIME ft;
+    ULARGE_INTEGER u;
+    s32 d;
+    if (shm_bytes < sizeof *shm || shm->clk.magic != W98SB_CLK_MAGIC || now - time_t0 < 1000u) return;
+    time_t0 = now;
+    if (!time_have) { time_done = shm->clk.time_done_ms; time_have = 1; }
+    d = tfx_tod_step(shm->clk.fix_ms, time_done);
+    if (!d) return;
+    GetSystemTime(&st);
+    if (!SystemTimeToFileTime(&st, &ft)) return;
+    u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
+    if (d > 0) u.QuadPart -= (ULONGLONG)(u32)d * 10000u; else u.QuadPart += (ULONGLONG)(u32)-d * 10000u;
+    ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
+    if (!FileTimeToSystemTime(&ft, &st) || !SetSystemTime(&st)) return;
+    time_done += d;
+    shm->clk.time_done_ms = time_done;
+    n_time++;
+}
+
+/* The timer fix's switch (the Settings page's check box): passed on to the VxD,
+ * which acts on it where its hooks are installed. */
+static int timer_want = 1;
+static BOOL ds_ioctl(u32 code, void *in, u32 in_n, void *out, u32 out_n);
+
+static void timer_switch(void)
+{
+    u32 on = (u32)timer_want;
+    ds_ioctl(W98SB_IOCTL_TIMERFIX, &on, 4, NULL, 0);
+}
+
+/* for the page: why the fix is not as the switch says, empty when it is */
+static const char *timer_text(void)
+{
+    u32 fix;
+    if (!shm || shm_bytes < sizeof *shm || shm->clk.magic != W98SB_CLK_MAGIC) return "";
+    fix = shm->clk.fix;
+    if (fix & 1) return "";
+    switch (fix >> 8) {
+    case W98SB_FIX_WHY_OFF:     return timer_want ? "(after a restart of Windows)" : "";
+    case W98SB_FIX_WHY_VERSION: return "(not on this Windows version)";
+    default:                    return "(could not be installed)";
+    }
+}
+
 static void save_log(const char *dev)
 {
     HANDLE f;
@@ -589,18 +735,40 @@ static void save_log(const char *dev)
             const struct w98sb_diag *d = &shm->diag;
             fput(f, "vxd: interrupts (ms <=1, <=3, <=6, <=12, <=24, <=48, more): block end to acknowledgement %lu %lu %lu %lu %lu %lu %lu; "
                  "request to delivery %lu %lu %lu %lu %lu %lu %lu; delivery to the handler's IRET %lu %lu %lu %lu %lu %lu %lu; "
-                 "block ends before the last was acknowledged %lu, requests while the handler ran %lu; "
+                 "block ends before the last was acknowledged %lu; "
                  "acknowledged with nothing pending %lu\r\n",
                  d->ack_ms[0], d->ack_ms[1], d->ack_ms[2], d->ack_ms[3], d->ack_ms[4], d->ack_ms[5], d->ack_ms[6],
                  d->dlv_ms[0], d->dlv_ms[1], d->dlv_ms[2], d->dlv_ms[3], d->dlv_ms[4], d->dlv_ms[5], d->dlv_ms[6],
                  d->isr_ms[0], d->isr_ms[1], d->isr_ms[2], d->isr_ms[3], d->isr_ms[4], d->isr_ms[5], d->isr_ms[6],
-                 d->late, d->coalesced, d->ack_idle);
-            fput(f, "vxd: mode 2 delivered while masked %lu, while a higher IRQ was in service %lu, while a lower one was %lu, "
-                 "in V86 mode %lu (with a protected-mode program %lu); held back until the program was in protected mode "
-                 "again %lu, for (ms as above) %lu %lu %lu %lu %lu %lu %lu, still in V86 mode when the wait ended %lu\r\n",
-                 d->masked, d->higher, d->lower, d->v86, d->v86_pm, d->deferred,
-                 d->def_ms[0], d->def_ms[1], d->def_ms[2], d->def_ms[3], d->def_ms[4], d->def_ms[5], d->def_ms[6],
-                 d->pm_miss);
+                 d->late, d->ack_idle);
+            fput(f, "vxd: interrupt requests held until the handler's IRET %lu, made again by the 20 ms watchdog %lu, handler "
+                 "started again before its IRET %lu, IRETs not seen within 100 ms %lu\r\n", shm->irq_held, shm->irq_again,
+                 shm->irq_nested, shm->irq_iret_to);
+            fput(f, "vxd: handler started while IRQ 0 was in service %lu; the card stood still %lu times, %lu ms in all (no "
+                 "time-out and no port access for longer than it makes up for: half a lap of the DMA buffer); longest time "
+                 "with another VM running during a transfer %lu ms\r\n", shm->irq_in_irq0, shm->card_held,
+                 shm->card_held_ms, shm->other_vm_ms);
+            if (shm->clk.magic == W98SB_CLK_MAGIC) {
+                const struct w98sb_clock *c = &shm->clk;
+                if (c->mode) fput(f, "clock: the CPU's time stamp counter at %lu kHz (measured in %lu windows of 250 ms)", c->khz, c->windows);
+                else fput(f, "clock: VTD_Get_Real_Time");
+                fput(f, "; in %lu s of sound VTD_Get_Real_Time fell %lu ms behind it and got %lu ms ahead; steps back not taken "
+                     "%lu\r\n", c->run_ms / 1000u, c->vtd_lost_ms, c->vtd_ahead_ms, c->back);
+                fput(f, "clock: time-outs while a transfer ran, the time between two: <=1.5 ms %lu, <=2 %lu, <=3 %lu, <=5 %lu, "
+                     "<=10 %lu, <=20 %lu, <=50 %lu, more %lu; longest %lu us\r\n", c->tick_hist[0], c->tick_hist[1], c->tick_hist[2],
+                     c->tick_hist[3], c->tick_hist[4], c->tick_hist[5], c->tick_hist[6], c->tick_hist[7],
+                     (u32)((u64)c->tick_max * 1000000u / W98SB_TICK_HZ));
+                fput(f, "timer: the timer fix is %s%s; control words for the timer seen %lu, the timer chip started anew %lu times "
+                     "(%lu after waiting for a period's end, %lu not: that end did not come), counts without a control word "
+                     "left alone %lu\r\n", !(c->fix & 1) ? "not installed" : (c->fix & 2) ? "on" : "installed and switched off",
+                     !(c->fix & 1) ? ((c->fix >> 8) == W98SB_FIX_WHY_OFF ? " (switched off when Windows started)" :
+                     (c->fix >> 8) == W98SB_FIX_WHY_VERSION ? " (not this Windows version's timer device)" : " (a hook failed)") : "",
+                     c->fix_cw, c->fix_starts, c->fix_waited, c->fix_missed, c->fix_alone);
+                fput(f, "timer: by that Windows' timer device is %ld ms %s; %ld ms kept from the millisecond clocks (negative: "
+                     "added); the time of day set right %lu times by this helper, by %ld ms in all since Windows started\r\n",
+                     c->fix_ms < 0 ? -c->fix_ms : c->fix_ms, c->fix_ms < 0 ? "behind" : "ahead", c->fix_sys_ms, n_time,
+                     c->time_done_ms);
+            }
         }
         fput(f, "helper: pcm records %lu frames %lu, opl writes %lu (resyncs %lu), midi bytes %lu messages %lu, "
              "blocks %lu, lapped %lu, underruns %lu, dropped frames %lu, fifo max %lu\r\n",
@@ -621,10 +789,30 @@ static void save_log(const char *dev)
              (u32)((u64)fm_jump_ticks * 1000 / W98SB_TICK_HZ));
         fput(f, "helper: loop gaps while a stream runs: <=10 ms %lu, <=20 %lu, <=40 %lu, <=80 %lu, <=160 %lu, more %lu; "
              "longest %lu ms\r\n", gaps[0], gaps[1], gaps[2], gaps[3], gaps[4], gaps[5], max_gap_ms);
+        fput(f, "helper: a round's work while a stream runs took: <=0.1 ms %lu, <=0.2 %lu, <=0.5 %lu, <=1 %lu, <=2 %lu, <=5 %lu, "
+             "<=10 %lu, more %lu; longest %lu us; cursor pairs every %lu ms (/CP)\r\n", work[0], work[1], work[2], work[3],
+             work[4], work[5], work[6], work[7], work_max, ds_pair_ms);
+        if (shm && shm_bytes >= sizeof *shm && shm->trace.magic == W98SB_TRACE_MAGIC) {
+            const struct w98sb_trace *t = &shm->trace;
+            fput(f, "program: its port accesses while a transfer ran, the time between two: <=1.5 ms %lu, <=2 %lu, <=3 %lu, <=5 %lu, "
+                 "<=10 %lu, <=20 %lu, <=50 %lu, more %lu; longest %lu us\r\n", t->io_hist[0], t->io_hist[1], t->io_hist[2],
+                 t->io_hist[3], t->io_hist[4], t->io_hist[5], t->io_hist[6], t->io_hist[7],
+                 (u32)((u64)t->io_max * 1000000u / W98SB_TICK_HZ));
+            fput(f, "program: the driver's time in one of them: <=10 us %lu, <=20 %lu, <=50 %lu, <=100 %lu, <=200 %lu, <=500 %lu, "
+                 "<=1000 %lu, more %lu; longest %lu us; in a time-out: %lu %lu %lu %lu %lu %lu %lu %lu; longest %lu us\r\n",
+                 t->trap_hist[0], t->trap_hist[1], t->trap_hist[2], t->trap_hist[3], t->trap_hist[4], t->trap_hist[5],
+                 t->trap_hist[6], t->trap_hist[7], t->trap_max, t->tick_hist[0], t->tick_hist[1], t->tick_hist[2],
+                 t->tick_hist[3], t->tick_hist[4], t->tick_hist[5], t->tick_hist[6], t->tick_hist[7], t->tick_max);
+        }
         fput(f, "helper: midi %lu ms after the time stamp; bytes sent late by <=1 ms %lu, <=5 %lu, <=10 %lu, "
              "<=20 %lu, <=40 %lu, more %lu; clock mismatches %lu\r\n", midi_lat_ms, n_midi_late[0], n_midi_late[1],
              n_midi_late[2], n_midi_late[3], n_midi_late[4], n_midi_late[5], n_midi_clock);
         fput(f, "helper: make-up gain %ld dB, limited samples %lu\r\n", makeup_db, n_limited);
+        fput(f, "helper: delays: %s; waveOut: /Q %lu ms, /P %lu ms; DirectSound: /DL %lu ms, /FL %lu ms\r\n", cfg_text(),
+             (u32)g_target * 10, pcm_target * 1000u / RATE, ds_lead_ms, dsm_lead_ms);
+        fput(f, "helper: the driver may raise /DL by itself up to %lu ms (/DLMAX)\r\n",
+             ds_lead_max_ms > ds_lead_ms ? ds_lead_max_ms : ds_lead_ms);
+        direct_log(f);
         fput(f, "helper: devices close when idle after %lu ms (MIDI %lu ms); waveOut opened %lu times, midiOut %lu times\r\n",
              idle_ms, idle_ms * 10, n_wave_open, n_midi_open);
         fput(f, "mixer: master %02lx %02lx voice %02lx %02lx fm %02lx %02lx\r\n", (u32)shm->mixer[0x30],
@@ -636,6 +824,68 @@ static void save_log(const char *dev)
         for (i = start; i < n; i++) WriteFile(f, &shm->log[i % W98SB_LOG_BYTES], 1, &w, NULL);
     }
     CloseHandle(f);
+}
+
+/* the direct path's lines: which way the digital sound goes and why, then the VxD's counters */
+static void direct_log(HANDLE f)
+{
+    static const char *const why[] = { "never", "the helper said so", "no cursor pair for 3 s", "the helper's handle was closed",
+                                       "Windows ended" };
+    const struct w98sb_direct *d = &shm->direct;
+    u32 r = d->rate ? d->rate : 1, i, n = 0;
+    if (ds_on && d->state != W98SB_DS_ON)
+        fput(f, "helper: digital sound goes through waveOut: the VxD has a DirectSound buffer and no usable cursor pair yet\r\n");
+    else if (ds_on)
+        fput(f, "helper: digital sound goes straight into a DirectSound %s buffer, written by the VxD (%lu Hz, %lu ms "
+             "beyond the write cursor)\r\n", ds_hw ? "hardware" : "software", ds_rate, ds_lead_ms);
+    else
+        fput(f, "helper: digital sound goes through waveOut: %s (%08lX)\r\n", ds_why, ds_hr);
+    fput(f, "helper: DirectSound opened %lu times, buffers made %lu, lent to the VxD %lu times, another rate set %lu times, "
+         "buffer lost %lu times, given back by the VxD %lu times, records played through the helper's mix after the VxD "
+         "took over %lu, waveOut busy while DirectSound was open %lu times, buffers given back cleared %lu\r\n",
+         n_ds_open, n_ds_buf, n_ds_attach, n_ds_retune, n_ds_lost, n_ds_gone, n_ds_old, n_wave_busy, n_ds_wiped);
+    if (dsm_on)
+        fput(f, "helper: FM and the helper's mix go through a DirectSound %s buffer (%lu ms beyond the write cursor, "
+             "register writes %lu ms after their time stamps)\r\n", dsm_hw ? "hardware" : "software", dsm_lead_ms,
+             (u32)((u64)OPL_LAT_DS * 1000 / W98SB_TICK_HZ));
+    else if (dsm && ds_allow)
+        fput(f, "helper: FM and the helper's mix go through a DirectSound %s buffer, which rests while nothing plays\r\n",
+             dsm_hw ? "hardware" : "software");
+    else
+        fput(f, "helper: FM and the helper's mix go through waveOut: %s (%08lX)\r\n", ds_allow ? dsm_why : ds_why,
+             ds_allow ? dsm_hr : ds_hr);
+    fput(f, "helper: the mix in DirectSound: started %lu times, rounds %lu (after <=10 ms %lu, <=20 %lu, <=40 %lu, <=80 %lu, "
+         "<=160 %lu, more %lu), gaps %lu (%lu ms in all, the longest %lu ms), frames written between the play and the "
+         "write cursor %lu, buffer cleared %lu times, lost %lu times; the FM cursor against the VxD's clock: within 1 ms "
+         "%lu, <=3 %lu, <=10 %lu, <=100 %lu, more %lu, set anew %lu times\r\n",
+         n_dsm_start, n_dsm_rounds, dsm_gapms[0], dsm_gapms[1], dsm_gapms[2], dsm_gapms[3], dsm_gapms[4], dsm_gapms[5],
+         n_dsm_gaps, dsm_gap_frames * 10u / (RATE / 100u), dsm_gap_max, dsm_unsafe, n_dsm_wipe, n_dsm_lost,
+         dsm_tie[0], dsm_tie[1], dsm_tie[2], dsm_tie[3], dsm_tie[4], n_dsm_far);
+    if (!d->attaches) return;
+    fput(f, "direct: %s (last stopped: %s), buffers taken %lu, %lu Hz, %lu frames beyond a write cursor %lu frames ahead of "
+         "the play cursor (%lu ms in all); frames taken %lu, chunks sent to the ring because of their rate %lu\r\n",
+         d->state == W98SB_DS_ON ? "writing" : d->state == W98SB_DS_WAIT ? "waiting for a cursor pair" : "off",
+         d->why < 5 ? why[d->why] : "?", d->attaches, d->rate, d->lead, d->dist, (d->lead + d->dist) * 1000u / r,
+         d->frames, d->ring_chunks);
+    fput(f, "direct: gaps %lu (sound that came after the play cursor had passed: %lu frames, the longest %lu ms), frames "
+         "written between the play and the write cursor %lu, streams started %lu, started anew because the lead was off "
+         "%lu, drift: frames left out %lu, repeated %lu; limited samples %lu\r\n", d->gaps, d->lost,
+         d->gap_max * 1000u / r, d->unsafe, d->starts, d->resyncs, d->drops, d->dups, d->limited);
+    if (shm_bytes >= sizeof *shm)
+        fput(f, "direct: the lead grew by itself %lu times and came down a step %lu times: now %lu ms, the highest %lu ms, the "
+             "limit %lu ms; handed back to waveOut because sound still came too late %lu times\r\n", d->lead_ups, d->lead_downs,
+             d->lead * 1000u / r, d->lead_top * 1000u / r, d->lead_limit * 1000u / r, n_ds_late);
+    fput(f, "direct: lead after a time-out's poll: %ld to %ld frames, %lu on average (wanted %lu)\r\n", d->ahead_min,
+         d->ahead_max, d->ahead_n ? d->ahead_sum / d->ahead_n : 0, d->lead);
+    for (i = 0; i < W98SB_DS_BUCKETS; i++) n += d->tick_hist[i];
+    fput(f, "direct: %lu time-outs while a stream ran, the time between two: <=1.5 ms %lu, <=2 %lu, <=3 %lu, <=5 %lu, "
+         "<=10 %lu, <=20 %lu, <=50 %lu, more %lu; longest %lu us\r\n", n, d->tick_hist[0], d->tick_hist[1], d->tick_hist[2],
+         d->tick_hist[3], d->tick_hist[4], d->tick_hist[5], d->tick_hist[6], d->tick_hist[7],
+         (u32)((u64)d->tick_max * 1000000u / W98SB_TICK_HZ));
+    fput(f, "direct: cursor pairs %lu, left out as slow %lu, longest time without one %lu ms; reported minus extrapolated "
+         "play cursor: %lu frames on average, more than 5 ms away %lu times, cursor set anew %lu times\r\n", d->pairs,
+         d->pairs_slow, (u32)((u64)d->pair_gap_max * 1000u / W98SB_TICK_HZ), d->pairs ? d->err_sum / d->pairs : 0,
+         d->err_big, d->err_far);
 }
 
 /* ------------------------------------------------------------ profiling (/ZERO, /DUMP) */
@@ -780,12 +1030,601 @@ static void wave_close(void)
     hwo = NULL;
 }
 
+/* ------------------------------------------------------------ the direct path
+ * Digital sound without the helper in its way (docs/design.md section 11):
+ * a looping DirectSound hardware buffer with global focus, 16-bit stereo at
+ * the DOS program's sample rate, lent to the VxD, which writes it from ring
+ * 0. The helper only says where the play cursor is, every round. It starts
+ * when digital sound arrives through the ring, and whenever something is
+ * missing the sound simply keeps arriving there and plays through waveOut. */
+
+static BOOL ds_ioctl(u32 code, void *in, u32 in_n, void *out, u32 out_n)
+{
+    DWORD n;
+    return DeviceIoControl(g_dev, code, in, in_n, out, out_n, &n, NULL);
+}
+
+/* A buffer goes back to DirectSound stopped and full of silence: no sound of
+ * ours, and no magic word, stays in memory that Windows hands to the next
+ * program. The VxD has let go of it before (every caller detaches first).
+ * A lost buffer does not lock, and is released as it is. */
+static void ds_free(LPDIRECTSOUNDBUFFER *b, u32 bytes)
+{
+    void *p1 = NULL, *p2 = NULL;
+    DWORD n1 = 0, n2 = 0;
+    if (!*b) return;
+    IDirectSoundBuffer_Stop(*b);
+    if (SUCCEEDED(IDirectSoundBuffer_Lock(*b, 0, bytes, &p1, &n1, &p2, &n2, 0))) {
+        if (p1) memset(p1, 0, n1);
+        if (p2) memset(p2, 0, n2);
+        IDirectSoundBuffer_Unlock(*b, p1, n1, p2, n2);
+        n_ds_wiped++;
+    }
+    IDirectSoundBuffer_Release(*b);
+    *b = NULL;
+}
+
+static void ds_close(void)
+{
+    u32 hands_off = (u32)ds_lost;
+    if (ds_on) ds_ioctl(W98SB_IOCTL_DS_DETACH, &hands_off, 4, NULL, 0);     /* before the memory goes */
+    ds_on = 0;
+    ds_lost = 0;
+    ds_free(&dsb, DS_FRAMES * 4);
+    ds_free(&dsm, DSM_FRAMES * 4);
+    dsm_on = 0;
+    opl_lat = OPL_LAT;
+    if (ds) { IDirectSound_Release(ds); ds = NULL; }
+    if (ds_wnd) { DestroyWindow(ds_wnd); ds_wnd = NULL; }
+}
+
+/* the direct path does not work: for good, or to be tried again in 5 s */
+static int ds_off(const char *why, HRESULT hr, int for_good)
+{
+    u32 hands_off = (u32)ds_lost;
+    if (for_good || !dsm) ds_close();
+    else {                              /* only this buffer: the mix plays on in its own */
+        if (ds_on) ds_ioctl(W98SB_IOCTL_DS_DETACH, &hands_off, 4, NULL, 0);
+        ds_on = 0;
+        ds_lost = 0;
+        ds_free(&dsb, DS_FRAMES * 4);
+    }
+    ds_why = why;
+    ds_hr = (u32)hr;
+    if (for_good) ds_allow = 0;
+    else { ds_retry = timeGetTime() + 5000; ds_retry_set = 1; }
+    return 0;
+}
+
+static int ds_open(void)
+{
+    typedef HRESULT (WINAPI *create_fn)(LPCGUID, LPDIRECTSOUND *, LPUNKNOWN);
+    static HMODULE dll;
+    create_fn create;
+    WNDCLASSA wc;
+    DSCAPS c;
+    HRESULT hr;
+    if (!dll) dll = LoadLibraryA("DSOUND.DLL");
+    create = dll ? (create_fn)(void *)GetProcAddress(dll, "DirectSoundCreate") : NULL;
+    if (!create) return ds_off("no DSOUND.DLL (DirectX is not installed)", 0, 1);
+    hr = create(NULL, &ds, NULL);
+    if (FAILED(hr)) { ds = NULL; return ds_off("DirectSoundCreate failed", hr, 1); }
+    /* DirectSound wants a window. A hidden one will do, with global focus on the buffer. */
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = DefWindowProcA;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = "W98SBH";
+    RegisterClassA(&wc);
+    ds_wnd = CreateWindowExA(0, "W98SBH", "W98SBH", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, wc.hInstance, NULL);
+    hr = IDirectSound_SetCooperativeLevel(ds, ds_wnd, DSSCL_PRIORITY);
+    if (FAILED(hr)) return ds_off("DirectSound's SetCooperativeLevel failed", hr, 1);
+    memset(&c, 0, sizeof c);
+    c.dwSize = sizeof c;
+    hr = IDirectSound_GetCaps(ds, &c);
+    if (!ds_soft && (FAILED(hr) || (c.dwFlags & DSCAPS_EMULDRIVER) || !c.dwMaxHwMixingStreamingBuffers))
+        return ds_off("the sound card's driver has no DirectSound hardware buffers", hr, 1);
+    n_ds_open++;
+    return 1;
+}
+
+static void ds_round(u32 now);
+
+/* Digital sound at this rate came through the ring: lend the VxD a buffer
+ * for it. Another rate than before is a SetFrequency (the card resamples),
+ * or a new buffer where the driver cannot do that. */
+static void ds_attach(u32 rate, u32 now)
+{
+    static const char *const err[] = { "", "the driver refuses the buffer's address", "the driver refuses the buffer's format",
+        "the driver does not see the buffer at Lock's address", "the buffer's pages cannot be locked" };
+    struct w98sb_ds_attach a;
+    DSBUFFERDESC1 d;                    /* the first version of the structure: every DirectX takes it */
+    DSBCAPS bc;
+    WAVEFORMATEX f;
+    void *p1 = NULL, *p2 = NULL;
+    DWORD n1 = 0, n2 = 0;
+    u32 res = 0, *w;
+    HRESULT hr;
+    if (rate < 4000 || rate > DS_FRAMES * 4) return;    /* the VxD wants a buffer of 250 ms or more */
+    if (!ds && !ds_open()) return;
+    if (ds_on && shm->direct.state == W98SB_DS_OFF) n_ds_gone++;    /* it let go by itself, and the sound came back here */
+    if (ds_on) ds_ioctl(W98SB_IOCTL_DS_DETACH, NULL, 0, NULL, 0);
+    ds_on = 0;
+    if (dsb) {
+        IDirectSoundBuffer_Stop(dsb);
+        if (rate != ds_rate) {
+            if (ds_freq && SUCCEEDED(IDirectSoundBuffer_SetFrequency(dsb, rate))) n_ds_retune++;
+            else ds_free(&dsb, DS_FRAMES * 4);
+        }
+    }
+    if (!dsb) {
+        memset(&f, 0, sizeof f);
+        f.wFormatTag = WAVE_FORMAT_PCM; f.nChannels = 2; f.nSamplesPerSec = rate;
+        f.wBitsPerSample = 16; f.nBlockAlign = 4; f.nAvgBytesPerSec = rate * 4;
+        memset(&d, 0, sizeof d);
+        d.dwSize = sizeof d;
+        d.dwBufferBytes = DS_FRAMES * 4;
+        d.lpwfxFormat = &f;
+        d.dwFlags = DSBCAPS_GLOBALFOCUS | DSBCAPS_CTRLFREQUENCY | (ds_soft ? 0 : DSBCAPS_LOCHARDWARE);
+        ds_freq = 1;
+        hr = IDirectSound_CreateSoundBuffer(ds, (LPCDSBUFFERDESC)&d, &dsb, NULL);
+        if (FAILED(hr)) {               /* without the frequency control: another rate then takes a new buffer */
+            d.dwFlags &= ~(DWORD)DSBCAPS_CTRLFREQUENCY;
+            ds_freq = 0;
+            hr = IDirectSound_CreateSoundBuffer(ds, (LPCDSBUFFERDESC)&d, &dsb, NULL);
+        }
+        if (FAILED(hr)) { dsb = NULL; ds_off("DirectSound gives no hardware buffer with global focus", hr, 1); return; }
+        memset(&bc, 0, sizeof bc);
+        bc.dwSize = sizeof bc;
+        IDirectSoundBuffer_GetCaps(dsb, &bc);
+        ds_hw = (bc.dwFlags & DSBCAPS_LOCHARDWARE) != 0;
+        if (!ds_hw && !ds_soft) { ds_off("DirectSound gave a software buffer", 0, 1); return; }
+        n_ds_buf++;
+    }
+    ds_rate = rate;
+    /* The VxD starts only when it reads these words at both ends of the range Lock names. */
+    hr = IDirectSoundBuffer_Lock(dsb, 0, DS_FRAMES * 4, &p1, &n1, &p2, &n2, 0);
+    if (FAILED(hr)) { ds_off("Lock on the DirectSound buffer failed", hr, 1); return; }
+    if (n1 == DS_FRAMES * 4) {
+        w = (u32 *)p1;
+        w[0] = W98SB_DS_MAGIC0; w[1] = W98SB_DS_MAGIC1;
+        w[DS_FRAMES - 2] = W98SB_DS_MAGIC0; w[DS_FRAMES - 1] = W98SB_DS_MAGIC1;
+    }
+    IDirectSoundBuffer_Unlock(dsb, p1, n1, p2, n2);
+    if (n1 != DS_FRAMES * 4) { ds_off("Lock gave the DirectSound buffer in two pieces", 0, 1); return; }
+    a.addr = (u32)p1; a.bytes = DS_FRAMES * 4; a.rate = rate; a.lead_ms = ds_lead_ms; a.gain = (u32)makeup;
+    a.lead_max_ms = ds_lead_max_ms;
+    if (!ds_ioctl(W98SB_IOCTL_DS_ATTACH, &a, sizeof a, &res, sizeof res)) { ds_off("W98SB.VXD does not take a buffer", 0, 1); return; }
+    if (res) { ds_off(res < 5 ? err[res] : "the driver refuses the buffer", 0, 1); return; }
+    ds_on = 1;                          /* from here on the VxD's: detach before anything happens to the buffer */
+    hr = IDirectSoundBuffer_Play(dsb, 0, 0, DSBPLAY_LOOPING);
+    if (FAILED(hr)) { ds_off("Play on the DirectSound buffer failed", hr, 0); return; }
+    n_ds_attach++;
+    ds_act = ds_att_ms = ds_gaps_t = now;
+    ds_bad = 0;
+    ds_gaps0 = shm->direct.gaps;
+    ds_seen = shm->direct.frames;
+    ds_slow0 = shm->direct.pairs_slow;
+    /* What came through the ring until now waits in the FIFO. The VxD plays only what comes
+       from here on, so that plays out through waveOut: the start of a sound is not lost. */
+    if (fifo_n) playing = 1;
+    rs_have = 0; rs_pos = 0;
+    ds_round(now);                      /* the first pair starts the writing */
+}
+
+/* every round while the VxD writes: where the play cursor is, by the VxD's clock */
+static void ds_round(u32 now)
+{
+    struct w98sb_ds_pair pr;
+    DWORD play = 0, write = 0;
+    HRESULT hr;
+    if (shm->direct.state == W98SB_DS_OFF) {    /* it let go by itself (no pair for 3 s): the next sound asks again */
+        ds_on = 0;
+        IDirectSoundBuffer_Stop(dsb);
+        n_ds_gone++;
+        ds_why = "the driver gave the buffer back, the helper was held off too long";
+        return;
+    }
+    if (now - ds_pair_t < ds_pair_ms && shm->direct.pairs) return;     /* the VxD extrapolates between two pairs */
+    ds_pair_t = now;
+    if (!ds_ioctl(W98SB_IOCTL_DS_TIME, NULL, 0, &pr.time, 4)) return;
+    hr = IDirectSoundBuffer_GetCurrentPosition(dsb, &play, &write);
+    if (hr == DSERR_BUFFERLOST) { n_ds_lost++; ds_lost = 1; ds_off("the DirectSound buffer was lost", hr, 0); return; }
+    if (FAILED(hr)) return;
+    pr.play = play; pr.write = write;
+    ds_ioctl(W98SB_IOCTL_DS_PAIR, &pr, sizeof pr, NULL, 0);
+    if (shm->direct.frames != ds_seen) { ds_seen = shm->direct.frames; ds_act = now; }
+    /* The last resort: the automatic lead is at its limit and sound still comes too late, 50 gaps or
+       more in each of three periods of 10 s in a row. This program's sound is better off in the
+       helper's queue. DirectSound is tried again a minute later. */
+    if (now - ds_gaps_t >= 10000u) {
+        if (shm_bytes >= sizeof *shm && shm->direct.lead_limit > shm->direct.rate * ds_lead_ms / 1000u &&
+            shm->direct.lead >= shm->direct.lead_limit && shm->direct.gaps - ds_gaps0 >= 50u) ds_bad++;
+        else ds_bad = 0;
+        if (ds_bad >= 3) {
+            ds_bad = 0;
+            n_ds_late++;
+            ds_off("sound arrived too late for DirectSound, also with the longest lead", 0, 0);
+            ds_retry = now + 60000u;
+            return;
+        }
+        ds_gaps0 = shm->direct.gaps;
+        ds_gaps_t = now;
+    }
+}
+
+/* ------------------------------------------------------------ the mix in DirectSound
+ * With DirectSound open anyway, the helper's own mix does not need
+ * waveOut's queue either (docs/design.md section 12): a second looping
+ * buffer, 44.1 kHz 16-bit stereo, which this thread fills every round up to
+ * /FL ms beyond the write cursor (dsmix.h). The FM render cursor is tied to
+ * the VxD's clock in the same round, so a register write needs only
+ * OPL_LAT_DS of reserve. A round that comes later than the lead is a gap. */
+static int dsm_fail(const char *why, HRESULT hr, int for_good)
+{
+    ds_free(&dsm, DSM_FRAMES * 4);
+    dsm_on = 0;
+    opl_lat = OPL_LAT;
+    dsm_why = why;
+    dsm_hr = (u32)hr;
+    if (for_good) dsm_ok = 0;
+    else { dsm_retry = timeGetTime() + 5000; dsm_retry_set = 1; }
+    return 0;
+}
+
+static int dsm_wipe(void)
+{
+    void *p1 = NULL, *p2 = NULL;
+    DWORD n1 = 0, n2 = 0;
+    HRESULT hr = IDirectSoundBuffer_Lock(dsm, 0, DSM_FRAMES * 4, &p1, &n1, &p2, &n2, 0);
+    if (FAILED(hr)) return 0;
+    if (p1) memset(p1, 0, n1);
+    if (p2) memset(p2, 0, n2);
+    IDirectSoundBuffer_Unlock(dsm, p1, n1, p2, n2);
+    return 1;
+}
+
+/* 1: the mix plays through DirectSound from now on */
+static int dsm_start(u32 now)
+{
+    DSBUFFERDESC1 d;
+    DSBCAPS bc;
+    WAVEFORMATEX f;
+    HRESULT hr;
+    if (!ds_allow || !dsm_ok || (dsm_retry_set && (s32)(now - dsm_retry) < 0)) return 0;
+    if (!ds && !ds_open()) return 0;
+    if (!dsm) {
+        memset(&f, 0, sizeof f);
+        f.wFormatTag = WAVE_FORMAT_PCM; f.nChannels = 2; f.nSamplesPerSec = RATE;
+        f.wBitsPerSample = 16; f.nBlockAlign = 4; f.nAvgBytesPerSec = RATE * 4;
+        memset(&d, 0, sizeof d);
+        d.dwSize = sizeof d;
+        d.dwBufferBytes = DSM_FRAMES * 4;
+        d.lpwfxFormat = &f;
+        d.dwFlags = DSBCAPS_GLOBALFOCUS | (ds_soft ? 0 : DSBCAPS_LOCHARDWARE);
+        hr = IDirectSound_CreateSoundBuffer(ds, (LPCDSBUFFERDESC)&d, &dsm, NULL);
+        if (FAILED(hr)) { dsm = NULL; return dsm_fail("DirectSound gives no hardware buffer for the mix", hr, 1); }
+        memset(&bc, 0, sizeof bc);
+        bc.dwSize = sizeof bc;
+        IDirectSoundBuffer_GetCaps(dsm, &bc);
+        dsm_hw = (bc.dwFlags & DSBCAPS_LOCHARDWARE) != 0;
+        if (!dsm_hw && !ds_soft) return dsm_fail("DirectSound gave a software buffer for the mix", 0, 1);
+    }
+    dsmix_init(&dm, DSM_FRAMES, MS_FRAMES(dsm_lead_ms), MS_FRAMES(DSM_BACK_MS));
+    hr = IDirectSoundBuffer_Play(dsm, 0, 0, DSBPLAY_LOOPING);
+    if (FAILED(hr)) return dsm_fail("Play on the mix's DirectSound buffer failed", hr, 0);
+    dsm_on = 1;
+    opl_lat = OPL_LAT_DS;
+    dsm_last = now;
+    ds_act = now;
+    n_dsm_start++;
+    return 1;
+}
+
+/* the idle time is over: the buffer rests (a stopped buffer cannot loop when Windows hangs) */
+static void dsm_stop(void)
+{
+    if (dsm) IDirectSoundBuffer_Stop(dsm);
+    dsm_on = 0;
+    opl_lat = OPL_LAT;
+}
+
+static void render(s16 *out, u32 n);
+
+static void dsm_render(void *p, u32 bytes)
+{
+    s16 *q = p;
+    u32 n = bytes / 4, k;
+    while (n) {
+        k = n > BLOCK ? BLOCK : n;
+        render(q, k);
+        q += k * 2;
+        n -= k;
+    }
+}
+
+/* every round: render up to the lead, silence behind, and the FM cursor to the VxD's clock */
+static void dsm_round(u32 now)
+{
+    struct dsmix_plan pl;
+    void *p1 = NULL, *p2 = NULL;
+    DWORD n1 = 0, n2 = 0, play = 0, write = 0;
+    u32 t = 0, t_ms = timeGetTime(), gap = now - dsm_last, ms, a;
+    int tie = ds_ioctl(W98SB_IOCTL_DS_TIME, NULL, 0, &t, 4);
+    s32 diff, c;
+    HRESULT hr = IDirectSoundBuffer_GetCurrentPosition(dsm, &play, &write);
+    if (hr == DSERR_BUFFERLOST) { n_dsm_lost++; dsm_fail("the mix's DirectSound buffer was lost", hr, 0); return; }
+    if (FAILED(hr)) return;
+    if (timeGetTime() - t_ms > 1) tie = 0;      /* held up between the clock and the cursor: they do not belong together */
+    dsm_last = now;
+    ds_act = now;
+    n_dsm_rounds++;
+    dsm_gapms[gap <= 10 ? 0 : gap <= 20 ? 1 : gap <= 40 ? 2 : gap <= 80 ? 3 : gap <= 160 ? 4 : 5]++;
+    dsmix_round(&dm, play / 4, write / 4, gap > DSM_FRAMES / 2 * 1000u / RATE, &pl);
+    if (pl.wipe) {
+        n_dsm_wipe++;
+        if (!dsm_wipe()) { dsm_fail("Lock on the mix's DirectSound buffer failed", 0, 0); return; }
+    }
+    if (pl.skip) {                              /* a gap: that time is gone for FM too */
+        ms = pl.skip * 1000u / RATE;
+        n_dsm_gaps++;
+        dsm_gap_frames += pl.skip;
+        if (ms > dsm_gap_max) dsm_gap_max = ms;
+        opl_skip((u32)((u64)pl.skip * W98SB_TICK_HZ / RATE));
+    }
+    dsm_unsafe += pl.unsafe;
+    if (pl.n) {
+        hr = IDirectSoundBuffer_Lock(dsm, pl.at * 4, pl.n * 4, &p1, &n1, &p2, &n2, 0);
+        if (FAILED(hr)) { dsm_fail("Lock on the mix's DirectSound buffer failed", hr, 0); return; }
+        if (p1) dsm_render(p1, n1);
+        if (p2) dsm_render(p2, n2);
+        IDirectSoundBuffer_Unlock(dsm, p1, n1, p2, n2);
+    }
+    if (pl.clr_n && SUCCEEDED(IDirectSoundBuffer_Lock(dsm, pl.clr_at * 4, pl.clr_n * 4, &p1, &n1, &p2, &n2, 0))) {
+        if (p1) memset(p1, 0, n1);
+        if (p2) memset(p2, 0, n2);
+        IDirectSoundBuffer_Unlock(dsm, p1, n1, p2, n2);
+    }
+    /* The mix now ends lead beyond the write cursor, and that end is the
+       present: the render cursor belongs at the VxD's clock. */
+    if (tie && !pl.short_by) {
+        diff = (s32)(t - opl_cur);
+        c = dsmix_tie(diff, (s32)(W98SB_TICK_HZ / 10));
+        a = (u32)(diff < 0 ? -diff : diff);
+        dsm_tie[a <= MS_TICKS(1) ? 0 : a <= MS_TICKS(3) ? 1 : a <= MS_TICKS(10) ? 2 : a <= MS_TICKS(100) ? 3 : 4]++;
+        if (c == diff && c) n_dsm_far++;
+        if (c > 0) opl_skip((u32)c);
+        else opl_cur += (u32)c;
+        opl_synced = 1;
+    }
+}
+
+/* ------------------------------------------------------------ settings and status
+ * The delays come as a preset from the registry, and the status goes there
+ * in plain words, for the page in Device Manager (docs/design.md section
+ * 13). The page is a 16-bit DLL: it sees the registry and windows, not the
+ * helper's memory. The status is written only when the page asks (a posted
+ * message) and when the helper starts or ends, and only what has changed. */
+static HWND st_wnd;
+static int st_ask;
+static int dig_last, mix_last;          /* the path last taken: 0 none yet, 1 DirectSound, 2 waveOut */
+
+static const char *cfg_text(void)
+{
+    static char b[96];
+    wsprintfA(b, (cfg_over & 15) == 15 ? "set by options on the command line" :
+              cfg_over ? "preset %s, changed by options on the command line" : "preset %s", presets[cfg_preset - 1].name);
+    return b;
+}
+
+/* a string from the registry; empty when it is not there */
+static void reg_str(HKEY root, const char *key, const char *name, char *out, DWORD size)
+{
+    DWORD type = 0;
+    HKEY k;
+    out[0] = 0;
+    if (RegOpenKeyExA(root, key, 0, KEY_READ, &k) != ERROR_SUCCESS) return;
+    size--;
+    if (RegQueryValueExA(k, name, NULL, &type, (BYTE *)out, &size) != ERROR_SUCCESS || type != REG_SZ) size = 0;
+    out[size] = 0;
+    RegCloseKey(k);
+}
+
+static void cfg_load(int *target)
+{
+    char v[8];
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_PRESET, v, sizeof v);
+    if (v[0] >= '1' && v[0] < '1' + W98SB_PRESETS && !v[1]) cfg_preset = v[0] - '0';
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, v, sizeof v);
+    if (v[0] == '1' && !v[1]) { ds_allow = 0; ds_why = WHY_SETTING; }
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
+    timer_want = !(v[0] == '0' && !v[1]);
+    *target = presets[cfg_preset - 1].q / 10;
+    pcm_target = MS_FRAMES(presets[cfg_preset - 1].p);
+    ds_lead_ms = presets[cfg_preset - 1].dl;
+    ds_lead_max_ms = presets[cfg_preset - 1].dlmax;
+    dsm_lead_ms = presets[cfg_preset - 1].fl;
+}
+
+/* The status key, made below the installer's key only: a helper that still
+ * runs after the removal must not bring the key back. */
+static int status_key(HKEY *k)
+{
+    HKEY top;
+    LONG r;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, 0, KEY_READ | KEY_WRITE, &top) != ERROR_SUCCESS) return 0;
+    r = RegCreateKeyA(top, W98SB_REG_STATUS_SUB, k);
+    RegCloseKey(top);
+    return r == ERROR_SUCCESS;
+}
+
+/* Each value is written when it changes, and once by every helper whatever it
+ * is: an empty text must replace what an earlier helper left there. */
+static void st_set(HKEY k, int i, const char *name, const char *text)
+{
+    static char old[8][W98SB_ST_MAX];
+    static u8 written[8];
+    if (written[i] && !lstrcmpA(old[i], text)) return;
+    written[i] = 1;
+    lstrcpynA(old[i], text, W98SB_ST_MAX);
+    RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)old[i], (DWORD)lstrlenA(old[i]) + 1);
+}
+
+/* driver: NULL when the VxD runs, else why the helper cannot work */
+/* the constants the page computes with are the helper's (w98sbcfg.h) */
+typedef char fm_wave_ms_ok[(OPL_LAT * 1000u + W98SB_TICK_HZ / 2) / W98SB_TICK_HZ == W98SB_FM_WAVE_MS ? 1 : -1];
+typedef char fm_ds_ms_ok[(OPL_LAT_DS * 1000u + W98SB_TICK_HZ / 2) / W98SB_TICK_HZ == W98SB_FM_DS_MS ? 1 : -1];
+
+static int has(const char *s, const char *part)
+{
+    int n = lstrlenA(part);
+    for (; *s; s++) if (!memcmp_n(s, part, n)) return 1;
+    return 0;
+}
+
+/* The compatible path and, in a word, why: the user's setting, no hardware
+ * buffers, or anything else that keeps DirectSound away (the log has it). */
+static const char *compat_text(const char *why)
+{
+    if (why == WHY_SETTING || !lstrcmpA(why, "/NODS")) return "Compatible path (forced by setting)";
+    if (has(why, "hardware buffer") || has(why, "software buffer")) return "Compatible path (hardware buffers not available)";
+    if (has(why, "too late")) return "Compatible path (sound arrived too late)";
+    return "Compatible path (DirectSound not available)";
+}
+
+/* driver: NULL when the VxD runs, else why the helper cannot work */
+static void status_write(const char *driver)
+{
+    char b[512], path[4];
+    const char *mix_why = ds_allow ? dsm_why : ds_why;
+    u32 q = (u32)g_target * 10, p = pcm_target * 1000u / RATE, dl = ds_lead_ms;
+    HKEY k;
+    /* the lead in use, when the driver has raised it by itself */
+    if (shm && ds_on && shm->direct.rate) dl = (shm->direct.lead * 1000u + shm->direct.rate / 2u) / shm->direct.rate;
+    static int cleared;
+    if (!status_key(&k)) return;
+    if (!cleared) {         /* this helper's first status: nothing of an earlier helper or version stays */
+        char name[64];
+        DWORD n = sizeof name;
+        cleared = 1;
+        while (RegEnumValueA(k, 0, name, &n, NULL, NULL, NULL, NULL) == ERROR_SUCCESS && RegDeleteValueA(k, name) == ERROR_SUCCESS)
+            n = sizeof name;
+    }
+    st_set(k, 0, W98SB_ST_DRIVER, driver ? driver : "Running");
+    if (!driver) {
+        path[0] = (ds_on && shm->direct.state == W98SB_DS_ON) || dig_last == 1 ? 'D' : dig_last == 2 || !ds_allow ? 'C' : '?';
+        path[1] = dsm_on || mix_last == 1 ? 'D' : mix_last == 2 || !ds_allow || !dsm_ok ? 'C' : '?';
+        path[2] = cfg_over ? '*' : 0;       /* an option on the command line goes before the preset */
+        path[3] = 0;
+        st_set(k, 1, W98SB_ST_DIGITAL, path[0] == 'D' ? (ds_hw || !ds_on ? "DirectSound (hardware buffers)" :
+               "DirectSound (software buffer)") : path[0] == 'C' ? compat_text(ds_why) : "Idle");
+        st_set(k, 2, W98SB_ST_FM, path[1] == 'D' ? (dsm_hw || !dsm ? "DirectSound (hardware buffers)" :
+               "DirectSound (software buffer)") : path[1] == 'C' ? compat_text(mix_why) : "Idle");
+        if (path[0] == '?' || path[1] == '?')
+            wsprintfA(b, W98SB_FMT_BOTH, dl, dsm_lead_ms + W98SB_FM_DS_MS, q + p, q + W98SB_FM_WAVE_MS);
+        else
+            wsprintfA(b, W98SB_FMT_ONE, path[0] == 'D' ? dl : q + p,
+                      path[1] == 'D' ? dsm_lead_ms + W98SB_FM_DS_MS : q + W98SB_FM_WAVE_MS);
+        if (cfg_over) lstrcatA(b, " (set on command line)");
+        st_set(k, 3, W98SB_ST_BUFFERS, b);
+        st_set(k, 4, W98SB_ST_LOG, log_path ? log_path : "");
+        st_set(k, 5, W98SB_ST_PATH, path);
+        wsprintfA(b, "preset %s; digital sound: %s; FM and the mix: %s", presets[cfg_preset - 1].name, ds_why, mix_why);
+        st_set(k, 6, W98SB_ST_DETAIL, b);
+        st_set(k, 7, W98SB_ST_TIMER, timer_text());
+    }
+    RegCloseKey(k);
+}
+
+static LRESULT CALLBACK st_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == W98SB_STATUS_ASK) { st_ask = 1; return 0; }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+/* The hidden window by which the page finds the helper. Its messages are
+ * taken in every round of the loop, so a broadcast never waits for us. */
+static void status_window(void)
+{
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = st_proc;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = W98SB_STATUS_CLASS;
+    RegisterClassA(&wc);
+    st_wnd = CreateWindowExA(0, W98SB_STATUS_CLASS, "W98SBH", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+}
+
+/* /EXPORT: the status and the log as one text file on the desktop, for
+ * the page's button "Export log" (a 16-bit DLL writes no long file names,
+ * and nothing may keep Device Manager waiting, so the page starts this and
+ * looks for the answer in the registry). A running helper is asked for a
+ * fresh log first. The file is written anew each time; its first line has
+ * the date. */
+static void export_log(void)
+{
+    static const char *const row[5][2] = { { "Driver", W98SB_ST_DRIVER }, { "Digital sound", W98SB_ST_DIGITAL },
+                                           { "FM music", W98SB_ST_FM }, { "Buffers", W98SB_ST_BUFFERS },
+                                           { "In detail", W98SB_ST_DETAIL } };
+    static char buf[4096], msg[W98SB_EXPORT_MAX];
+    char desk[MAX_PATH], path[MAX_PATH + 32], logp[MAX_PATH], v[512], c[8];
+    HANDLE e, f, in = INVALID_HANDLE_VALUE;
+    SYSTEMTIME t;
+    DWORD n, w;
+    HKEY k;
+    int i, running;
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_STATUS, W98SB_ST_LOG, logp, sizeof logp);
+    e = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_SAVELOG");
+    running = e != NULL;
+    if (e) {
+        if (logp[0]) { SetEvent(e); Sleep(700); }       /* the running helper writes its log now */
+        CloseHandle(e);
+    }
+    reg_str(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "Desktop", desk,
+            sizeof desk);
+    if (!desk[0]) { GetWindowsDirectoryA(desk, sizeof desk - 16); lstrcatA(desk, "\\Desktop"); }
+    wsprintfA(path, "%s\\" W98SB_EXPORT_NAME, desk);
+    f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) wsprintfA(msg, "The log could not be written to %s.", path);
+    else {
+        GetLocalTime(&t);
+        fput(f, "W98SB log, exported %04u-%02u-%02u %02u:%02u:%02u by W98SBH " W98SB_VERSION_STR "\r\n", t.wYear, t.wMonth,
+             t.wDay, t.wHour, t.wMinute, t.wSecond);
+        fput(f, "Helper: %s\r\n", running ? "Running" : "Not running (what follows is from its last run)");
+        for (i = 0; i < 5; i++) {
+            reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_STATUS, row[i][1], v, sizeof v);
+            fput(f, "%s: %s\r\n", row[i][0], v);
+        }
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_PRESET, v, sizeof v);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, c, sizeof c);
+        fput(f, "Settings: Preset=%s Compatible=%s", v, c);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
+        fput(f, " TimerFix=%s\r\n", v);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_RUN, W98SB_REG_RUN_NAME, v, sizeof v);
+        fput(f, "Run value: %s\r\n", v);
+        if (logp[0]) in = CreateFileA(logp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (in != INVALID_HANDLE_VALUE) {
+            fput(f, "---- %s%s\r\n", logp, running ? ", written just now" : ", from the helper's last run");
+            while (ReadFile(in, buf, sizeof buf, &n, NULL) && n) WriteFile(f, buf, n, &w, NULL);
+            CloseHandle(in);
+        } else fput(f, "---- no log file%s%s\r\n", logp[0] ? ": " : " (the helper's command line has no /LOG)", logp);
+        CloseHandle(f);
+        wsprintfA(msg, "The log is saved as %s.%s", path, in == INVALID_HANDLE_VALUE ?
+                  "\n\nThe helper has written no log file, so it holds the status only." :
+                  running ? "" : "\n\nThe helper is not running, so it holds the log of its last run.");
+    }
+    if (status_key(&k)) {
+        RegSetValueExA(k, W98SB_ST_EXPORT, 0, REG_SZ, (const BYTE *)msg, (DWORD)lstrlenA(msg) + 1);
+        RegCloseKey(k);
+    }
+}
+
 void __stdcall start(void)
 {
     static s16 buf[NBUF][BLOCK * 2];
     static char cmd[1024];
     WAVEFORMATEX wfx;
     HANDLE stop, dev, ev[2];
+    MSG msg;
     DWORD r, nev;
     struct w98sb_info info;
     DWORD n;
@@ -793,11 +1632,13 @@ void __stdcall start(void)
     const char *wav_path = NULL, *devname = "none";
     int i, queued, target = TARGET;
     u32 last, now, vq = 0, vq_t, wait = POLL_MS, last_act = 0;
+    u64 work_t0;
     int fed = 0;                                /* blocks queued after the last round */
     s32 dry;                                    /* ms the card ran dry before this round, or -1 */
 
     lstrcpynA(cmd, GetCommandLineA(), sizeof cmd);
     arg_next(&p);
+    cfg_load(&target);
     while ((a = arg_next(&p)) != NULL) {
         if (!lstrcmpiA(a, "/ZERO")) {
             struct w98sb_shm *m = open_shm();
@@ -810,6 +1651,15 @@ void __stdcall start(void)
             stop = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_STOP");
             if (stop) { SetEvent(stop); Sleep(1500); }
             ExitProcess(stop ? 0 : 1);
+        } else if (!lstrcmpiA(a, "/EXPORT")) {
+            export_log();
+            ExitProcess(0);
+        } else if (!lstrcmpiA(a, "/RESTART")) {   /* the running instance ends (up to 5 s), this one takes over */
+            for (i = 0; i < 100 && (stop = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_STOP")) != NULL; i++) {
+                SetEvent(stop);
+                CloseHandle(stop);
+                Sleep(50);
+            }
         } else if (!lstrcmpiA(a, "/SAVELOG")) {   /* the log is kept in memory and written on request only */
             HANDLE e = OpenEventA(EVENT_MODIFY_STATE, FALSE, "W98SBH_SAVELOG");
             if (e) { SetEvent(e); Sleep(500); }
@@ -817,6 +1667,29 @@ void __stdcall start(void)
         } else if (!lstrcmpiA(a, "/WAV")) wav_path = arg_next(&p);
         else if (!lstrcmpiA(a, "/LOG")) log_path = arg_next(&p);
         else if (!lstrcmpiA(a, "/NODEV")) nodev = 1;
+        else if (!lstrcmpiA(a, "/NODS")) { ds_allow = 0; ds_why = "/NODS"; }
+        else if (!lstrcmpiA(a, "/DSSW")) ds_soft = 1;
+        else if (!lstrcmpiA(a, "/FL")) {
+            const char *q = arg_next(&p);
+            u32 m = 0;
+            while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
+            dsm_lead_ms = m < 5 ? 5 : m > 200 ? 200 : m;
+            cfg_over |= 8;
+        }
+        else if (!lstrcmpiA(a, "/DL")) {
+            const char *q = arg_next(&p);
+            u32 m = 0;
+            while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
+            ds_lead_ms = m < 1 ? 1 : m > 200 ? 200 : m;
+        }
+        else if (!lstrcmpiA(a, "/DLMAX")) {     /* 0, or no more than /DL: the lead stays as it is set */
+            const char *q = arg_next(&p);
+            u32 m = 0;
+            while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
+            ds_lead_max_ms = m > 200 ? 200 : m;
+            cfg_over |= 16;
+            cfg_over |= 4;
+        }
         else if (!lstrcmpiA(a, "/Q")) {
             const char *q = arg_next(&p);
             target = 0;
@@ -824,6 +1697,12 @@ void __stdcall start(void)
             target = (target + 9) / 10;
             if (target < 2) target = 2;
             if (target > NBUF - 2) target = NBUF - 2;
+            cfg_over |= 1;
+        } else if (!lstrcmpiA(a, "/CP")) {
+            const char *q = arg_next(&p);
+            u32 m = 0;
+            while (q && *q >= '0' && *q <= '9') m = m * 10 + (u32)(*q++ - '0');
+            ds_pair_ms = m < 1 ? 1 : m > 1000 ? 1000 : m;
         } else if (!lstrcmpiA(a, "/P")) {
             const char *q = arg_next(&p);
             u32 m = 0;
@@ -831,6 +1710,7 @@ void __stdcall start(void)
             if (m < 5) m = 5;
             if (m > 300) m = 300;
             pcm_target = MS_FRAMES(m);
+            cfg_over |= 2;
         } else if (!lstrcmpiA(a, "/M")) {
             const char *q = arg_next(&p);
             u32 m = 0;
@@ -861,13 +1741,22 @@ void __stdcall start(void)
     memset(&info, 0, sizeof info);
     if (dev == INVALID_HANDLE_VALUE || !DeviceIoControl(dev, W98SB_IOCTL_INFO, NULL, 0, &info, sizeof info, &n, NULL) ||
         info.version != W98SB_VERSION || !info.shm) {
-        save_log("no W98SB.VXD");
+        const char *why = info.version && info.version != W98SB_VERSION ?
+            "W98SB.VXD is of another version than W98SBH.EXE: install both from the same kit" : "no W98SB.VXD";
+        save_log(why);
+        status_write(info.version ? "Not loaded (W98SBH.EXE is of another version)" :
+                     "Not loaded (disabled, or Windows not restarted)");
         ExitProcess(3);
     }
+    g_dev = dev;
+    if (nodev) { ds_allow = 0; ds_why = "/NODEV"; }
     shm = (struct w98sb_shm *)info.shm;
     shm_bytes = info.shm_bytes;
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
+    timer_switch();
+    status_window();
+    status_write(NULL);
 
     makeup = 4096;                              /* 10^(dB/20), one dB = 36766/32768 */
     for (i = 0; i < (makeup_db < 0 ? -makeup_db : makeup_db); i++)
@@ -890,7 +1779,7 @@ void __stdcall start(void)
         hdr[i].dwBufferLength = BLOCK * 4;
     }
     if (!nodev) devname = "waveOut";
-    if (!nodev && !idle_ms) { wave_open(&wfx); midi_open(); }     /* /IDLE 0: open for good, as before */
+    if (!nodev && !idle_ms) midi_open();        /* /IDLE 0: open for good (the mix's device opens in the first round) */
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 
     vq_t = last = timeGetTime();
@@ -898,10 +1787,12 @@ void __stdcall start(void)
         u32 before = n_pcm_rec, before_opl = n_opl, before_midi = n_midi, gap;
         int active, feed;
         if (r == WAIT_OBJECT_0 + 1) save_log(devname);   /* /SAVELOG: the log now, the sound plays on */
+        work_t0 = tsc();
         now = timeGetTime();
         gap = now - last;
         last = now;
         shm->helper++;
+        clock_right(now);
         dry = -1;
         if (hwo && fed) {                       /* everything queued has played: the card ran dry */
             for (i = 0; i < NBUF && (hdr[i].dwFlags & WHDR_DONE); i++) ;
@@ -910,7 +1801,27 @@ void __stdcall start(void)
             dry = (s32)(now - vq_t - vq * 10u);
         }
         fed = 0;
+        ds_want = 0;
         consume(now);
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
+        if (st_ask) { st_ask = 0; status_write(NULL); }
+        if (ds_on && shm->direct.state == W98SB_DS_WAIT) {
+            /* the VxD has the buffer and takes no pair (each took this thread too long): the sound
+               stays on the ring meanwhile. After five such pairs the buffer is taken back, and
+               the next sound 5 s later tries again */
+            if (now - ds_att_ms > 200 && shm->direct.pairs_slow - ds_slow0 >= 5)   /* one slow pair is a hold-off, not a rule */
+                ds_off("the driver got no usable cursor pair from DirectSound", 0, 0);
+        } else if (ds_want && ds_allow && (!ds_retry_set || (s32)(now - ds_retry) >= 0)) ds_attach(ds_want, now);
+        if (ds_on) {
+            ds_round(now);
+            if (ds_act == now) last_pcm_ms = now;
+        }
+        if (ds_on && shm->direct.state == W98SB_DS_ON) dig_last = 1;
+        else if (!ds_on && n_pcm_rec != before) dig_last = 2;
+        if (ds && idle_ms && now - ds_act > idle_ms * 10) {  /* as midiOut: closed when long unused */
+            ds_close();
+            ds_why = "closed after a time without digital sound";
+        }
         if (dry >= 0) lat_dry((u32)dry, (u32)target * BLOCK);  /* the queue is refilled below */
         wait = midi_pump(timeGetTime());
         if (wait > POLL_MS) wait = POLL_MS;
@@ -919,19 +1830,41 @@ void __stdcall start(void)
         active = n_pcm_rec != before || n_opl != before_opl || playing || opl_quiet < OPL_IDLE;
         if (active) last_act = now;
         feed = !idle_ms || now - last_act <= idle_ms;      /* past the idle time: let the queue run out */
-        if (!nodev && idle_ms) {
-            if (active && !hwo) wave_open(&wfx);
+        if (!nodev) {
+            /* the mix's device: a DirectSound buffer where there is one, else waveOut
+               (/DSSW: never waveOut, the driver of a software buffer has no room for it) */
+            if ((active || !idle_ms) && !hwo && !dsm_on && !dsm_start(now) && !ds_soft) {
+                wave_open(&wfx);
+                if (!hwo && ds && !wave_other) {
+                    /* Is DirectSound why? Close it and ask again. If waveOut opens now, the driver
+                       cannot do both, and FM needs waveOut: no direct path on this PC. If not,
+                       something else holds waveOut, and DirectSound comes back with the next sound. */
+                    ds_close();
+                    wave_open(&wfx);
+                    if (hwo) { ds_allow = 0; ds_why = "waveOut does not open while DirectSound is open"; ds_hr = 0; }
+                    else { wave_other = 1; n_wave_busy++; }
+                }
+                if (hwo) wave_other = 0;
+            }
             if (hwo && !feed && wave_drained()) {
                 wave_close();
                 pcm_reset();                                /* a remainder below the target never plays */
             }
-            if (hmo && !mq_n && n_midi == before_midi && now - last_midi_ms > idle_ms * 10) midi_close();
+            if (dsm_on && !feed) {
+                dsm_stop();
+                pcm_reset();
+            }
+            if (idle_ms && hmo && !mq_n && n_midi == before_midi && now - last_midi_ms > idle_ms * 10) midi_close();
         }
         if (last_pcm_ms && now - last_pcm_ms < 200) {       /* while a stream runs: how regularly do we get to run? */
             if (gap > max_gap_ms) max_gap_ms = gap;
             gaps[gap <= 10 ? 0 : gap <= 20 ? 1 : gap <= 40 ? 2 : gap <= 80 ? 3 : gap <= 160 ? 4 : 5]++;
         }
-        if (hwo && feed) {
+        if (active) mix_last = dsm_on ? 1 : hwo ? 2 : mix_last;
+        if (dsm_on) {
+            vq = 0;
+            dsm_round(now);
+        } else if (hwo && feed) {
             queued = 0;
             for (i = 0; i < NBUF; i++) if (!(hdr[i].dwFlags & WHDR_DONE)) queued++;
             for (i = 0; i < NBUF && queued < target; i++) {
@@ -949,11 +1882,21 @@ void __stdcall start(void)
                 while (vq < (u32)target) { render(buf[0], BLOCK); vq++; }
             }
         }
+        /* what this round took of the PC's time, which is the DOS program's while it plays */
+        if (last_pcm_ms && now - last_pcm_ms < 200 && shm_bytes >= sizeof *shm && shm->clk.khz) {
+            static const u16 lim[7] = { 100, 200, 500, 1000, 2000, 5000, 10000 };
+            u32 us = (u32)((tsc() - work_t0) * 1000u / shm->clk.khz), k;
+            for (k = 0; k < 7 && us > lim[k]; k++) ;
+            work[k]++;
+            if (us > work_max) work_max = us;
+        }
     }
     wave_close();
     midi_close();
     timeEndPeriod(1);
     if (wavf != INVALID_HANDLE_VALUE) { wav_header(); CloseHandle(wavf); }
     save_log(devname);
+    status_write(NULL);
+    ds_close();
     ExitProcess(0);
 }

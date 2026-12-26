@@ -1,4 +1,4 @@
-# Installing W98SB 0.6.0
+# Installing W98SB 0.7.0
 
 Here is how to get W98SB onto your Windows 98 PC, check that it plays,
 set up your games, and later update or remove it. The short version is
@@ -8,10 +8,6 @@ tells you what the installer changes. In the kit it is `INSTALL.TXT`.
 The settings and what to do when a game stays silent are in `README.TXT`
 (the project's `README.md`). What changed in this version is in
 `RELNOTES.TXT`.
-
-Contents: Before you start, Installing, Choosing the IRQ, Checking,
-Setting up games, Installing by hand, Updating, Removing, The files of
-the kit.
 
 ## Before you start
 
@@ -25,25 +21,30 @@ the kit.
 
 ## Installing
 
-1. Unzip `w98sb-0.6.0.zip` with your unzip program, for example to
+1. Unzip `w98sb-0.7.0.zip` with your unzip program, for example to
    `C:\`. It holds one folder, `W98SBKIT`. (The folder is not called
    `W98SB` because `C:\W98SB` is where the installer puts the driver.)
    Keep the folder: its `TEST\` is the check described under "Checking".
 2. Right-click `W98SB.INF` > **Install**. There is no dialog, and the
    installer is done within a second. It
-   - copies `W98SB.VXD` and `W98SBH.EXE` to `C:\W98SB`, and `W98SB.INF`
-     to `C:\WINDOWS\INF` (for the removal),
+   - copies `W98SB.VXD`, `W98SBH.EXE` and `W98SBUI.DLL` to `C:\W98SB`,
+     and `W98SB.INF` to `C:\WINDOWS\INF` (for the removal),
    - makes Windows load the driver at every start, through an entry in
-     the registry (W98SB 0.5.0 used a `device=` line in `SYSTEM.INI`,
-     which the installer removes),
+     the registry (it removes the `device=` line that W98SB 0.5.0 wrote
+     into `SYSTEM.INI`),
    - adds a `[W98SB]` section to `C:\WINDOWS\SYSTEM.INI` with the
      defaults `Port=220`, `Irq=5`, `Dma=1`, `HDma=5`, `Mpu=330`,
    - adds "Sound Blaster 16 Emulation (W98SB)" to Device Manager,
-     where you can switch it off (`README.TXT`, "Device Manager"),
-   - starts the helper with Windows (`C:\W98SB\W98SBH.EXE /Q 60 /LOG
+     where you can switch it off and where its Settings page shows the
+     status and sets the delay (`README.TXT`, "Device Manager"),
+   - sets the buffer size to Balanced, leaves DirectSound in use and
+     switches the timer fix on (the values `Preset`, `Compatible` and
+     `TimerFix` in `HKEY_LOCAL_MACHINE\Software\W98SB`), unless you
+     have chosen otherwise before,
+   - starts the helper with Windows (`C:\W98SB\W98SBH.EXE /LOG
      C:\W98SB\W98SBH.LOG`, the value `W98SBH` in
      `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`),
-   - adds "W98SB 0.6.0" to Add/Remove Programs,
+   - adds "W98SB 0.7.0" to Add/Remove Programs,
    - appends `SET BLASTER=A220 I5 D1 H5 P330 T6` to `C:\AUTOEXEC.BAT`.
 3. If you want another IRQ than 5, change it now (see "Choosing the
    IRQ").
@@ -71,8 +72,8 @@ To use IRQ 7:
    `I7`.
 3. Restart Windows, and use IRQ 7 in every game's sound setup.
 
-The other settings (port, DMA channels, the helper's options) are
-described in `README.TXT` under "Settings".
+The other settings (port, DMA channels) are described in `README.TXT`
+under "Settings", and the helper's options in `SETTINGS.TXT`.
 
 ## Checking
 
@@ -124,8 +125,10 @@ games we tried are in the project's `docs/compat.md`.
 ## Installing by hand
 
 If you prefer not to use the INF, these five steps get W98SB running
-too. You then have no entry in Device Manager and none in Add/Remove
-Programs, so to remove W98SB you undo the steps by hand.
+too. You then have no entry in Device Manager (and so no Settings page:
+the helper plays with the buffer size Balanced, its options `/Q`, `/P`,
+`/DL` and `/FL` change that, and the timer fix is on) and none in
+Add/Remove Programs, so to remove W98SB you undo the steps by hand.
 
 1. Copy `W98SB.VXD` and `W98SBH.EXE` to `C:\W98SB`.
 2. In `C:\WINDOWS\SYSTEM.INI` add `device=C:\W98SB\W98SB.VXD` to the
@@ -140,7 +143,7 @@ Programs, so to remove W98SB you undo the steps by hand.
 
 3. Make the helper start with Windows. Either put a shortcut into Start
    Menu > Programs > StartUp with the command line `C:\W98SB\W98SBH.EXE
-   /Q 60 /LOG C:\W98SB\W98SBH.LOG`, or enter that command line with
+   /LOG C:\W98SB\W98SBH.LOG`, or enter that command line with
    regedit as the string value `W98SBH` in
    `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`.
 4. Add `SET BLASTER=A220 I5 D1 H5 P330 T6` to `C:\AUTOEXEC.BAT`.
@@ -149,25 +152,29 @@ Programs, so to remove W98SB you undo the steps by hand.
 ## Updating
 
 To move to a newer version and keep your settings: stop the helper
-(`C:\W98SB\W98SBH.EXE /STOP`), copy the new `W98SB.VXD` and `W98SBH.EXE`
-over the ones in `C:\W98SB`, and restart Windows.
+(`C:\W98SB\W98SBH.EXE /STOP`), copy the new `W98SB.VXD`, `W98SBH.EXE`
+and `W98SBUI.DLL` over the ones in `C:\W98SB`, and restart Windows. If
+the version you come from had no `W98SBUI.DLL`, install the INF instead:
+it is what gives the Device Manager entry its Settings page.
 
 Installing the new kit's `W98SB.INF` also works, and it gives you the
-Device Manager entry. It sets the `[W98SB]` keys and the helper's
-options back to their defaults, though, and adds one more `SET BLASTER`
-line to `C:\AUTOEXEC.BAT` (the last one counts). Check them afterwards,
-before you restart. If you had installed W98SB by hand with a `device=`
+Device Manager entry. It sets the `[W98SB]` keys and the helper's Run
+value back to their defaults, though, and adds one more `SET BLASTER`
+line to `C:\AUTOEXEC.BAT` (the last one counts). What you chose on the
+Settings page stays. Check the others afterwards, before you restart.
+If you had installed W98SB by hand with a `device=`
 line, that's fine too: W98SB still loads only once.
 
 ## Removing
 
 1. Control Panel > Add/Remove Programs > **W98SB** > Add/Remove. It
-   undoes everything the installer did: the registry entries, the
-   Device Manager entry, the `[W98SB]` keys in `SYSTEM.INI` (and a
-   `device=C:\W98SB\W98SB.VXD` line, if you had one). It turns the
-   `SET BLASTER` lines of `C:\AUTOEXEC.BAT` into `REM` lines and deletes
-   `W98SB.VXD`, `W98SBH.LOG` and the INF. The helper's `W98SBH.EXE` is
-   still running, so it is deleted at the next start.
+   undoes everything the installer did: the registry entries (your
+   choices on the Settings page too), the Device Manager entry, the
+   `[W98SB]` keys in `SYSTEM.INI` (and a `device=C:\W98SB\W98SB.VXD`
+   line, if you had one). It turns the `SET BLASTER` lines of
+   `C:\AUTOEXEC.BAT` into `REM` lines and deletes `W98SB.VXD`,
+   `W98SBUI.DLL`, `W98SBH.LOG` and the INF. The helper's `W98SBH.EXE`
+   is still running, so it is deleted at the next start.
 2. Restart Windows. What is left you may delete by hand: the empty
    `[W98SB]` line in `SYSTEM.INI`, the `REM` lines in `C:\AUTOEXEC.BAT`
    and the folder `C:\W98SB` (once it is empty).
@@ -179,9 +186,11 @@ line, that's fine too: W98SB still loads only once.
 | `W98SB.INF` | the installer (right-click > Install) |
 | `W98SB.VXD` | the driver |
 | `W98SBH.EXE` | the helper |
+| `W98SBUI.DLL` | the Settings page in Device Manager |
 | `README.TXT` | what W98SB is, the quick start, the settings, game tips, troubleshooting, known limits |
 | `INSTALL.TXT` | this file |
 | `RELNOTES.TXT` | the release notes |
+| `SETTINGS.TXT` | the advanced settings: the helper's options, the driver's diagnostic keys, the log |
 | `VERSION.TXT` | which build this is (version, commit, the binaries' sha256) |
 | `LICENSE.TXT` | the MIT license of W98SB |
 | `NUKEDOPL.TXT` | Nuked OPL3's license (LGPL 2.1) and where its source is |

@@ -8,8 +8,9 @@ way, people and coding agents alike.
 ## What the code relies on
 
 1. **The emulation's timing does not depend on the helper.** The DMA
-   position and the block-end interrupts follow the PC's timer
-   (`VTD_Get_Real_Time`) only. The helper may lag, stop or be absent,
+   position and the block-end interrupts follow the card's clock only
+   (the CPU's time stamp counter, [docs/design.md](docs/design.md)
+   section 15). The helper may lag, stop or be absent,
    and the game does not notice ([docs/design.md](docs/design.md)
    section 4). A change that makes the game wait for the helper breaks
    games.
@@ -36,8 +37,8 @@ log ring the helper saves and, in the test VM, to QEMU's debug console.
 
 ## Tests before a change
 
-- Run `make test` before every commit (the SB core's host tests and the
-  version check). Warnings are errors in this build (`-wx -we`, `-Wall
+- Run `make test` before every commit (the host tests and the version
+  check). Warnings are errors in this build (`-wx -we`, `-Wall
   -Wextra`), so `make` stays warning-free, natively and in the build
   container.
 - If you changed the VxD, the core or the helper, run the SBTEST suite
@@ -63,8 +64,7 @@ We want the docs to read as if a person explained things to you.
 - **Talk to the reader.** Say "you", in short, plain sentences. Start
   each document with a friendly sentence or two about what the reader
   will find. A sentence about the document itself or its audience ("This
-  document is for developers") can go. Documents over 200 lines get a
-  contents line.
+  document is for developers") can go.
 - **Give the reason, not the rule.** Instead of "never" or "must", say
   what happens: "If you don't set `BLASTER`, FastDoom plays no effects."
   Keep a strong word only where it really is the clearest one.
@@ -83,9 +83,10 @@ We want the docs to read as if a person explained things to you.
   `docs/design.md`. setupx and the kit are in `docs/build.md` "The
   installer and the kit", games in `docs/compat.md`, the build and its
   flags in `docs/build.md`, the tests in `docs/testing.md`, user
-  settings and symptoms in the root `README.md`, install steps in
-  `INSTALL.md`. Each code folder's `README.md` has its files and how to
-  build, use and test them.
+  settings and symptoms in the root `README.md`, the helper's options
+  and the driver's diagnostic keys in `docs/settings.md`, install steps
+  in `INSTALL.md`. Each code folder's `README.md` has its files and how
+  to build, use and test them.
 - **Present facts only.** Present tense, no development history, no
   dates, no session stories. A measured number says how it was measured.
   Generic text names no particular machine: "a real PC", "the VM".
@@ -96,9 +97,9 @@ We want the docs to read as if a person explained things to you.
   heading, so grep before you rename a file or a heading. The section
   numbers of `docs/design.md` are stable, and new sections are appended.
 - **The user documents** (`README.md` down to its kit-end marker,
-  `INSTALL.md`, `RELEASE-NOTES.md`) are what users read in the kit. Use
-  plain words and Windows 98 paths there, and keep repository jargon
-  below the marker.
+  `INSTALL.md`, `RELEASE-NOTES.md`, `docs/settings.md`) are what users
+  read in the kit. Use plain words and Windows 98 paths there, and keep
+  repository jargon below the marker.
 - **Other projects are not discussed.** Third-party components keep
   their credits and license notices, and a source of an interface fact
   is named as the source.

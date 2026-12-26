@@ -7,6 +7,80 @@ Below you find what each release brings, newest first. In the kit this
 file is `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`).
 The settings and troubleshooting are in `README.TXT` (`README.md`).
 
+## W98SB 0.7.0 (2026-12-26)
+
+### What's new
+
+- **Sound in step with the picture.** Until now every sound came about
+  a tenth of a second after the picture. On sound cards whose driver
+  has DirectSound hardware buffers (the SB Live and Audigy with
+  Creative's drivers do), effects and FM music now play without a
+  delay you would notice. You hear it most when you play notes by hand:
+  Adlib Tracker II feels like a real card. It happens by itself. On
+  every other sound card the sound plays as before.
+- **A Settings page in Device Manager.** Open the properties of "Sound
+  Blaster 16 Emulation (W98SB)" under "Sound, video and game
+  controllers". The page shows whether everything runs and which way
+  the sound goes. Three choices (Aggressive, Balanced, Relaxed) trade a
+  shorter delay against more safety from gaps, and "Export log" puts a
+  report file on your desktop. A change works at once, without a
+  restart of Windows.
+- **Smoother games and steadier sound.** Some games reset the PC's
+  timer many times a second, and Windows 98 makes them wait each time.
+  In any Windows 98 DOS box such a game stutters and its sound breaks
+  up. Epic Pinball is one. W98SB's new timer fix lets them play
+  smoothly. It is on after the installation, and "Fix the timer for
+  DOS games" on the Settings page switches it.
+- **More games find the card.** Some Sierra and LucasArts games test
+  the card with a very short sound and said that there was no sound
+  hardware. The demos of King's Quest VI and Day of the Tentacle play
+  now.
+
+### Updating from 0.6.0
+
+Unzip the new kit and install its `W98SB.INF` over the old installation,
+then restart Windows. The kit now has three files beside the INF, and
+all three have to be of this version. The installer sets the `[W98SB]`
+settings back to their defaults and adds a new `SET BLASTER` line with
+IRQ 5 to `C:\AUTOEXEC.BAT`. So if you had chosen another IRQ, port or
+DMA channel, set it again in both places before you restart
+(`INSTALL.TXT`, "Choosing the IRQ" and "Updating"). The helper's start
+entry no longer carries `/Q 60`: the delay is the Settings page's
+choice now, Balanced after the installation, which is what you had.
+Options you had added there yourself are gone and want adding again.
+
+### Tested on
+
+- A real Windows 98 SE PC with a Sound Blaster Audigy 2 ZS and
+  Creative's driver: Duke Nukem 3D, Doom, FastDoom, Comanche 3, Hexen,
+  F-22 Lightning II, Wolfenstein 3D, Terminal Velocity, Commander Keen
+  4, Warcraft II's demo, Epic Pinball, One Must Fall 2097, Jazz
+  Jackrabbit, Tyrian, Adlib Tracker II and the demos of Sam & Max,
+  King's Quest VI and Day of the Tentacle, with digital sound, FM and
+  General MIDI. Other sound cards are not tested with DirectSound.
+- A test VM (Windows 98 SE in QEMU): the test suite, the installer over
+  0.5.0 and 0.6.0, and the Settings page.
+
+What each game needed is in the project's `docs/compat.md`.
+
+### Known limits
+
+- A sound card without DirectSound hardware buffers plays with about
+  0.1 s of delay as before.
+- The timer fix works on Windows 98 SE only. On another Windows it
+  stays off, and the Settings page says so.
+- Loud FM music can sound overdriven (Sam & Max). A lower volume cures
+  it (README, "Too quiet or too loud").
+- Some old games run too fast on a fast PC or stop with "Runtime error
+  200" (Jazz Jackrabbit, Tyrian). That happens on any fast PC, in plain
+  DOS too. Once such a game is patched against the error, its sound
+  works.
+- Use FastDoom 1.3.0. FastDoom 0.8 can crash (README, "Game tips").
+- Installing over an earlier installation still sets `[W98SB]` back to
+  the defaults and adds another `SET BLASTER` line, and the installer
+  still does not ask for the restart it needs.
+- The full list is in the README under "Known limits".
+
 ## W98SB 0.6.0 (2026-12-22)
 
 ### What's new

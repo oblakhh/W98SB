@@ -17,14 +17,15 @@ Options of run/start:
     --stage DIR      files copied to C:\\SB (several allowed; RUN.TXT among them
                      drives the run, see win98/w98run/w98run.c)
     --vxd NAME       add "device=C:\\SB\\NAME" to SYSTEM.INI [386Enh] (several)
-    --ini SEC:K=V    set a SYSTEM.INI entry (several), e.g. W98SB:IrqMode=1
+    --ini SEC:K=V    set a SYSTEM.INI entry (several), e.g. W98SB:Irq=7
     --sound sb16|sb16-240|none  QEMU's sb16 (220h/IRQ 5/DMA 1/5, or 240h/IRQ 10/
                      DMA 3/7) for Windows' own sound driver, writing OUT/out.wav
     --retrace dumb|precise  QEMU's VGA retrace bit (port 3DAh): dumb (QEMU's
                      default) flips on every read, precise follows a frame
     --seconds N      give up after N seconds (default 240) and quit QEMU
     --shot-every S   screenshot period (default 10 s; OUT/shotNNN.png)
-    --keys "T:key key;T:key"   sendkey at T seconds after start
+    --keys "T:key key;T:key"   sendkey at T seconds after start (key/MS holds it
+                     that long: a game that reads the keyboard once a frame)
     --mem MB         default 256
     --golden NAME    the image a run starts from (default golden.img; golden-snd.img
                      has Windows' SB16 driver for QEMU's sb16 at 220h)
@@ -74,7 +75,7 @@ def mread(img, path):
 
 
 def mwrite(img, path, data, attr=None):
-    tmp = os.path.join(VMDIR, ".mwrite.tmp")
+    tmp = os.path.join(VMDIR, ".mwrite.%d.tmp" % os.getpid())   # runs side by side
     open(tmp, "wb").write(data)
     if attr:
         run(["mattrib", "-i", mt(img), "-r", "-s", "-h", "::" + path], check=False, stderr=subprocess.DEVNULL)
@@ -284,7 +285,7 @@ def cmd_run(a):
         now = time.time() - t0
         while keys and keys[0][0] <= now:
             for k in keys.pop(0)[1]:
-                m.cmd("sendkey " + k)
+                m.cmd("sendkey " + k.replace("/", " "))
         if now >= next_shot:
             ppm = os.path.join(out, "shot%03d.ppm" % nshot)
             m.cmd("screendump " + ppm)
@@ -382,7 +383,7 @@ def main():
     m = Mon(os.path.join(out, "mon.sock"))
     if a.cmd == "key":
         for k in a.args:
-            m.cmd("sendkey " + k)
+            m.cmd("sendkey " + k.replace("/", " "))
     elif a.cmd == "type":
         for ch in " ".join(a.args):
             if ch in KEYMAP:
@@ -391,7 +392,7 @@ def main():
                 k = "shift-" + ch.lower()
             else:
                 k = ch
-            m.cmd("sendkey " + k)
+            m.cmd("sendkey " + k.replace("/", " "))
     elif a.cmd == "shot":
         ppm = os.path.abspath(a.args[0]) + ".ppm"
         m.cmd("screendump " + ppm)
