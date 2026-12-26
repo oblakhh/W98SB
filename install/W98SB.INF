@@ -83,8 +83,7 @@ system.ini,W98SB,"HDma=*",
 system.ini,W98SB,,"HDma=5"
 system.ini,W98SB,"Mpu=*",
 system.ini,W98SB,,"Mpu=330"
-; IrqMode (how the interrupt reaches the game, docs/design.md section 5) is
-; only removed: its default 0 is the one users need
+; IrqMode is only removed: W98SB 0.5.0 wrote it, and W98SB no longer reads it
 system.ini,W98SB,"IrqMode=*",
 
 [W98SB.Ini.Remove]
@@ -100,8 +99,7 @@ system.ini,W98SB,"Prof=*",
 system.ini,W98SB,"EvFlags=*",
 system.ini,W98SB,"EvBoost=*",
 system.ini,W98SB,"PmWait=*",
-system.ini,W98SB,"TestHole=*",
-system.ini,W98SB,"TestHoleEvery=*",
+system.ini,W98SB,"Clock=*",
 ; the helper is running and its file in use: WININIT deletes it at the next start
 wininit.ini,rename,,"NUL=%30%\W98SB\W98SBH.EXE"
 

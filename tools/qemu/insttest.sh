@@ -212,7 +212,9 @@ check "4: removed: no port trapped" sh -c "! grep -q 'ports trapped' '$OUT/res4/
 # ---- boot 5: installed again, W98SB is back
 rm -f "$ST"/*
 setexport > "$ST/RUN.TXT"
-boot 5 --keep
+boot 5 --keep --ini W98SB:Clock=1
+c=$(section W98SB | grep -c -i '^Clock=' || true)
+check "5: SYSTEM.INI [W98SB] has a Clock line for the removal to find (found $c)" test "$c" = 1
 check "5: the INF kept the chosen preset (3)" regval 5 SET.REG '"Preset"="3"'
 check "5: the INF kept the choice of the compatible path" regval 5 SET.REG '"Compatible"="1"'
 check "5: the INF kept the timer fix switched off" regval 5 SET.REG '"TimerFix"="0"'
@@ -241,6 +243,8 @@ mt /AUTOEXEC.BAT > "$OUT/res7/AUTOEXEC.BAT.txt"
 check "7: SYSTEM.INI has no W98SB device line" sh -c "! grep -q -i '^device=.*w98sb' '$OUT/res7/SYSTEM.INI.txt'"
 w=$(section W98SB | grep -c '=' || true)
 check "7: SYSTEM.INI [W98SB] has no keys left (found $w)" test "$w" = 0
+c=$(section W98SB | grep -c -i '^Clock=' || true)
+check "7: SYSTEM.INI [W98SB] has no Clock line (found $c)" test "$c" = 0
 check "7: AUTOEXEC.BAT sets no BLASTER (removal turns the lines into REM lines)" \
   sh -c "! grep -q -i '^ *set blaster' '$OUT/res7/AUTOEXEC.BAT.txt'"
 grep -i 'blaster' "$OUT/res7/AUTOEXEC.BAT.txt" | sed 's/^/        /' || true

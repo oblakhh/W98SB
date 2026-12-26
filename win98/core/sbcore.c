@@ -160,11 +160,11 @@ static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silen
     sbh_log("dsp: play %u Hz flags %x %s block %u bytes on DMA %u at tick %x", s.rate, flags,
             autoinit ? "auto-init" : "single", block_bytes, s.chan, now);
     sbh_wake();
-    /* A single block shorter than 1 ms ends within the command: programs
-     * that test the card with a block of one byte wait for its interrupt in
-     * a counted loop without a port access, which a fast CPU leaves long
-     * before the time-out runs (docs/design.md section 9, "Findings that shaped
-     * the design"). */
+    /* A single block shorter than 1 ms ends a few instructions after the
+     * command (sbh_brief), or within it: programs that test the card with a
+     * block of one byte wait for its interrupt in a counted loop, which a fast
+     * CPU leaves long before the time-out runs (docs/design.md section 9,
+     * "Findings that shaped the design"). */
     if (!autoinit && (u64)(block_bytes / s.bpf) * 1000u < s.rate) {
         if (sbh_brief()) s.brief = 1;
         else xfer_bytes(now, s.left);

@@ -81,7 +81,7 @@ $(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h win98/helper/dsm
 UOUT   := $(OUT)/devmgr
 UCFLAGS := -q -wx -we -bt=windows -bd -ml -zu -s -os -2 -d0 -zastd=c99 -Iwin98/include -Iwin98/devmgr -I$(WATCOM)/h/win
 UWENV  := WATCOM=$(WATCOM) PATH=$(WATCOM)/binl64:$$PATH INCLUDE=$(WATCOM)/h/win:$(WATCOM)/h
-$(OUT)/W98SBUI.DLL: win98/devmgr/w98sbui.c win98/devmgr/w98sbui.rc win98/devmgr/w98sbui.h win98/include/w98sbcfg.h Makefile
+$(OUT)/W98SBUI.DLL: win98/devmgr/w98sbui.c win98/devmgr/w98sbui.rc win98/devmgr/w98sbui.h win98/include/w98sbcfg.h tools/dos/ownotice.h Makefile
 	@mkdir -p $(UOUT)
 	$(UWENV) wcc $(UCFLAGS) -fo=$(UOUT)/w98sbui.obj win98/devmgr/w98sbui.c
 	$(UWENV) wrc -q -r -bt=windows -Iwin98/devmgr -fo=$(UOUT)/w98sbui.res win98/devmgr/w98sbui.rc

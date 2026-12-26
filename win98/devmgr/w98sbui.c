@@ -25,6 +25,7 @@
 #include <windows.h>
 #include "w98sbcfg.h"
 #include "w98sbui.h"
+#include "../../tools/dos/ownotice.h"   /* the DLL links Open Watcom's C run-time library too */
 
 /* ---- the 16-bit property sheet interface of COMMCTRL.DLL */
 #define WM_NOTIFY       0x004E
