@@ -74,7 +74,7 @@ def mread(img, path):
 
 
 def mwrite(img, path, data, attr=None):
-    tmp = os.path.join(VMDIR, ".mwrite.tmp")
+    tmp = os.path.join(VMDIR, ".mwrite.%d.tmp" % os.getpid())   # runs side by side
     open(tmp, "wb").write(data)
     if attr:
         run(["mattrib", "-i", mt(img), "-r", "-s", "-h", "::" + path], check=False, stderr=subprocess.DEVNULL)
