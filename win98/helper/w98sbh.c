@@ -711,9 +711,9 @@ static const char *timer_text(void)
     fix = shm->clk.fix;
     if (fix & 1) return "";
     switch (fix >> 8) {
-    case W98SB_FIX_WHY_OFF:     return timer_want ? "On after a restart of Windows" : "";
-    case W98SB_FIX_WHY_VERSION: return "Not available on this Windows version";
-    default:                    return "Not available (could not be installed)";
+    case W98SB_FIX_WHY_OFF:     return timer_want ? "(after a restart of Windows)" : "";
+    case W98SB_FIX_WHY_VERSION: return "(not on this Windows version)";
+    default:                    return "(could not be installed)";
     }
 }
 
@@ -1463,10 +1463,14 @@ static int status_key(HKEY *k)
     return r == ERROR_SUCCESS;
 }
 
+/* Each value is written when it changes, and once by every helper whatever it
+ * is: an empty text must replace what an earlier helper left there. */
 static void st_set(HKEY k, int i, const char *name, const char *text)
 {
     static char old[8][W98SB_ST_MAX];
-    if (!lstrcmpA(old[i], text)) return;
+    static u8 written[8];
+    if (written[i] && !lstrcmpA(old[i], text)) return;
+    written[i] = 1;
     lstrcpynA(old[i], text, W98SB_ST_MAX);
     RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)old[i], (DWORD)lstrlenA(old[i]) + 1);
 }
@@ -1502,7 +1506,15 @@ static void status_write(const char *driver)
     HKEY k;
     /* the lead in use, when the driver has raised it by itself */
     if (shm && ds_on && shm->direct.rate) dl = (shm->direct.lead * 1000u + shm->direct.rate / 2u) / shm->direct.rate;
+    static int cleared;
     if (!status_key(&k)) return;
+    if (!cleared) {         /* this helper's first status: nothing of an earlier helper or version stays */
+        char name[64];
+        DWORD n = sizeof name;
+        cleared = 1;
+        while (RegEnumValueA(k, 0, name, &n, NULL, NULL, NULL, NULL) == ERROR_SUCCESS && RegDeleteValueA(k, name) == ERROR_SUCCESS)
+            n = sizeof name;
+    }
     st_set(k, 0, W98SB_ST_DRIVER, driver ? driver : "Running");
     if (!driver) {
         path[0] = (ds_on && shm->direct.state == W98SB_DS_ON) || dig_last == 1 ? 'D' : dig_last == 2 || !ds_allow ? 'C' : '?';

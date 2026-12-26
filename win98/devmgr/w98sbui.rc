@@ -33,8 +33,8 @@ BEGIN
     LTEXT "", IDC_VALUES, 26, 130, 214, 8, WS_GROUP | SS_NOPREFIX
 
     CONTROL "Always use &compatible path", IDC_COMPAT, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 152, 226, 10
-    CONTROL "Fix the &timer for DOS games", IDC_TIMER, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 165, 226, 10
-    LTEXT "", IDC_TIMERNOTE, 26, 177, 214, 8, SS_NOPREFIX
-    LTEXT "Changes will pause running audio playback.", -1, 14, 196, 164, 8
-    PUSHBUTTON "&Export log", IDC_EXPORT, 185, 193, 60, 14
+    CONTROL "Fix the &timer for DOS games", IDC_TIMER, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 165, 110, 10
+    LTEXT "", IDC_TIMERNOTE, 126, 166, 116, 8, SS_NOPREFIX
+    LTEXT "Changes will pause running audio playback.", -1, 14, 183, 164, 8
+    PUSHBUTTON "&Export log", IDC_EXPORT, 185, 180, 60, 14
 END

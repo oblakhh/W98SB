@@ -6,12 +6,12 @@
 # what it installed, removes it again and checks every step
 # (docs/testing.md "The installer in the test VM"). Seven boots of one disk:
 #
-#   1  W98SB 0.5.0's INF (from git, it writes a device= line), then this INF
+#   1  W98SB 0.5.0's INF (from git, it writes a device= line), 0.6.0's (it
+#      writes /Q 60 into the helper's Run value), then this INF
 #      twice without the restart prompt (DefaultInstall, 128): an update
 #      removes the old device= line, an installation over an earlier one must
 #      not double a SYSTEM.INI line; then right-click > Install's own command
-#      line (132), which asks for the restart (the screenshots; the runner
-#      ends it after 30 s)
+#      line (132; the runner ends it after 30 s)
 #   2  without vmtest's device= line: the VxD from the registry's StaticVxD
 #      and the helper from the Run key load; the kit's TEST\SBHTEST.BAT passes
 #      with BLASTER from AUTOEXEC.BAT; the helper plays with the installer's
@@ -83,12 +83,17 @@ regval() { tr -d '\r\000' < "$OUT/res$1/$2" 2>/dev/null | grep -i -F "$3"; }
 # ---- boot 1: install twice
 cp "$KIT/W98SB.VXD" "$KIT/W98SBH.EXE" "$KIT/W98SBUI.DLL" "$KIT/W98SB.INF" "$ST/"
 git show v0.5.0:install/W98SB.INF > "$ST/W98SB050.INF"
+git show v0.6.0:install/W98SB.INF > "$ST/W98SB060.INF"
+# what an older helper may have left for the Settings page: this INF and the new helper must clear it
+printf '%s\n"Timer"="On after a restart of Windows"\n"Old"="stale"\n' "[$REGSET\\Status]" | regfile STALE.REG
 { printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB050.INF\r\n'
+  printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB060.INF\r\n'
+  printf '20 C:\\WINDOWS\\REGEDIT.EXE /S C:\\SB\\STALE.REG\r\n'
   printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n'
   printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n'
   printf '30 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 132 C:\\SB\\W98SB.INF\r\n'
   regexport; } > "$ST/RUN.TXT"
-boot 1 --shot-every 4 --seconds 200
+boot 1 --shot-every 4 --seconds 260
 check "1: C:\\W98SB\\W98SB.VXD, W98SBH.EXE and W98SBUI.DLL copied" exists /W98SB/W98SB.VXD
 for f in W98SB.VXD W98SBH.EXE W98SBUI.DLL; do
   mcopy -o -i "$IMG@@1M" "::/W98SB/$f" "$OUT/$f.installed" 2>/dev/null || true
@@ -118,6 +123,7 @@ check "1: the Run key sets no delay (the preset does)" sh -c "! tr -d '\\000' < 
 check "1: the delay preset is Balanced" regval 1 SET.REG '"Preset"="2"'
 check "1: the compatible path is not forced" regval 1 SET.REG '"Compatible"="0"'
 check "1: the timer fix is on" regval 1 SET.REG '"TimerFix"="1"'
+check "1: the INF cleared an older version's status texts" sh -c "! tr -d '\\000' < '$OUT/res1/SET.REG' | grep -q -e '\"Old\"' -e 'On after a restart'"
 check "1: the entry's driver key names the page (EnumPropPages)" \
   regval 1 CLASS.REG '"EnumPropPages"="C:\\W98SB\\W98SBUI.DLL,EnumPropPages"'
 check "1: Add/Remove Programs has the UninstallString" regval 1 UNINST.REG '"UninstallString"='
@@ -173,6 +179,7 @@ check "2: /EXPORT: with the running helper's log, written just now" \
   sh -c "grep -q 'W98SBH.LOG, written just now' '$OUT/res2/W98SB-log.txt' && grep -q 'helper: delays: preset Relaxed' '$OUT/res2/W98SB-log.txt'"
 check "2: /EXPORT left its answer for the page" regval 2 SET.REG '"Export"="The log is saved as C:\\WINDOWS\\Desktop\\W98SB-log.txt."'
 check "2: the status for the page: the driver runs" regval 2 SET.REG '"Driver"="Running"'
+check "2: the status for the page: nothing at the timer fix's check box" regval 2 SET.REG '"Timer"=""'
 check "2: the status for the page: what Relaxed buffers on the compatible path" \
   regval 2 SET.REG '"Buffers"="Digital sound: 150 ms, FM: 120 ms"'
 dn=$(tr -d '\r\000' < "$OUT/res2/HKDD.REG" 2>/dev/null | grep -i -A2 '"HardWareKey"="ROOT\\\\W98SB\\\\0000"' || true)
@@ -182,7 +189,9 @@ check "2: Config Manager runs the entry with no problem" sh -c "echo '$dn' | gre
 # ---- boot 3: disabled in Device Manager (CSConfigFlags 1, as its check box writes it)
 rm -f "$ST"/*
 printf '%s\n"CSConfigFlags"=hex:00,00,00,00\n\n[-%s]\n' "[$CSKEY]" "$REGENUM" | regfile REMOVE.REG
-{ setexport; printf '20 C:\\WINDOWS\\REGEDIT.EXE /S C:\\SB\\REMOVE.REG\r\n'; } > "$ST/RUN.TXT"
+# the helper writes its status when the Run key starts it: give it five seconds before the export
+{ printf '20 C:\\COMMAND.COM /C C:\\WINDOWS\\COMMAND\\CHOICE.COM /C:N /N /T:N,05\r\n'
+  setexport; printf '20 C:\\WINDOWS\\REGEDIT.EXE /S C:\\SB\\REMOVE.REG\r\n'; } > "$ST/RUN.TXT"
 boot 3 --keep
 tr -d '\r' < "$OUT/res3/debugcon.log" | grep 'init:' | sed 's/^/        /' || true
 check "3: disabled: W98SB.VXD stays off" grep -q 'disabled in Device Manager' "$OUT/res3/debugcon.log"

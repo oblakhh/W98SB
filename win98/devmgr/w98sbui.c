@@ -225,10 +225,10 @@ static void status(HWND dlg)
         reg_get(HKLM, W98SB_REG_STATUS, W98SB_ST_PATH, path, sizeof path);
         if (!path[0]) lstrcpy(path, "??");
     } else path[0] = 0;
-    /* under the timer fix's check box: what it is for, or the helper's word on why it is not as the box says */
+    /* beside the timer fix's check box: the helper's word when the fix is not as the box says, else nothing */
     b[0] = 0;
     if (helper) reg_get(HKLM, W98SB_REG_STATUS, W98SB_ST_TIMER, b, sizeof b);
-    text(dlg, IDC_TIMERNOTE, b[0] ? b : "Gives games the timer rate they ask for (Epic Pinball)");
+    text(dlg, IDC_TIMERNOTE, b);
     values(dlg);
     if (changed) reflow(dlg);
 }
