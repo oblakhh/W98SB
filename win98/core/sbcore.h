@@ -31,6 +31,10 @@ u32  sbh_dma_read(u32 chan, u8 *dst, u32 n);
 void sbh_dma_prepare(u32 chan);
 /* The SB interrupt line: 1 = a new request (an edge), 0 = acknowledged. */
 void sbh_irq(int level);
+/* n bytes of the transfer's samples (flags W98SB_PCM_*, rate in frames per
+ * second), taken at now. Nonzero: the environment plays them itself (the
+ * direct path, docs/design.md section 11); 0: they go into a PCM record. */
+int  sbh_pcm(u8 flags, u32 rate, u32 now, const u8 *data, u32 n);
 /* One record for the helper: header (type, flags, time), then a and b. */
 void sbh_out(u8 type, u8 flags, u32 time, const void *a, u32 alen, const void *b, u32 blen);
 /* A transfer or a timed event is pending: sb_poll must be called about

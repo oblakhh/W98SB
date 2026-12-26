@@ -219,7 +219,7 @@ static void xfer_run(u32 now)
             got = sbh_dma_read(s.chan, chunk, n);
             if (got) {
                 u32 rate = s.rate;
-                sbh_out(W98SB_REC_PCM, s.flags, now, &rate, 4, chunk, got);
+                if (!sbh_pcm(s.flags, rate, now, chunk, got)) sbh_out(W98SB_REC_PCM, s.flags, now, &rate, 4, chunk, got);
                 sb_stats.pcm_bytes += got;
             }
         }

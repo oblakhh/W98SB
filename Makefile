@@ -23,7 +23,7 @@ MINGW  ?= i686-w64-mingw32-gcc
 MCFLAGS := -O2 -march=i686 -mno-sse -mfpmath=387 -fno-asynchronous-unwind-tables -Wall -Wextra -Iwin98/include
 MLDFLAGS := -nostartfiles -nodefaultlibs -Wl,-e,_start@0 -Wl,--disable-dynamicbase,--disable-nxcompat,--no-insert-timestamp -s
 
-VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj
+VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj $(VOUT)/direct.obj
 VHDRS  := $(wildcard win98/vxd/*.h win98/core/*.h win98/include/*.h)
 
 all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/W98SBH.EXE dos
@@ -31,7 +31,7 @@ all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/W98SBH.EXE dos
 $(VOUT)/%.obj: win98/vxd/%.c $(VHDRS)
 	@mkdir -p $(VOUT)
 	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $<
-$(VOUT)/sbcore.obj: win98/core/sbcore.c $(VHDRS)
+$(VOUT)/sbcore.obj $(VOUT)/direct.obj: $(VOUT)/%.obj: win98/core/%.c $(VHDRS)
 	@mkdir -p $(VOUT)
 	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $<
 
@@ -70,7 +70,7 @@ $(OUT)/opl3.o: win98/helper/nuked/opl3.c win98/helper/nuked/opl3.h win98/helper/
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) -O3 $(OPLFLAGS) -c $< -o $@
 
-$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h $(OUT)/opl3.o win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/version.h
+$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h win98/helper/dsmix.h $(OUT)/opl3.o win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/version.h
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) $(OPLFLAGS) -Iwin98/helper win98/helper/w98sbh.c $(OUT)/opl3.o $(MLDFLAGS) \
 	    -Wl,--subsystem,windows -lkernel32 -luser32 -lwinmm -lgcc -o $@
@@ -85,6 +85,10 @@ test:
 	$(OUT)/test_sbcore
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_latency.c -o $(OUT)/test_latency
 	$(OUT)/test_latency
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_direct.c win98/core/direct.c -o $(OUT)/test_direct
+	$(OUT)/test_direct
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_dsmix.c -o $(OUT)/test_dsmix
+	$(OUT)/test_dsmix
 	python3 -I tools/check_version.py
 
 kit: all

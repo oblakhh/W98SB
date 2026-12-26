@@ -63,6 +63,7 @@ static struct {
     u32 tick, fast, idle;
     u32 last_tick_ms;
     u32 prof_iret;                  /* [W98SB] Prof=1: VPICD reports the end of each simulated interrupt */
+    u32 ds_page, ds_pages, ds_proc; /* the direct path: the locked pages of the helper's buffer, its process */
     u8  ready;
 } g;
 
@@ -229,6 +230,65 @@ void sbh_out(u8 type, u8 flags, u32 time, const void *a, u32 alen, const void *b
         }
     }
     g_shm->wr += total;             /* the padding bytes are whatever was there */
+}
+
+/* ------------------------------------------------------------ the direct path
+ * The helper lends a looping DirectSound buffer, and the transfer's sound is
+ * written straight into it (win98/core/direct.c, docs/design.md section 11).
+ * This is memory of DirectSound or of the sound card's driver, so the VxD
+ * takes it only above 2 GB (the same address in every context), only when it
+ * reads the helper's magic words at both ends, and only when its pages lock:
+ * the time-out writes it and may not fault. It lets go when the helper says
+ * so, closes its handle or ends (DIOC_CLOSEHANDLE), when no cursor pair came
+ * for DSD_STALE_MS, and at System_Exit. */
+int sbh_pcm(u8 flags, u32 rate, u32 now, const u8 *data, u32 n)
+{
+    return dsd_pcm(flags, rate, now, data, n);
+}
+
+static const char *const ds_why[] = { "?", "the helper said so", "no cursor pair for 3 s", "the helper's handle was closed",
+                                      "Windows ends" };
+
+/* the pages stay locked until the core has let the buffer go, by whichever way */
+static void ds_unlock(void)
+{
+    if (!g.ds_pages || dsd_attached()) return;
+    vmm_lin_page_unlock(g.ds_page, g.ds_pages, 0);
+    g.ds_pages = 0;
+    sbh_log("direct: stopped (%s)", ds_why[dsd_why() < 5 ? dsd_why() : 0]);    /* the VxD's own copy: the helper can
+                                                                               write the shared one */
+}
+
+static void ds_detach(u32 why, int wipe)
+{
+    dsd_detach(why, wipe);
+    ds_unlock();
+}
+
+static u32 ds_attach(const struct w98sb_ds_attach *a, u32 proc)
+{
+    const u32 *w;
+    u32 r, page, pages;
+    ds_detach(W98SB_DS_WHY_HELPER, 0);  /* the helper detaches first when it wants the old buffer cleared */
+    if (a->addr < 0x80000000u || (a->addr & 3) || (a->bytes & 3) || a->bytes < DSD_MIN_FRAMES * 4u ||
+        a->bytes > DSD_MAX_FRAMES * 4u || a->addr > 0xFFC00000u - a->bytes)
+        return W98SB_DS_ERR_RANGE;
+    /* Lock first: an address with nothing behind it would fault in ring 0 at
+     * the first read. _LinPageLock refuses such a range, and what it took is
+     * present. */
+    page = a->addr >> 12;
+    pages = ((a->addr + a->bytes + 4095u) >> 12) - page;
+    if (!vmm_lin_page_lock(page, pages, 0)) return W98SB_DS_ERR_LOCK;
+    w = (const u32 *)a->addr;
+    r = w[0] != W98SB_DS_MAGIC0 || w[1] != W98SB_DS_MAGIC1;
+    w = (const u32 *)(a->addr + a->bytes - 8);
+    r |= w[0] != W98SB_DS_MAGIC0 || w[1] != W98SB_DS_MAGIC1;
+    if (r) r = W98SB_DS_ERR_MAGIC;
+    else r = dsd_attach((u8 *)a->addr, a->bytes / 4u, a->rate, a->lead_ms, a->gain, now_ticks());
+    if (r) { vmm_lin_page_unlock(page, pages, 0); return r; }
+    g.ds_page = page; g.ds_pages = pages; g.ds_proc = proc;
+    sbh_log("direct: buffer at %x, %u bytes, %u Hz, %u ms beyond the write cursor", a->addr, a->bytes, a->rate, a->lead_ms);
+    return W98SB_DS_OK;
 }
 
 /* ------------------------------------------------------------ virtual DMA */
@@ -592,7 +652,7 @@ void __cdecl w98sb_tick(void)
 
 static void tick_body(void)
 {
-    u32 ms;
+    u32 ms, now;
     g.tick = 0;
     if (!g.ready) return;
     if (g_shm) {
@@ -601,8 +661,11 @@ static void tick_body(void)
         if (g.last_tick_ms && ms - g.last_tick_ms > g_shm->stat_late_ms) g_shm->stat_late_ms = ms - g.last_tick_ms;
         g.last_tick_ms = ms;
     }
-    if (sb_poll(now_ticks())) g.idle = 0;
+    now = now_ticks();
+    if (sb_poll(now)) g.idle = 0;
     else g.idle++;
+    dsd_tick(now);                      /* after the poll: it judges the lead the poll left */
+    ds_unlock();
     if (g.wait_pm) irq_wait_pm_check();
     if (g.idle < 2000 || g.wait_pm) { tick_arm(); return; }
     if (g.fast) { vtd_end_min_int_period(1); g.fast = 0; }     /* two seconds without a transfer */
@@ -807,6 +870,7 @@ static u32 shm_alloc(void)
     g_shm->version = W98SB_VERSION;
     g_shm->ring_bytes = W98SB_RING_BYTES;
     g_shm->diag.magic = W98SB_DIAG_MAGIC;
+    dsd_init(&g_shm->direct, g_shm->mixer);
     log_attach();
     return 1;
 }
@@ -913,7 +977,29 @@ static u32 ioctl(struct dioc_params *p)
     struct w98sb_info *info;
     switch (p->io_control_code) {
     case DIOC_OPEN:
-    case DIOC_CLOSEHANDLE:
+        return 0;
+    case DIOC_CLOSEHANDLE:              /* also when the helper dies: Windows closes its handles. The buffer may be
+                                           gone already, so nothing more is written, not even silence */
+        if (g.ds_pages && p->process_tag == g.ds_proc) ds_detach(W98SB_DS_WHY_CLOSED, 0);
+        return 0;
+    case W98SB_IOCTL_DS_ATTACH:
+        if (!g_shm || !p->in_buf || p->in_size < sizeof(struct w98sb_ds_attach) || !p->out_buf || p->out_size < 4)
+            return ERROR_INVALID_PARAMETER;
+        *(u32 *)p->out_buf = ds_attach((const struct w98sb_ds_attach *)p->in_buf, p->process_tag);
+        if (p->bytes_returned) *(u32 *)p->bytes_returned = 4;
+        return 0;
+    case W98SB_IOCTL_DS_DETACH:         /* in: u32, nonzero: the buffer may be gone (lost), do not clear it */
+        if (g_shm) ds_detach(W98SB_DS_WHY_HELPER, !(p->in_buf && p->in_size >= 4 && *(const u32 *)p->in_buf));
+        return 0;
+    case W98SB_IOCTL_DS_TIME:
+        if (!p->out_buf || p->out_size < 4) return ERROR_INVALID_PARAMETER;
+        *(u32 *)p->out_buf = now_ticks();
+        if (p->bytes_returned) *(u32 *)p->bytes_returned = 4;
+        return 0;
+    case W98SB_IOCTL_DS_PAIR:
+        if (!g_shm || !p->in_buf || p->in_size < sizeof(struct w98sb_ds_pair)) return ERROR_INVALID_PARAMETER;
+        dsd_pair(((const struct w98sb_ds_pair *)p->in_buf)->time, ((const struct w98sb_ds_pair *)p->in_buf)->play,
+                 ((const struct w98sb_ds_pair *)p->in_buf)->write, now_ticks());
         return 0;
     case W98SB_IOCTL_INFO:
         if (!p->out_buf || p->out_size < sizeof *info) return ERROR_INVALID_PARAMETER;
@@ -948,6 +1034,7 @@ u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi)
         if (g.ready && vm == g.owner) { sbh_log("owner: VM %x ends", vm); owner_release(now_ticks()); }
         return 0;
     case SYSTEM_EXIT:
+        if (g_shm) ds_detach(W98SB_DS_WHY_EXIT, 0);
         g.ready = 0;
         if (g.tick) { vmm_cancel_time_out(g.tick); g.tick = 0; }
         if (g.fast) { vtd_end_min_int_period(1); g.fast = 0; }

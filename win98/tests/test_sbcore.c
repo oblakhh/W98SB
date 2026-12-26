@@ -41,6 +41,7 @@ void sbh_out(u8 type, u8 flags, u32 time, const void *a, u32 alen, const void *b
     if (type == W98SB_REC_MIDI) { midi_recs++; last_midi = *(const u8 *)a; }
     if (type == W98SB_REC_STOP) stops++;
 }
+int sbh_pcm(u8 flags, u32 rate, u32 now, const u8 *data, u32 n) { (void)flags; (void)rate; (void)now; (void)data; (void)n; return 0; }
 void sbh_wake(void) { wakes++; }
 void sbh_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); puts(""); }
 

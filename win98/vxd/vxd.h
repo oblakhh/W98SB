@@ -6,6 +6,7 @@
 
 #include "vmm.h"
 #include "sbcore.h"
+#include "direct.h"
 #include "version.h"
 
 extern struct w98sb_shm *g_shm;     /* NULL until Device_Init has allocated it */

@@ -16,11 +16,37 @@ typedef signed int s32;
 typedef unsigned long long u64;
 
 #define W98SB_DEVICE      "\\\\.\\W98SB"      /* CreateFile name of the static VxD */
-#define W98SB_VERSION     1u
+#define W98SB_VERSION     2u                  /* 2: the direct path (struct w98sb_direct, the DS ioctls) */
 #define W98SB_MAGIC       0x42533839u         /* "98SB" */
 
 /* DeviceIoControl codes */
 #define W98SB_IOCTL_INFO  1u                  /* out: struct w98sb_info */
+/* The direct path (docs/design.md section 11): the helper hands the VxD a
+ * DirectSound buffer, and the VxD writes the digital sound into it. */
+#define W98SB_IOCTL_DS_ATTACH 4u              /* in: struct w98sb_ds_attach, out: u32 W98SB_DS_ERR_* (0: writing starts
+                                                 with the first pair) */
+#define W98SB_IOCTL_DS_DETACH 5u              /* the VxD stops writing and clears the buffer. in (optional): u32,
+                                                 nonzero: the buffer may be gone, it is not touched any more */
+#define W98SB_IOCTL_DS_TIME   6u              /* out: u32, the VxD's clock (ticks) */
+#define W98SB_IOCTL_DS_PAIR   7u              /* in: struct w98sb_ds_pair */
+
+/* The buffer is 16-bit signed stereo and plays in a loop at rate frames per
+ * second. The helper puts the two magic words at its start and at its end;
+ * the VxD writes only when it reads them there. */
+#define W98SB_DS_MAGIC0   0x42533839u
+#define W98SB_DS_MAGIC1   0x21525744u
+struct w98sb_ds_attach {
+    u32 addr;               /* the buffer's first byte, as Lock gave it: above 2 GB */
+    u32 bytes;              /* 4 per frame */
+    u32 rate;
+    u32 lead_ms;            /* sound is written this far beyond the write cursor: 1 to 200 */
+    u32 gain;               /* the make-up gain, 4.12 fixed point (4096: none) */
+};
+struct w98sb_ds_pair {
+    u32 time;               /* W98SB_IOCTL_DS_TIME's answer from just before GetCurrentPosition */
+    u32 play, write;        /* what GetCurrentPosition gave, in bytes */
+};
+enum { W98SB_DS_OK, W98SB_DS_ERR_RANGE, W98SB_DS_ERR_FORMAT, W98SB_DS_ERR_MAGIC, W98SB_DS_ERR_LOCK };
 
 struct w98sb_info {
     u32 version;            /* W98SB_VERSION */
@@ -99,6 +125,37 @@ struct w98sb_diag {
     volatile u32 pm_miss;                       /* mode 2: an event that waited for protected mode found the VM in V86 mode (its time-out ran out) */
 };
 
+/* The direct path's state and counters (the VxD writes, the helper reports). */
+#define W98SB_DS_OFF      0   /* no buffer: digital sound goes to the ring */
+#define W98SB_DS_WAIT     1   /* a buffer, no cursor pair yet: still the ring */
+#define W98SB_DS_ON       2   /* the VxD writes the buffer (transfers at its rate; others go to the ring) */
+enum { W98SB_DS_WHY_NONE, W98SB_DS_WHY_HELPER, W98SB_DS_WHY_STALE, W98SB_DS_WHY_CLOSED, W98SB_DS_WHY_EXIT };
+#define W98SB_DS_BUCKETS  8   /* time between two time-outs: up to 1.5, 2, 3, 5, 10, 20, 50 ms, more */
+struct w98sb_direct {
+    volatile u32 state;         /* W98SB_DS_* */
+    volatile u32 why;           /* why it last stopped: W98SB_DS_WHY_* */
+    volatile u32 attaches;
+    volatile u32 rate, lead, dist;  /* the buffer's rate; frames kept beyond the write cursor; write minus play cursor */
+    volatile u32 frames;        /* frames of the DOS program's sound taken (written or lost) */
+    volatile u32 ring_chunks;   /* chunks that went to the ring while a buffer was attached (another rate) */
+    volatile u32 gaps;          /* polls whose sound came after the play cursor had passed its place */
+    volatile u32 lost;          /* the frames not written because of that */
+    volatile u32 gap_max;       /* the most in one poll */
+    volatile u32 unsafe;        /* frames written between the play and the write cursor */
+    volatile u32 starts;        /* a stream started (the first sound, or after a pause) */
+    volatile u32 resyncs;       /* started anew because the lead was off */
+    volatile u32 drops, dups;   /* drift: single frames left out, repeated */
+    volatile u32 limited;       /* samples the soft limiter bent */
+    volatile s32 ahead_min, ahead_max;  /* frames beyond the write cursor after a time-out's poll */
+    volatile u32 ahead_sum, ahead_n;
+    volatile u32 tick_hist[W98SB_DS_BUCKETS];   /* time between two time-outs while a stream ran */
+    volatile u32 tick_max;      /* the longest, in ticks */
+    volatile u32 pairs, pairs_slow;     /* cursor pairs taken, dropped because the helper was interrupted between */
+    volatile u32 pair_gap_max;  /* the longest time without a fresh pair, ticks */
+    volatile u32 err_sum, err_big, err_far;  /* reported minus extrapolated play cursor: |frames| summed, more than
+                                                5 ms away, the cursor set anew (five in a row more than 20 ms away) */
+};
+
 struct w98sb_shm {
     u32 magic;              /* 0x00 W98SB_MAGIC */
     u32 version;            /* 0x04 */
@@ -115,7 +172,8 @@ struct w98sb_shm {
     u8  mixer[256];         /* 0x100 the SB16 mixer registers as the DOS program set them */
     u8  log[W98SB_LOG_BYTES];
     u8  ring[W98SB_RING_BYTES];
-    struct w98sb_diag diag; /* appended: a helper that does not know it reads the rest as before */
+    struct w98sb_diag diag;
+    struct w98sb_direct direct;
 };
 
 #endif
