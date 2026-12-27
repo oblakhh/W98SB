@@ -9,6 +9,8 @@
     w98vm.py key OUT KEY [KEY ...]      QEMU sendkey names to a started VM
     w98vm.py type OUT TEXT              type plain text
     w98vm.py shot OUT FILE.png          screenshot of a started VM
+    w98vm.py click OUT X Y [left|right|none]   move the mouse to that pixel of the
+                                        screenshot and click there (default left)
     w98vm.py hmp OUT COMMAND            any monitor command
     w98vm.py stop OUT [--commit NAME]   quit a started VM, read C:\\SB\\RES back;
                                         --commit: its disk becomes $SBVM_DIR/NAME
@@ -169,6 +171,38 @@ class Mon:
         self.s.sendall((c + "\n").encode())
         time.sleep(0.15)
         return self.drain()
+
+    def send(self, c, wait=0.02):
+        """a command whose answer nobody reads (the mouse's many small steps)"""
+        self.s.sendall((c + "\n").encode())
+        time.sleep(wait)
+        try:
+            self.s.setblocking(False)
+            while self.s.recv(65536):
+                pass
+        except OSError:
+            pass
+        finally:
+            self.s.settimeout(0.5)
+
+
+def click(m, x, y, button):
+    """The guest has a PS/2 mouse, which only moves relatively: into the top
+    left corner first, then out to the pixel in steps of 2, which Windows 98
+    does not accelerate (a step of 30 moves the pointer further than 30)."""
+    for _ in range(60):
+        m.send("mouse_move -30 -30")
+    time.sleep(0.2)
+    cx = cy = 0
+    while cx < x or cy < y:
+        dx, dy = min(2, x - cx), min(2, y - cy)
+        m.send("mouse_move %d %d" % (dx, dy))
+        cx += dx
+        cy += dy
+    time.sleep(0.2)
+    if button != "none":
+        m.send("mouse_button %d" % (2 if button == "right" else 1), 0.1)
+        m.send("mouse_button 0", 0.1)
 
 
 def to_png(ppm, png):
@@ -363,7 +397,7 @@ def main():
         s.add_argument("--keep", action="store_true")
         s.add_argument("--golden", default="golden.img")
         s.add_argument("--keep-disk", action="store_true")
-    for n in ("key", "type", "shot", "hmp"):
+    for n in ("key", "type", "shot", "hmp", "click"):
         s = sub.add_parser(n)
         s.add_argument("out")
         s.add_argument("args", nargs="+")
@@ -397,6 +431,10 @@ def main():
         ppm = os.path.abspath(a.args[0]) + ".ppm"
         m.cmd("screendump " + ppm)
         to_png(ppm, os.path.abspath(a.args[0]))
+    elif a.cmd == "click":
+        if len(a.args) not in (2, 3) or (a.args[2:] or ["left"])[0] not in ("left", "right", "none"):
+            sys.exit("usage: w98vm.py click OUT X Y [left|right|none]")
+        click(m, int(a.args[0]), int(a.args[1]), (a.args[2:] or ["left"])[0])
     elif a.cmd == "hmp":
         sys.stdout.write(m.cmd(" ".join(a.args)).decode(errors="replace"))
     return 0
