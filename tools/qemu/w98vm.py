@@ -25,6 +25,10 @@ Options of run/start:
                      DMA 3/7) for Windows' own sound driver, writing OUT/out.wav
     --retrace dumb|precise  QEMU's VGA retrace bit (port 3DAh): dumb (QEMU's
                      default) flips on every read, precise follows a frame
+    --pci BDF        hand a host PCI device to the guest (vfio-pci,host=BDF; the
+                     device is bound to vfio-pci and /dev/vfio/<group> is yours).
+                     Shut Windows down before "stop": a QEMU that quits with the
+                     device's interrupt pending can upset the host's interrupt line
     --seconds N      give up after N seconds (default 240) and quit QEMU
     --shot-every S   screenshot period (default 10 s; OUT/shotNNN.png)
     --keys "T:key key;T:key"   sendkey at T seconds after start (key/MS holds it
@@ -279,6 +283,8 @@ def qemu(a, out, c):
     if a.sound != "none":
         q += ["-audiodev", "wav,id=snd,path=%s" % os.path.join(out, "out.wav"),
               "-device", "sb16,audiodev=snd" + (",iobase=0x240,irq=10,dma=3,dma16=7" if a.sound == "sb16-240" else "")]
+    for host in a.pci:      # a host PCI device handed to the guest (bound to vfio-pci on the host)
+        q += ["-device", "vfio-pci,host=%s" % host]
     if a.trace:
         q += ["-trace", "enable=%s,file=%s" % (a.trace, os.path.join(out, "trace.log"))]
     log = open(os.path.join(out, "qemu.log"), "w")
@@ -397,6 +403,7 @@ def main():
         s.add_argument("--shot-every", type=float, default=10)
         s.add_argument("--keys", default="")
         s.add_argument("--trace", default="")
+        s.add_argument("--pci", action="append", default=[], metavar="BDF")
         s.add_argument("--mem", type=int, default=256)
         s.add_argument("--keep", action="store_true")
         s.add_argument("--golden", default="golden.img")
