@@ -8,7 +8,7 @@ instead.** Start the game from the desktop, and its digital sound, OPL3
 FM music and General MIDI come out of whatever sound card Windows has a
 driver for.
 
-Version 0.7.0. The [release notes](RELEASE-NOTES.md)
+Version 0.8.0. The [release notes](RELEASE-NOTES.md)
 tell you what it brings and what it was tested on.
 
 ## At a glance
@@ -61,7 +61,7 @@ first: the project's `docs/compat.md` has a line for each game.
 
 ## Quick start
 
-1. Unzip `w98sb-0.7.0.zip`, for example to `C:\`. You get one folder,
+1. Unzip `w98sb-0.8.0.zip`, for example to `C:\`. You get one folder,
    `W98SBKIT`.
 2. Right-click `W98SB.INF` in that folder and choose **Install**. It is
    done within a second and shows no dialog. It copies W98SB's three
@@ -441,7 +441,7 @@ You build on Linux with GNU make, gcc, python3, Open Watcom V2 (in
 
     make            # W98SB.VXD, W98SBH.EXE, W98SBUI.DLL, the VM runner, the DOS test programs
     make test       # the SB core's host tests and the version check
-    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.7.0.zip
+    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.8.0.zip
     make clean
 
 If you would rather not install the toolchain, `tools/docker-build.sh`
