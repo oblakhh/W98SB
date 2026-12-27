@@ -142,12 +142,14 @@ row in [design.md](design.md) section 10 as well.
   more (section 12), and whether a heavier game makes gaps that are
   heard in the music is not known. Sessions with each preset and the
   helper's log (the gaps it counts) would settle them.
-- **FM after the helper starts anew.** A new helper's OPL3 starts from
-  reset. A game that is playing has written its instruments to the old
-  one, so its music can sound wrong until it writes them again. How
-  games sound through a restart is not tested. The driver could keep
-  the OPL registers as the game last wrote them (two arrays of 256
-  bytes in the shared memory) for a new helper to replay.
+- **FM music through a restart of the helper, by ear.** A new helper
+  starts with the FM chip's registers as the game last wrote them
+  ([design.md](design.md) section 12), without the key-on bits. The
+  test program's notes come back right in the VM. No game has been
+  heard through a restart on a real PC: whether the missing held notes
+  are noticed, and whether a game's rhythm section (BDh) or 4-operator
+  voices come back as they were. A game with FM music and a change on
+  the Settings page while it plays would tell.
 
 ## FM for Windows programs
 

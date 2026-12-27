@@ -626,7 +626,13 @@ is not paged out, because the VxD writes it at event time.
 
 The VxD and the helper come from the same kit and are replaced
 together. A helper that finds another interface version says so in its
-log (`W98SB.VXD is of another version than W98SBH.EXE`) and ends.
+log (`W98SB.VXD is of another version than W98SBH.EXE`) and ends, and
+the Settings page then says `Not loaded (W98SBH.EXE is of another
+version)`. The version is 4 since the shared memory ends with the FM
+chip's registers (`opl_reg`, section 12). The helper takes the fields
+at the memory's end only when the size the VxD names reaches that far,
+and that size is the whole structure's, so a longer structure needs a
+new version.
 
 Four more control codes carry the direct path (section 11):
 `W98SB_IOCTL_DS_ATTACH` (in `struct w98sb_ds_attach`: the buffer's
@@ -1244,6 +1250,45 @@ stops it and clears all of it, so that no sound and no magic word of
 ours stays in memory Windows hands out again. A lost buffer does not
 lock and is released as it is.
 
+**A new helper takes the chip over.** A helper's synthesizer starts
+empty, but a game that is playing wrote its instruments long ago and
+writes only pitches and keys from then on. So the core keeps the last
+value written to each of the chip's registers, both register sets, 512
+bytes at the end of the shared memory (`opl_reg`, written in
+`sbcore.c` where the write becomes a record, so it holds what reached
+the synthesizer, from the DOS boxes and from the System VM alike,
+section 16). It keeps them whether a helper runs or not. A helper that
+starts notes the ring's write position first, then loads the registers
+into its synthesizer (`win98/helper/oplload.h`) and then plays the ring
+from that position. A write that falls between the two is in both and
+simply comes again. The order a game wrote the registers in is lost, so
+they are loaded in an order that suits any: OPL3 enable (105h) first,
+because it decides what the second register set, the waveforms above 3
+and the output bits of C0h mean, then the 4-operator pairs (104h), 01h
+and 08h, then the operators and each channel's feedback, connection and
+outputs, and last the pitches and BDh.
+
+The key-on bits (B0h-B8h bit 5, and the five drums of BDh) are not
+loaded. A set bit says that the game struck a note and has not released
+it. It does not say that the note still sounds: most instruments die
+away under a held key, and a game that has ended or is paused may have
+left its bits set. Loaded, every such note would be struck anew, all at
+the same instant, as a chord nobody played, and after a helper that
+starts late it would hang for good. Left out, a note that was sounding
+is missing until the game strikes the next one, and that one has its
+instrument. The timers (02h-04h) are not the synthesizer's.
+
+Tested on the host with Nuked OPL3 (`test_oplload`: a synthesizer
+loaded this way plays the next note at the same level and pitch as the
+one that heard every write, on both register sets, and held keys stay
+silent) and in the VM (`tests/vm/fmkeep.bat`: FMTEST plays its two
+notes, a helper is started with `/RESTART`, and `FMTEST /K` strikes
+the two keys without writing the instruments: the new helper's
+recording has both notes at their pitch, its log says `FM registers
+taken over from the driver at the start: 18 set`, and the same keys on
+an empty chip are silent). Games through a restart on a real PC are
+not heard yet ([open-points.md](open-points.md)).
+
 ## 13. The page in Device Manager
 
 W98SB's entry in Device Manager has a page of its own, "Settings",
@@ -1339,11 +1384,11 @@ is playing: the emulated card runs on in the driver (section 4), so the
 game notices nothing, and you hear a pause while no helper plays.
 Digital sound comes back with the new helper, through the ring or, a
 moment later, through a new DirectSound buffer. In the test VM a helper
-restarted in the middle of SBTEST's tones takes the sound over. FM is
-the weak spot: the new helper's OPL3 starts from reset and knows
-nothing of the registers the game wrote before, so music can sound
-wrong until the game has set its instruments again
-([open-points.md](open-points.md)).
+restarted in the middle of SBTEST's tones takes the sound over. FM
+goes on with the game's next notes: the new helper's OPL3 starts with
+the registers the game wrote before (section 12, "A new helper takes
+the chip over"), and only a note that was sounding at that moment is
+missing.
 
 **The status comes through the registry, on request.** A 16-bit DLL
 sees neither the helper's memory nor the driver's. So the running

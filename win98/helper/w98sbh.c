@@ -68,6 +68,7 @@
 #include "nuked/opl3.h"
 #include "latency.h"
 #include "dsmix.h"
+#include "oplload.h"
 #include "timerfix.h"
 
 typedef long long s64;
@@ -290,6 +291,20 @@ static void opl_skip(u32 ticks)
         oplq_n--;
         opl_quiet = 0;
     }
+}
+
+/* The registers the programs wrote before this helper started, from the
+   VxD's copy (oplload.h): the instruments are there for the next note. What
+   is written while they are read is in the ring too and comes again. */
+static u32 n_opl_kept;
+static void opl_wr(void *ctx, unsigned reg, unsigned char v) { (void)ctx; OPL3_WriteReg(&chip, (u16)reg, v); }
+static void opl_takeover(void)
+{
+    static u8 regs[W98SB_OPL_REGS];
+    u32 i;
+    if (shm_bytes < sizeof *shm) return;
+    for (i = 0; i < W98SB_OPL_REGS; i++) regs[i] = shm->opl_reg[i];
+    n_opl_kept = opl_load(regs, opl_wr, NULL);
 }
 
 /* n frames of FM into buf (stereo), register writes applied at their times */
@@ -821,6 +836,7 @@ static void save_log(const char *dev)
         fput(f, "helper: midi %lu ms after the time stamp; bytes sent late by <=1 ms %lu, <=5 %lu, <=10 %lu, "
              "<=20 %lu, <=40 %lu, more %lu; clock mismatches %lu\r\n", midi_lat_ms, n_midi_late[0], n_midi_late[1],
              n_midi_late[2], n_midi_late[3], n_midi_late[4], n_midi_late[5], n_midi_clock);
+        fput(f, "helper: FM registers taken over from the driver at the start: %lu set\r\n", n_opl_kept);
         fput(f, "helper: volume boost %ld dB%s, limited samples %lu\r\n", makeup_db,
              makeup_over ? " (/V on the command line)" : "", n_limited);
         fput(f, "helper: delays: %s; waveOut: /Q %lu ms, /P %lu ms; DirectSound: /DL %lu ms, /FL %lu ms\r\n", cfg_text(),
@@ -1798,6 +1814,7 @@ void __stdcall start(void)
     for (i = 30; i > 0; i--) gain[i] = gain[i + 1] * 26029 >> 15;  /* - 2 dB */
     gain[0] = 0;
     OPL3_Reset(&chip, RATE);
+    opl_takeover();
 
     if (wav_path) {
         wavf = CreateFileA(wav_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);

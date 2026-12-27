@@ -16,7 +16,7 @@ typedef signed int s32;
 typedef unsigned long long u64;
 
 #define W98SB_DEVICE      "\\\\.\\W98SB"      /* CreateFile name of the static VxD */
-#define W98SB_VERSION     3u                  /* 3: struct w98sb_diag without the counters of the removed interrupt path */
+#define W98SB_VERSION     4u                  /* 4: struct w98sb_shm ends with the FM chip's registers (opl_reg) */
 #define W98SB_MAGIC       0x42533839u         /* "98SB" */
 
 /* DeviceIoControl codes */
@@ -180,6 +180,8 @@ struct w98sb_clock {
     volatile s32 fix_sys_ms;    /* milliseconds kept from Windows' millisecond clock, less those added */
 };
 
+#define W98SB_OPL_REGS    512
+
 /* What the DOS program sees of time while it plays (docs/design.md section
  * 14, "Is the program held up?"). Spacings as elsewhere: <=1.5 ms, 2, 3, 5,
  * 10, 20, 50, more. Times in a handler: <=10 us, 20, 50, 100, 200, 500,
@@ -223,6 +225,10 @@ struct w98sb_shm {
     volatile u32 other_vm_ms;   /* the longest run of time-outs during a transfer with another VM executing, ms */
     struct w98sb_clock clk;     /* appended */
     struct w98sb_trace trace;   /* appended */
+    /* appended: the FM chip's registers as the programs last wrote them, the two register sets one after the
+       other (the value at [set * 256 + register]). A helper that starts loads them into its synthesizer
+       (docs/design.md section 12, "A new helper takes the chip over"). */
+    volatile u8 opl_reg[W98SB_OPL_REGS];
 };
 
 #endif

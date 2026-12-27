@@ -23,13 +23,15 @@ test, and on a real PC `SBHTEST.BAT` and a game.
 
 ## `make test`
 
-`make test` builds five host tests with gcc, runs them and then runs
+`make test` builds six host tests with gcc, runs them and then runs
 `tools/check_version.py` ([build.md](build.md) "The version"). They
 need no Windows and no VM: the SB core with a fake clock and a fake DMA
 channel (`test_sbcore`), the helper's delay control (`test_latency`),
 the direct path's writer and its automatic lead against a model of a
 sound card (`test_direct`), the helper's mix in a DirectSound buffer
-(`test_dsmix`) and the timer fix's decoding and sums (`test_timerfix`).
+(`test_dsmix`), the timer fix's decoding and sums (`test_timerfix`)
+and the FM registers a starting helper loads, with Nuked OPL3
+(`test_oplload`).
 Each prints its name and `all checks pass`. What each one covers is in
 [win98/tests/README.md](../win98/tests/README.md).
 
@@ -120,6 +122,7 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 | the IRQ owned, shared | the same with `--ini IRQHOG:Share=1` | the shared virtual IRQ beside another owner |
 | a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB logs that IRQ 5 is taken |
 | FM and MPU-401 | `BAT=tests/vm/fmtest.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
+| FM through a new helper | `BAT=tests/vm/fmkeep.bat EXTRA=build/dos/fmtest/FMTEST.EXE HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' vmtest.sh fmkeep`, then `wavtone.py` on `res/MIX.WAV` and `res/MIX2.WAV` | FMTEST plays its two notes, a second helper is started with `/RESTART` and records `MIX2.WAV`, and `FMTEST /K` strikes the two keys without writing the instruments. Both recordings have two stretches of about 1 s at about 440 and 660 Hz (wavtone's estimate), and `res/H2.LOG` says `FM registers taken over from the driver at the start: 18 set`. `FMTEST /K` alone, on an empty chip, records silence |
 | Adlib Tracker II's detection | `BAT=tests/vm/at2.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh at2 --retrace precise` (or `dumb`, QEMU's default) | `FMTEST /R` finds the OPL3 at 388h and 220h and prints how many reads of 3DAh the retrace waits took |
 | a Windows program at the FM chip | `BAT=tests/vm/winfm.bat EXTRA=build/win98/WINFM.EXE vmtest.sh winfm --ini W98SB:WinFM=1` | `winfm: status 00 then c0 then 00: PASS`: the chip test passes from the System VM, and the VxD's log has the two `winfm:` lines. With `HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV'` the note is in the recording. Without `--ini W98SB:WinFM=1` the line says `ff then ff then ff: FAIL` in the VM, which has no FM chip, and `vmtest` reports rc=1 |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |

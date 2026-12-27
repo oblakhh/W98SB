@@ -246,7 +246,7 @@ already plays at full level then sounds overdriven, because a boost
 has to bend the loudest peaks (see "Too quiet or too loud").
 
 OK works at once. A running game goes silent for a moment, and its FM
-music can sound wrong until the next tune. Options in the helper's
+music goes on with the next notes. Options in the helper's
 start line win over the choices here (`SETTINGS.TXT`).
 
 **Export log** writes a text file `W98SB-log.txt` to your desktop and

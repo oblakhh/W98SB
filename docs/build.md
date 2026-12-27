@@ -47,12 +47,13 @@ build container" below).
 
 For a given Open Watcom and MinGW build the output is reproducible.
 
-`make test` builds and runs the five host tests with the host's gcc (no
+`make test` builds and runs the six host tests with the host's gcc (no
 Windows, no VM): `win98/tests/test_sbcore.c` against
 `win98/core/sbcore.c`, `test_latency.c` against
 `win98/helper/latency.h`, `test_direct.c` against `win98/core/direct.c`,
-`test_dsmix.c` against `win98/helper/dsmix.h` and `test_timerfix.c`
-against `win98/core/timerfix.c`. Then it runs `tools/check_version.py`
+`test_dsmix.c` against `win98/helper/dsmix.h`, `test_timerfix.c`
+against `win98/core/timerfix.c` and `test_oplload.c` against
+`win98/helper/oplload.h` with Nuked OPL3. Then it runs `tools/check_version.py`
 ("The version" below).
 
 `make kit` runs `install/kit.sh`, which gathers the kit for users:

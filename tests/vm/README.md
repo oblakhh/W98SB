@@ -15,6 +15,7 @@ the runner it is done.
 | `dsp.bat` | `SBTEST /S8` alone: DSP reset and version | 220h |
 | `dma.bat` | `SBTEST /A8` and `/A16`: the DMA address and count as a program reads them | 220h |
 | `fmtest.bat` | `FMTEST` at 388h, 220h and 228h, and the MPU-401 | 220h |
+| `fmkeep.bat` | `FMTEST`, a new helper with `/RESTART`, then `FMTEST /K`: the notes after the restart without their instruments written again (needs `EXTRA=build/dos/fmtest/FMTEST.EXE` and `HELPER=` with `/NODEV /WAV C:\SB\RES\MIX.WAV`) | 220h |
 | `at2.bat` | `FMTEST /R`, Adlib Tracker II's OPL detection, at 388h and 220h (needs `EXTRA=build/dos/fmtest/FMTEST.EXE`) | 220h |
 | `winfm.bat` | `WINFM.EXE`, a Windows program at the FM chip's ports (needs `EXTRA=build/win98/WINFM.EXE` and `--ini W98SB:WinFM=1`) | none |
 | `ticktest.bat` | `TICKTEST` in a window and in mode 13h: the clock test (needs `EXTRA=build/dos/ticktest/TICKTEST.EXE`, `TMO=150`, and `HELPER=` with `/LOG` for the timer fix's counters) | none |

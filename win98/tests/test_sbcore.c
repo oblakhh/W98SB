@@ -16,6 +16,7 @@ static u32 dma_pos, dma_count, dma_base_count, dma_auto, dma_masked = 1;
 static int irq_line, irq_edges;
 static u32 pcm_bytes, pcm_rate, opl_recs, midi_recs, stops, wakes;
 static u8 pcm_flags, last_opl[4], last_midi;
+static volatile u8 opl_regs[W98SB_OPL_REGS];
 static int fails;
 static u8 capbuf[1 << 20];             /* the PCM as it leaves the card, while cap is set */
 static u32 cap, cap_n;
@@ -65,6 +66,7 @@ int main(void)
     struct sb_cfg cfg = { 5, 1, 5 };
     u32 i, j, e, a0, l0;
     sb_init(&cfg, mixer);
+    sb_opl_regs(opl_regs);
     now = 12345;
 
     /* reset and version */
@@ -229,6 +231,20 @@ int main(void)
     sb_write(8, 0xB0, now); sb_write(9, 0x2A, now);
     CHECK(last_opl[0] == 0 && last_opl[1] == 0xB0 && last_opl[2] == 0x2A);
 
+    /* The chip's registers as last written, for a helper that starts later
+       (sb_opl_regs): both register sets, the card's own ports, the last value. */
+    CHECK(opl_regs[0x105] == 1 && opl_regs[0x0B0] == 0x2A && opl_regs[0x005] == 0);
+    CHECK(opl_regs[0x004] == 0x80);                     /* the timer register too: the helper leaves it out */
+    sb_write(8, 0xB0, now); sb_write(9, 0x0A, now);
+    CHECK(opl_regs[0x0B0] == 0x0A);
+    sb_opl_write(2, 0xB0, now); sb_opl_write(3, 0x31, now);
+    CHECK(opl_regs[0x1B0] == 0x31 && opl_regs[0x0B0] == 0x0A);
+    sb_opl_regs(0);                                     /* nowhere: the write still reaches the helper */
+    i = opl_recs;
+    sb_opl_write(0, 0x40, now); sb_opl_write(1, 0x3F, now);
+    CHECK(opl_recs == i + 1 && opl_regs[0x040] == 0);
+    sb_opl_regs(opl_regs);
+
     /* The System VM's side of the OPL ([W98SB] WinFM=1): its own index and
        timers, the same synthesizer. A DOS program between its index and its
        data write keeps its index, and neither sees the other's timer test. */
@@ -241,6 +257,7 @@ int main(void)
     CHECK(opl_recs == i + 2 && last_opl[0] == 0 && last_opl[1] == 0xA0 && last_opl[2] == 0x57);
     sb_opl_sys_write(1, 0x31, now);
     CHECK(opl_recs == i + 3 && last_opl[0] == 0 && last_opl[1] == 0xB0 && last_opl[2] == 0x31);
+    CHECK(opl_regs[0x020] == 0x01 && opl_regs[0x0A0] == 0x57 && opl_regs[0x0B0] == 0x31);  /* one chip for both */
     CHECK(sb_opl_sys_read(1, now) == 0xFF);
     /* the timer detection from the System VM, while the DOS side's timer 2 runs */
     sb_opl_write(0, 3, now); sb_opl_write(1, 0xFF, now);

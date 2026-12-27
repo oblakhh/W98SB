@@ -58,6 +58,7 @@ static struct {
         u32 t1_start, t2_start;
         u32 t1_reads, t2_reads;             /* status reads since the timer (re)started */
     } opl[2];                               /* SB_OPL_DOS: the DOS VMs', SB_OPL_SYS: the System VM's */
+    volatile u8 *opl_regs;                  /* the chip's registers as last written (sb_opl_regs), or 0 */
 
     /* MPU-401 */
     u8 mpu_q[8];
@@ -521,8 +522,12 @@ static void opl_write(struct opl_front *o, u32 idx, u8 v, u32 now)
     }
     rec[0] = (u8)a; rec[1] = o->addr[a]; rec[2] = v; rec[3] = 0;
     sbh_out(W98SB_REC_OPL, 0, now, rec, 4, 0, 0);
+    /* what reached the synthesizer, from whichever side: a helper that starts later begins with it */
+    if (s.opl_regs) s.opl_regs[(a << 8) | o->addr[a]] = v;
     sb_stats.opl++;
 }
+
+void sb_opl_regs(volatile u8 *regs) { s.opl_regs = regs; }
 
 u8   sb_opl_read(u32 idx, u32 now) { return opl_read(&s.opl[SB_OPL_DOS], idx, now); }
 void sb_opl_write(u32 idx, u8 v, u32 now) { opl_write(&s.opl[SB_OPL_DOS], idx, v, now); }

@@ -1459,6 +1459,7 @@ static u32 device_init(void)
     g_shm->cfg_hdma = g.hdma; g_shm->cfg_mpu = g.mpu;
     cfg.irq = g.irq; cfg.dma = g.dma; cfg.hdma = g.hdma;
     sb_init(&cfg, g_shm->mixer);
+    sb_opl_regs(g_shm->opl_reg);
     n = trap_range(g.port, 0x10);
     n += trap_range(0x388, 4);
     n += trap_range(g.mpu, 2);

@@ -3,7 +3,7 @@
 /*
  * fmtest.c - FMTEST.EXE: is there an OPL chip and an MPU-401, and a note on each.
  *
- *   FMTEST [/A388] [/P330] [/N] [/R]
+ *   FMTEST [/A388] [/P330] [/N] [/R] [/K]
  *
  * OPL at /A (hex, default 388; 220 or 228 for the Sound Blaster's own
  * ports): the two-timer detection every AdLib driver uses (status E0h bits
@@ -12,6 +12,10 @@
  * then E (660 Hz) through the second register array's port when the chip
  * is an OPL3. MPU-401 at /P (default 330): reset (FFh -> FEh), UART mode
  * (3Fh -> FEh), then note on / off of middle C on channel 1. /N: no notes.
+ * /K: the two OPL notes again by their keys alone (pitch and key-on), as a
+ * game strikes a note whose instrument it wrote long ago: they sound only
+ * where the chip still has what an FMTEST before wrote (the test of a helper
+ * started in between, docs/testing.md). No MIDI note then.
  * /R: the OPL detection as Adlib Tracker II does it, waiting for the VGA's
  * vertical retrace (port 3DAh bit 3) after each register write instead of
  * two BIOS ticks, with 36 status reads after each data write; it prints how
@@ -62,13 +66,14 @@ static void mpu_data(u8 d) { if (mpu_wait_out()) outp(mpu, d); }
 
 int main(int argc, char **argv)
 {
-    int i, notes = 1, s1, s2, type = 0, a1, a2, rc = 0;
+    int i, notes = 1, keys = 0, s1, s2, type = 0, a1, a2, rc = 0;
     for (i = 1; i < argc; i++) {
         if (!strnicmp(argv[i], "/A", 2)) opl = (u16)strtoul(argv[i] + 2, NULL, 16);
         else if (!strnicmp(argv[i], "/P", 2)) mpu = (u16)strtoul(argv[i] + 2, NULL, 16);
         else if (!stricmp(argv[i], "/N")) notes = 0;
         else if (!stricmp(argv[i], "/R")) at2 = 1;
-        else { printf("usage: FMTEST [/A388] [/P330] [/N] [/R]\n"); return 3; }
+        else if (!stricmp(argv[i], "/K")) { keys = 1; notes = 0; }
+        else { printf("usage: FMTEST [/A388] [/P330] [/N] [/R] [/K]\n"); return 3; }
     }
     opl_write(opl, 4, 0x60); opl_write(opl, 4, 0x80);
     s1 = inp(opl);
@@ -101,6 +106,21 @@ int main(int argc, char **argv)
             opl_write(opl + 2, 5, 0);
         }
         printf("fmtest: notes played\n");
+    }
+    if (type && keys) {
+        opl_write(opl, 0xa0, 0x44); opl_write(opl, 0xb0, 0x32);
+        wait_ticks(18);
+        opl_write(opl, 0xb0, 0x12);
+        wait_ticks(5);
+        if (type == 3) {
+            opl_write(opl + 2, 5, 1);
+            opl_write(opl + 2, 0xa0, 0x66); opl_write(opl + 2, 0xb0, 0x33);
+            wait_ticks(18);
+            opl_write(opl + 2, 0xb0, 0x13);
+            wait_ticks(5);
+            opl_write(opl + 2, 5, 0);
+        }
+        printf("fmtest: keys struck without their instruments\n");
     }
     a1 = mpu_cmd(0xff);
     if (a1 != 0xfe) a1 = mpu_cmd(0xff);                 /* in UART mode the first reset is not acknowledged */

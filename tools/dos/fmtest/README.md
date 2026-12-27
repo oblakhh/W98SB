@@ -9,7 +9,10 @@ register array. Then it tries the MPU-401's reset and UART mode at `/P`
 `/R` it detects the OPL the way Adlib Tracker II does: it waits for the
 VGA's vertical retrace instead of two clock ticks and prints how many
 reads of port 3DAh those waits took (a faked retrace answers within a
-few). The
+few). With `/K` it strikes the two OPL notes by their keys alone,
+without writing the instruments: they sound only where the chip still
+has what an FMTEST before wrote, which is the test of a helper started
+in between. The
 exit code is 0 when both are found (1 OPL missing, 2 MPU missing, 3
 both). The kit carries it in `TEST\`.
 

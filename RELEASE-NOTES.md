@@ -19,6 +19,10 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
   game stays too quiet, choose +6 dB or +12 dB at "Volume boost" on
   the Settings page in Device Manager. **+12 dB is the loudness of
   0.7.0.**
+- **FM music survives a change on the Settings page.** After OK on the
+  Settings page a running game's FM music used to play with wrong
+  instruments until the next tune. Now it goes on with the right ones
+  after the short pause.
 - **FM sound for Windows games that drive the chip themselves.** A few
   16-bit Windows games, Warpath for one, write to the FM chip of a
   sound card directly instead of playing MIDI. On a PC without such a

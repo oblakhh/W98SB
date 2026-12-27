@@ -28,6 +28,7 @@ Windows' time of day right (section 15). The protocol is in
 | `w98sbh.c` | the helper |
 | `latency.h` | the delay control: the decision once per 250 ms, the same for digital sound and FM, checked on the host by `win98/tests/test_latency.c` |
 | `dsmix.h` | the mix in a DirectSound buffer: what to render and where each round, silence behind the play cursor, the FM cursor against the VxD's clock, checked on the host by `win98/tests/test_dsmix.c` |
+| `oplload.h` | what a starting helper loads into its synthesizer: the FM chip's registers as the VxD kept them, in a safe order and without the key-on bits, checked on the host by `win98/tests/test_oplload.c` |
 | `nuked/` | Nuked-OPL3-fast, a faster version of Nuked OPL3 1.8 (`opl3.c`, `opl3.h`, `wf_rom.h`), unmodified, LGPL 2.1 or later, with its origin and hashes in `nuked/README.md` |
 
 ## Build
