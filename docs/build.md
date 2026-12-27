@@ -283,7 +283,7 @@ copy in `WINDOWS\INF`.
 | --- | --- | --- |
 | files | `W98SB.VXD`, `W98SBH.EXE`, `W98SBUI.DLL` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of the four and of `W98SBH.LOG`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the running helper |
 | `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu` at their defaults, `IrqMode` removed (W98SB 0.5.0 wrote it, nothing reads it now), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `Verbose`, `Prof` and `Clock`, the keys only earlier versions read (`IrqMode`, `EvFlags`, `EvBoost`, `PmWait`), and that device line |
-| registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`, `EnumPropPages` = `C:\W98SB\W98SBUI.DLL,EnumPropPages` for the Settings page), `Software\W98SB` with `Preset` = `2`, `Compatible` = `0` and `TimerFix` = `1` (flag 2: an existing value stays), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them (`Software\W98SB` with the helper's status in it), and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
+| registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`, `EnumPropPages` = `C:\W98SB\W98SBUI.DLL,EnumPropPages` for the Settings page), `Software\W98SB` with `Preset` = `2`, `Compatible` = `0`, `TimerFix` = `1`, `WinFM` = `0` and `VolumeBoost` = `0` (flag 2: an existing value stays), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them (`Software\W98SB` with the helper's status in it), and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
 | `AUTOEXEC.BAT` | `CmdAdd`: `SET BLASTER=A220 I5 D1 H5 P330 T6` | `UnSet=BLASTER` |
 
 Why `C:\W98SB` and not `WINDOWS\SYSTEM`, where `StaticVxD=w98sb.vxd`
@@ -321,9 +321,10 @@ Here is what setupx does with these entries, measured with
 - `REGEDIT /E` of the keys shows `"W98SBH"="C:\\W98SB\\W98SBH.EXE /LOG
   C:\\W98SB\\W98SBH.LOG"` and the uninstall entry as written.
 - `AddReg` with flag 2 keeps a value that is there: `Preset` set to
-  `3`, `Compatible` set to `1` and `TimerFix` set to `0` are still that
-  after the INF is installed again. Without the values the INF writes
-  `2`, `0` and `1`.
+  `3`, `Compatible` set to `1`, `TimerFix` set to `0`, `WinFM` set to
+  `1` and `VolumeBoost` set to `12` are still that after the INF is
+  installed again. Without the values the INF writes `2`, `0`, `1`, `0`
+  and `0`.
 - `EnumPropPages` with a path works: Device Manager loads
   `C:\W98SB\W98SBUI.DLL` from there.
 

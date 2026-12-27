@@ -37,10 +37,11 @@ The settings and what to do when a game stays silent are in `README.TXT`
    - adds "Sound Blaster 16 Emulation (W98SB)" to Device Manager,
      where you can switch it off and where its Settings page shows the
      status and sets the delay (`README.TXT`, "Device Manager"),
-   - sets the buffer size to Balanced, leaves DirectSound in use and
-     switches the timer fix on (the values `Preset`, `Compatible` and
-     `TimerFix` in `HKEY_LOCAL_MACHINE\Software\W98SB`), unless you
-     have chosen otherwise before,
+   - sets the buffer size to Balanced, leaves DirectSound in use,
+     switches the timer fix on and the volume boost off (the values
+     `Preset`, `Compatible`, `TimerFix` and `VolumeBoost` in
+     `HKEY_LOCAL_MACHINE\Software\W98SB`), unless you have chosen
+     otherwise before,
    - starts the helper with Windows (`C:\W98SB\W98SBH.EXE /LOG
      C:\W98SB\W98SBH.LOG`, the value `W98SBH` in
      `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`),
@@ -78,7 +79,7 @@ under "Settings", and the helper's options in `SETTINGS.TXT`.
 ## Checking
 
 **Turn the volume down first.** W98SB plays whatever a DOS program
-sends, raised by 12 dB, and a fault can be loud. Prefer speakers or an
+sends, and a fault can be loud. Prefer speakers or an
 amplifier you can turn down at once, and put headphones on only after
 you have heard the beeps play at a sane level (`README.TXT`, "Mind your
 ears").
@@ -164,6 +165,12 @@ line to `C:\AUTOEXEC.BAT` (the last one counts). What you chose on the
 Settings page stays. Check the others afterwards, before you restart.
 If you had installed W98SB by hand with a `device=`
 line, that's fine too: W98SB still loads only once.
+
+**After an update from 0.7.0 or earlier everything is quieter than
+before.** Those versions always played with +12 dB. Now the volume
+boost is a choice on the Settings page, and it starts as Off. Choose
++12 dB there to get the old loudness back (`README.TXT`, "Too quiet or
+too loud").
 
 ## Removing
 

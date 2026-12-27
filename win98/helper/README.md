@@ -5,7 +5,8 @@ ring the VxD fills in the shared memory and plays it through Windows.
 PCM is resampled to 44.1 kHz 16-bit stereo, OPL register writes drive
 Nuked OPL3 20 ms after their time stamps, MIDI bytes go to `midiOut` a
 fixed delay after theirs (`/M`), the mix gets the SB16 mixer's volumes and
-a make-up gain with a soft limiter (`/V`) and leaves through `waveOut` in
+a soft limiter, with the volume boost before it when one is chosen (the
+Settings page, `/V`), and leaves through `waveOut` in
 10 ms blocks with a queue of `/Q` ms. Digital sound waits about `/P` ms
 (default 30) before the mix, and a delay beyond that, from a time the
 helper did not get to run, is taken out again (`latency.h`). Where the

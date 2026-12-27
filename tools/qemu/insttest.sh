@@ -15,8 +15,9 @@
 #   2  without vmtest's device= line: the VxD from the registry's StaticVxD
 #      and the helper from the Run key load; the kit's TEST\SBHTEST.BAT passes
 #      with BLASTER from AUTOEXEC.BAT; the helper plays with the installer's
-#      delay preset; with another preset in the registry and /RESTART, as
-#      Device Manager's page does it, a new helper takes that one; /EXPORT
+#      delay preset and without a volume boost; with another preset and a
+#      boost in the registry and /RESTART, as Device Manager's page does it,
+#      a new helper takes them; /EXPORT
 #      writes the status and the log to the desktop; the Device
 #      Manager entry runs (Config Manager: started, no problem); then the
 #      entry is disabled
@@ -125,6 +126,7 @@ check "1: the compatible path is not forced" regval 1 SET.REG '"Compatible"="0"'
 check "1: the timer fix is on" regval 1 SET.REG '"TimerFix"="1"'
 check "1: Emulate OPL3 chip for Windows games is off" regval 1 SET.REG '"WinFM"="0"'
 check "1: the INF cleared an older version's status texts" sh -c "! tr -d '\\000' < '$OUT/res1/SET.REG' | grep -q -e '\"Old\"' -e 'On after a restart'"
+check "1: the volume boost is off" regval 1 SET.REG '"VolumeBoost"="0"'
 check "1: the entry's driver key names the page (EnumPropPages)" \
   regval 1 CLASS.REG '"EnumPropPages"="C:\\W98SB\\W98SBUI.DLL,EnumPropPages"'
 check "1: Add/Remove Programs has the UninstallString" regval 1 UNINST.REG '"UninstallString"='
@@ -139,7 +141,7 @@ cp "$KIT/TEST/"* "$ST/"
 { printf '@ECHO OFF\r\nC:\r\nCD \\SB\r\nCALL SBHTEST.BAT /NOPAUSE\r\nCOPY SBHTEST.TXT C:\\SB\\RES\r\n'
   printf 'ECHO done > C:\\SB\\RES\\DONE\r\n'; } > "$ST/T.BAT"
 printf '%s\n"CSConfigFlags"=hex:01,00,00,00\n' "[$CSKEY]" | regfile DISABLE.REG
-printf '%s\n"Preset"="3"\n"Compatible"="1"\n"TimerFix"="0"\n"WinFM"="1"\n' "[$REGSET]" | regfile PRESET3.REG
+printf '%s\n"Preset"="3"\n"Compatible"="1"\n"TimerFix"="0"\n"WinFM"="1"\n"VolumeBoost"="12"\n' "[$REGSET]" | regfile PRESET3.REG
 { printf '120 C:\\COMMAND.COM /C C:\\SB\\T.BAT\r\n'
   printf '10 C:\\W98SB\\W98SBH.EXE /SAVELOG\r\n'
   printf '10 C:\\COMMAND.COM /C COPY C:\\W98SB\\W98SBH.LOG C:\\SB\\RES\\HLOG1.TXT\r\n'
@@ -165,7 +167,10 @@ check "2: the helper started from the Run key (its /LOG written at /SAVELOG)" gr
 grep -a 'helper: delays' "$OUT/res2/HLOG1.TXT" | tr -d '\r' | sed 's/^/        /' || true
 check "2: it plays with the preset Balanced" \
   grep -a -q 'delays: preset Balanced; waveOut: /Q 60 ms, /P 30 ms; DirectSound: /DL 5 ms, /FL 20 ms' "$OUT/res2/HLOG1.TXT"
+check "2: it plays without a volume boost" grep -a -q 'helper: volume boost 0 dB,' "$OUT/res2/HLOG1.TXT"
 grep 'helper: delays' "$OUT/res2/W98SBH.LOG.txt" | sed 's/^/        /' || true
+check "2: VolumeBoost 12 and /RESTART: a new helper plays 12 dB louder" \
+  grep -q 'helper: volume boost 12 dB,' "$OUT/res2/W98SBH.LOG.txt"
 check "2: preset 3 and /RESTART: a new helper plays with Relaxed" \
   grep -q 'delays: preset Relaxed; waveOut: /Q 100 ms, /P 50 ms; DirectSound: /DL 10 ms, /FL 40 ms' "$OUT/res2/W98SBH.LOG.txt"
 regval 2 SET.REG '"' | sed 's/^/        /' || true
@@ -177,6 +182,8 @@ mtype -i "$IMG@@1M" '::/WINDOWS/Desktop/W98SB-log.txt' 2>/dev/null | tr -d '\r' 
 head -8 "$OUT/res2/W98SB-log.txt" | sed 's/^/        /'
 check "2: /EXPORT wrote the status to the desktop" grep -q '^Settings: Preset=3 Compatible=1' "$OUT/res2/W98SB-log.txt"
 check "2: /EXPORT names the switch for Windows games" grep -q '^Settings: .* WinFM=1' "$OUT/res2/W98SB-log.txt"
+check "2: /EXPORT names the volume boost" grep -q '^Settings: .* VolumeBoost=12' "$OUT/res2/W98SB-log.txt"
+check "2: the status for the page: nothing beside the volume boost's list" regval 2 SET.REG '"Boost"=""'
 check "2: WinFM 1 and /RESTART: the VxD gives Windows programs the FM chip" \
   grep -q "winfm: ports 388-38B of the System VM are the emulated FM chip's" "$OUT/res2/debugcon.log"
 check "2: /EXPORT: with the running helper's log, written just now" \
@@ -223,6 +230,7 @@ check "5: the INF kept the chosen preset (3)" regval 5 SET.REG '"Preset"="3"'
 check "5: the INF kept the choice of the compatible path" regval 5 SET.REG '"Compatible"="1"'
 check "5: the INF kept the timer fix switched off" regval 5 SET.REG '"TimerFix"="0"'
 check "5: the INF kept Emulate OPL3 chip for Windows games switched on" regval 5 SET.REG '"WinFM"="1"'
+check "5: the INF kept the volume boost of 12 dB" regval 5 SET.REG '"VolumeBoost"="12"'
 check "5: switched on, the VxD reads it when Windows starts" \
   grep -q "winfm: ports 388-38B of the System VM are the emulated FM chip's" "$OUT/res5/debugcon.log"
 check "5: switched off, the VxD hooks nothing" grep -q 'timer: the timer fix is switched off' "$OUT/res5/debugcon.log"

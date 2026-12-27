@@ -17,9 +17,12 @@
  * 44.1 kHz 16-bit stereo, OPL register writes drive Nuked OPL3 at their
  * time stamps, MIDI bytes go to midiOut a fixed delay after their time
  * stamps (/M ms, default 40; 0 sends them as soon as they are read); the
- * digital sound and FM get a make-up gain (/V dB, default 12) and a soft
- * limiter, because the SB16 mixer's levels leave them far below full
- * scale (Windows' own sounds and the MIDI synthesizer are much louder); the
+ * digital sound and FM pass a soft limiter and, when the user wants it, a
+ * volume boost before it (the registry's VolumeBoost, 6 or 12 dB, or /V dB),
+ * because the SB16 mixer's levels leave them far below full scale (Windows'
+ * own sounds and the MIDI synthesizer are much louder), and a game that
+ * plays at full level is bent by the limiter when it is boosted, so the
+ * boost is off unless chosen; the
  * mix leaves through waveOut in
  * 10 ms blocks. /WAV records the mix, /LOG saves the VxD's log and the
  * statistics when the helper ends and on /SAVELOG (until then they are
@@ -50,7 +53,7 @@
  *
  * /Q, /P, /DL and /FL come as one of three presets from the registry
  * (w98sbcfg.h); an option on the command line goes before the preset. The
- * value Compatible there is /NODS as a setting. The
+ * value Compatible there is /NODS as a setting, VolumeBoost is /V. The
  * page in Device Manager (win98/devmgr, docs/design.md section 13) sets the
  * preset and shows the status the helper writes to the registry for it.
  *
@@ -87,7 +90,8 @@ typedef long long s64;
 #define OPL_IDLE    (RATE * 5)      /* frames of silence after which the synthesizer rests */
 #define MIDIQ       8192            /* MIDI bytes waiting for their time, a power of two */
 #define MIDI_LAT    40              /* ms between a MIDI byte's time stamp and its output; /M ms changes it */
-#define MAKEUP_DB   12              /* gain on digital sound and FM after the SB mixer; /V dB changes it */
+#define MAKEUP_DB   0               /* gain on digital sound and FM after the SB mixer: the Settings page's
+                                       volume boost (w98sbcfg.h), or /V dB */
 #define KNEE        24576           /* the soft limiter starts here (-2.5 dBFS) */
 
 void *memset(void *d, int c, size_t n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
@@ -112,6 +116,7 @@ static u32 pcm_lvl[6], pcm_lvl_n, pcm_lvl_max, pcm_drain_frames, pcm_jumps, pcm_
 static u64 pcm_lvl_sum;
 static u32 fm_lag[6], fm_lag_max, fm_drain_ticks, fm_jumps, fm_jump_ticks, n_dry, n_dry_ms;
 static s32 makeup_db = MAKEUP_DB, makeup = 4096;    /* 4.12 fixed point */
+static int makeup_over;                 /* /V on the command line: it goes before the registry's VolumeBoost */
 static u32 idle_ms = IDLE_MS;
 static int cfg_preset = W98SB_PRESET_DEFAULT;  /* 1 to 3 (w98sbcfg.h) */
 static u32 cfg_over;                    /* /Q, /P, /DL or /FL on the command line: bits 0 to 3 */
@@ -816,7 +821,8 @@ static void save_log(const char *dev)
         fput(f, "helper: midi %lu ms after the time stamp; bytes sent late by <=1 ms %lu, <=5 %lu, <=10 %lu, "
              "<=20 %lu, <=40 %lu, more %lu; clock mismatches %lu\r\n", midi_lat_ms, n_midi_late[0], n_midi_late[1],
              n_midi_late[2], n_midi_late[3], n_midi_late[4], n_midi_late[5], n_midi_clock);
-        fput(f, "helper: make-up gain %ld dB, limited samples %lu\r\n", makeup_db, n_limited);
+        fput(f, "helper: volume boost %ld dB%s, limited samples %lu\r\n", makeup_db,
+             makeup_over ? " (/V on the command line)" : "", n_limited);
         fput(f, "helper: delays: %s; waveOut: /Q %lu ms, /P %lu ms; DirectSound: /DL %lu ms, /FL %lu ms\r\n", cfg_text(),
              (u32)g_target * 10, pcm_target * 1000u / RATE, ds_lead_ms, dsm_lead_ms);
         fput(f, "helper: the driver may raise /DL by itself up to %lu ms (/DLMAX)\r\n",
@@ -1440,7 +1446,9 @@ static void reg_str(HKEY root, const char *key, const char *name, char *out, DWO
 
 static void cfg_load(int *target)
 {
-    char v[8];
+    static const int boosts[W98SB_BOOSTS] = W98SB_BOOST_TABLE;
+    char v[8], t[8];
+    int i;
     reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_PRESET, v, sizeof v);
     if (v[0] >= '1' && v[0] < '1' + W98SB_PRESETS && !v[1]) cfg_preset = v[0] - '0';
     reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, v, sizeof v);
@@ -1449,6 +1457,11 @@ static void cfg_load(int *target)
     timer_want = !(v[0] == '0' && !v[1]);
     reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_WINFM, v, sizeof v);
     winfm_want = v[0] == '1' && !v[1];
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_BOOST, v, sizeof v);
+    for (i = 0, makeup_db = 0; i < W98SB_BOOSTS; i++) {
+        wsprintfA(t, "%d", boosts[i]);
+        if (!lstrcmpA(v, t)) makeup_db = boosts[i];
+    }
     *target = presets[cfg_preset - 1].q / 10;
     pcm_target = MS_FRAMES(presets[cfg_preset - 1].p);
     ds_lead_ms = presets[cfg_preset - 1].dl;
@@ -1472,8 +1485,8 @@ static int status_key(HKEY *k)
  * is: an empty text must replace what an earlier helper left there. */
 static void st_set(HKEY k, int i, const char *name, const char *text)
 {
-    static char old[8][W98SB_ST_MAX];
-    static u8 written[8];
+    static char old[9][W98SB_ST_MAX];
+    static u8 written[9];
     if (written[i] && !lstrcmpA(old[i], text)) return;
     written[i] = 1;
     lstrcpynA(old[i], text, W98SB_ST_MAX);
@@ -1542,6 +1555,9 @@ static void status_write(const char *driver)
         wsprintfA(b, "preset %s; digital sound: %s; FM and the mix: %s", presets[cfg_preset - 1].name, ds_why, mix_why);
         st_set(k, 6, W98SB_ST_DETAIL, b);
         st_set(k, 7, W98SB_ST_TIMER, timer_text());
+        b[0] = 0;
+        if (makeup_over) wsprintfA(b, "Set on command line: %s%ld dB", makeup_db > 0 ? "+" : "", makeup_db);
+        st_set(k, 8, W98SB_ST_BOOST, b);
     }
     RegCloseKey(k);
 }
@@ -1611,7 +1627,9 @@ static void export_log(void)
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
         fput(f, " TimerFix=%s", v);
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_WINFM, v, sizeof v);
-        fput(f, " WinFM=%s\r\n", v);
+        fput(f, " WinFM=%s", v);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_BOOST, v, sizeof v);
+        fput(f, " VolumeBoost=%s\r\n", v);
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_RUN, W98SB_REG_RUN_NAME, v, sizeof v);
         fput(f, "Run value: %s\r\n", v);
         if (logp[0]) in = CreateFileA(logp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
@@ -1736,6 +1754,7 @@ void __stdcall start(void)
             while (q && *q >= '0' && *q <= '9') v = v * 10 + (*q++ - '0');
             if (v > 24) v = 24;
             makeup_db = neg ? -v : v;
+            makeup_over = 1;
         } else if (!lstrcmpiA(a, "/IDLE")) {
             const char *q = arg_next(&p);
             u32 m = 0;

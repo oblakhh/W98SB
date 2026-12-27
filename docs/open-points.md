@@ -124,15 +124,16 @@ row in [design.md](design.md) section 10 as well.
   sample rate. How long the opening takes on a real PC and whether the
   doubled start is heard is not measured. If it is, the helper could
   keep the buffer (stopped) for longer.
-- **FM is too loud for the make-up gain in some games.** The 12 dB
-  make-up gain (`/V`) applies to digital sound and FM alike. A game
-  that plays FM at full level is driven into the helper's limiter and
-  sounds overdriven: Sam & Max Hit the Road's demo with its AdLib or
-  4-operator FM music on a real PC. Doom's AdLib music stays below the
-  limit. The gain is there for quiet digital sound: Duke Nukem 3D's
-  effects are far too quiet without it next to MIDI music. To try: a
-  separate, lower gain for FM, its default found by comparing Doom and
-  Duke Nukem 3D with FM music against Sam & Max.
+- **Games without the volume boost.** The boost is off unless the user
+  chooses it ([design.md](design.md) section 13). Every game played on
+  a real PC so far was heard with 12 dB, so how each sounds without it
+  is not written down yet: whether its own volume settings are enough,
+  and where its effects stand next to General MIDI music (Duke Nukem
+  3D's are far quieter). The page's steps of 6 and 12 dB, with the
+  boost on FM and digital sound alike, are a first guess as well: Sam &
+  Max Hit the Road's FM music is overdriven with 12 dB. Sessions with
+  Off and +6 dB, written into [compat.md](compat.md), would settle
+  both, and whether FM needs a smaller boost of its own.
 - **The presets' values.** Balanced is measured on a real PC. Of
   Aggressive only the waveOut half is. Its 10 ms for FM through
   DirectSound and all of Relaxed are estimates ([design.md](design.md)
@@ -221,9 +222,9 @@ Not problems, but things that could be built:
   frame stutter in any Windows 98 DOS box, also for people who run
   another Sound Blaster emulation or none. The fix could be a small VxD
   of its own.
-- **More settings on the page.** The volume (`/V`) and the MIDI delay
-  (`/M`) are options in the Run value only. They could move to the
-  registry key and onto the Settings page.
+- **More settings on the page.** The MIDI delay (`/M`) is an option in
+  the Run value only. It could move to the registry key and onto the
+  Settings page.
 - **The VxD's time for all of the helper.** `/NODEV`'s queue and the
   waveOut path's pacing go by `timeGetTime`, which loses time in the
   VM. MIDI already asks the VxD for the time, and these two could do

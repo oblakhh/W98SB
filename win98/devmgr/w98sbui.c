@@ -12,8 +12,8 @@
  * from those interface facts (section 3 names the sources).
  *
  * The page shows what the helper wrote to the registry (it asks the running
- * helper for fresh lines once a second) and sets the delay preset and the
- * choice of the compatible path there. A change starts the helper anew: it
+ * helper for fresh lines once a second) and sets the delay preset, the
+ * choice of the compatible path, the two switches and the volume boost there. A change starts the helper anew: it
  * reads the registry when it starts. "Export log" starts W98SBH /EXPORT,
  * which writes the file and leaves its answer in the registry. Nothing here
  * waits for the helper: the timers look again.
@@ -66,6 +66,8 @@ static int saved;           /* the preset in the registry, 1 to 3 */
 static int saved_compat;    /* the compatible path chosen there */
 static int saved_timer;     /* the timer fix chosen there */
 static int saved_winfm;     /* Emulate OPL3 chip for Windows games chosen there */
+static int saved_boost;     /* the volume boost chosen there: its place in the list */
+static const int boosts[W98SB_BOOSTS] = W98SB_BOOST_TABLE;   /* dB */
 static int export_looks;    /* how often the export's answer has been looked for */
 static int grey;            /* the line under the presets is drawn in the colour of disabled text */
 static HBRUSH face;         /* the page's background, for that line */
@@ -126,6 +128,31 @@ static int winfm_get(void)     /* off unless the registry says "1" */
     char v[8];
     reg_get(HKLM, W98SB_REG_KEY, W98SB_REG_WINFM, v, sizeof v);
     return v[0] == '1' && !v[1];
+}
+
+static int boost_get(void)     /* none unless the registry names one of the list's steps */
+{
+    char v[8], t[8];
+    int i;
+    reg_get(HKLM, W98SB_REG_KEY, W98SB_REG_BOOST, v, sizeof v);
+    for (i = 1; i < W98SB_BOOSTS; i++) {
+        wsprintf(t, "%d", boosts[i]);
+        if (!lstrcmp(v, t)) return i;
+    }
+    return 0;
+}
+
+static BOOL boost_set(int i)
+{
+    char v[8];
+    wsprintf(v, "%d", boosts[i]);
+    return reg_set(W98SB_REG_KEY, W98SB_REG_BOOST, v);
+}
+
+static int boost_chosen(HWND dlg)
+{
+    int i = (int)SendDlgItemMessage(dlg, IDC_BOOST, CB_GETCURSEL, 0, 0);
+    return i >= 0 && i < W98SB_BOOSTS ? i : saved_boost;
 }
 
 /* a text only when it differs: no flicker once a second. TRUE: it changed. */
@@ -238,6 +265,11 @@ static void status(HWND dlg)
     b[0] = 0;
     if (helper) reg_get(HKLM, W98SB_REG_STATUS, W98SB_ST_TIMER, b, sizeof b);
     text(dlg, IDC_TIMERNOTE, b);
+    /* beside the volume boost's list: what /V on the helper's command line sets instead, and the list is grey */
+    b[0] = 0;
+    if (helper) reg_get(HKLM, W98SB_REG_STATUS, W98SB_ST_BOOST, b, sizeof b);
+    text(dlg, IDC_BOOSTNOTE, b);
+    if (!IsWindowEnabled(GetDlgItem(dlg, IDC_BOOST)) != (b[0] != 0)) EnableWindow(GetDlgItem(dlg, IDC_BOOST), !b[0]);
     values(dlg);
     if (changed) reflow(dlg);
 }
@@ -298,6 +330,17 @@ BOOL CALLBACK __loadds PageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         CheckDlgButton(dlg, IDC_TIMER, saved_timer);
         saved_winfm = winfm_get();
         CheckDlgButton(dlg, IDC_WINFM, saved_winfm);
+        saved_boost = boost_get();
+        {
+            char t[12];
+            int i;
+            SendDlgItemMessage(dlg, IDC_BOOST, CB_ADDSTRING, 0, (LPARAM)(LPCSTR)"Off");
+            for (i = 1; i < W98SB_BOOSTS; i++) {
+                wsprintf(t, "+%d dB", boosts[i]);
+                SendDlgItemMessage(dlg, IDC_BOOST, CB_ADDSTRING, 0, (LPARAM)(LPCSTR)t);
+            }
+            SendDlgItemMessage(dlg, IDC_BOOST, CB_SETCURSEL, (WPARAM)saved_boost, 0);
+        }
         status(dlg);
         SetTimer(dlg, 1, 1000, NULL);
         return TRUE;
@@ -314,7 +357,10 @@ BOOL CALLBACK __loadds PageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_COMMAND:
         if (wp == IDC_EXPORT) export_start(dlg);
-        else if ((wp >= IDC_PRESET1 && wp < IDC_PRESET1 + W98SB_PRESETS) || wp == IDC_COMPAT || wp == IDC_TIMER ||
+        else if (wp == IDC_BOOST) {         /* the list tells of more than a choice */
+            if (HIWORD(lp) == CBN_SELCHANGE && boost_chosen(dlg) != saved_boost)
+                SendMessage(GetParent(dlg), PSM_CHANGED, (WPARAM)dlg, 0);
+        } else if ((wp >= IDC_PRESET1 && wp < IDC_PRESET1 + W98SB_PRESETS) || wp == IDC_COMPAT || wp == IDC_TIMER ||
                  wp == IDC_WINFM) {
             values(dlg);
             if (chosen(dlg) != saved || (int)IsDlgButtonChecked(dlg, IDC_COMPAT) != saved_compat ||
@@ -326,11 +372,12 @@ BOOL CALLBACK __loadds PageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_NOTIFY:
         if (((NMHDR FAR *)lp)->code == PSN_APPLY) {
             int p = chosen(dlg), c = IsDlgButtonChecked(dlg, IDC_COMPAT) != 0, t = IsDlgButtonChecked(dlg, IDC_TIMER) != 0;
-            int w = IsDlgButtonChecked(dlg, IDC_WINFM) != 0;
-            if (p != saved || c != saved_compat || t != saved_timer || w != saved_winfm) {
+            int w = IsDlgButtonChecked(dlg, IDC_WINFM) != 0, v = boost_chosen(dlg);
+            if (p != saved || c != saved_compat || t != saved_timer || w != saved_winfm || v != saved_boost) {
                 if (digit_set(W98SB_REG_PRESET, p) && digit_set(W98SB_REG_COMPAT, c) && digit_set(W98SB_REG_TIMERFIX, t) &&
-                    digit_set(W98SB_REG_WINFM, w)) {
+                    digit_set(W98SB_REG_WINFM, w) && boost_set(v)) {
                     saved_winfm = w;
+                    saved_boost = v;
                     saved = p;
                     saved_compat = c;
                     saved_timer = t;

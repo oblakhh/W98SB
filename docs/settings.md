@@ -23,7 +23,7 @@ The everyday options:
 
 | Option | Effect |
 | --- | --- |
-| `/V dB` | Make-up gain on digital sound and FM, -24 to 24 (default 12), with a soft limiter instead of clipping. MIDI is not affected. |
+| `/V dB` | Volume boost on digital sound and FM in dB, -24 to 24, for example `/V 9` or `/V -6` (quieter). Loud peaks are bent softly instead of clipped. MIDI is not affected. Without `/V` the choice "Volume boost" on the Settings page counts (Off after the installation). |
 | `/Q ms` | Compatible path: how much sound is kept queued for Windows (60 with the choice Balanced). Less means less delay. A driver that plays in bursts needs more (`/Q 100`, `/Q 200`). |
 | `/P ms` | Compatible path: how much digital sound the helper keeps in reserve (30 with Balanced, 5 to 300). Less means less delay, but on a busy PC you may hear a short gap now and then. |
 | `/M ms` | MIDI bytes are sent this long after the game wrote them (default 40, at most 500). The music's rhythm then stays even when the helper is held up briefly. |
@@ -67,7 +67,12 @@ An option in the helper's Run value wins over the page's choice. With
 `/Q`, `/P`, `/DLMAX` or `/FL` there the page's Buffers line says "(set
 on command line)", and the line under the three choices turns grey.
 `/DL` alone is not marked that way. `/NODS` keeps the compatible path
-whatever the check box says.
+whatever the check box says. With `/V` there the list "Volume boost" is
+grey, and the page says beside it what `/V` sets.
+
+"Volume boost" on the page is the value `VolumeBoost` in
+`HKEY_LOCAL_MACHINE\Software\W98SB`: `0` (Off), `6` or `12`. W98SB up
+to 0.7.0 always played with 12.
 
 ## The two ways the sound can take
 

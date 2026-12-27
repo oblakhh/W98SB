@@ -21,6 +21,12 @@
                                                when Windows starts, and by the helper */
 #define W98SB_REG_WINFM     "WinFM"         /* "1": Windows programs get the emulated FM chip at 388h-38Bh
                                                (docs/design.md section 16). Read like TimerFix */
+/* The volume boost on digital sound and FM in dB: "6" or "12", anything
+ * else is none (the helper's /V goes before it). Read by the helper when it
+ * starts. */
+#define W98SB_REG_BOOST     "VolumeBoost"
+#define W98SB_BOOSTS        3
+#define W98SB_BOOST_TABLE   { 0, 6, 12 }
 /* The status, strings in plain words: the helper writes them when it starts,
  * when it ends and when the page asks, and only what has changed. It writes
  * only below a W98SB key that is there: after the removal nothing comes back. */
@@ -38,6 +44,7 @@
 #define W98SB_ST_PATH       "Path"
 #define W98SB_ST_DETAIL     "Detail"    /* the exact reasons, for the export */
 #define W98SB_ST_TIMER      "Timer"     /* why the timer fix is not as the switch says, empty when it is */
+#define W98SB_ST_BOOST      "Boost"     /* beside the volume boost's list: what /V on the command line sets, else empty */
 #define W98SB_ST_LOG        "Log"       /* the helper's /LOG file, empty without one */
 /* W98SBH /EXPORT writes here what the page shows when the export is done
  * (the page empties the value before it starts the export). */

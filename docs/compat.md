@@ -34,7 +34,7 @@ size Balanced, General MIDI through the sound card's synthesizer.
 | Jazz Jackrabbit 1.3 (shareware) | effects and music | A patch against "Runtime error 200" ("Hard cases"). |
 | Tyrian 2.0 (shareware) | effects and music | A patch against "Runtime error 200" ("Hard cases"). |
 | One Must Fall 2097 (shareware) | effects and music | The game itself runs too fast on a fast CPU. |
-| Sam & Max Hit the Road (demo) | effects, AdLib and General MIDI music | AdLib music sounds overdriven at W98SB's default volume. Lower it (README, "Too quiet or too loud") or choose General MIDI. |
+| Sam & Max Hit the Road (demo) | effects, AdLib and General MIDI music | AdLib music sounds overdriven with the volume boost at +12 dB (README, "Too quiet or too loud"). |
 | Day of the Tentacle (the non-interactive demo) | digital sound and AdLib music | |
 | King's Quest VI (the non-interactive demo) | speech and AdLib music | The demo's setup: `audioDrv = AUDBLAST.DRV`, `soundDrv = ADL.DRV`. Now and then the demo starts without speech ("Hard cases"). |
 | Adlib Tracker II 2.3.58 (G3, DOS) | FM music | Finds the OPL3 and plays, also notes played by hand. |

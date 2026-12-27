@@ -85,7 +85,7 @@ Control Panel > Add/Remove Programs > W98SB and restart Windows.
 
 ## Mind your ears
 
-**W98SB plays whatever a DOS program sends, raised by 12 dB**. A game
+**W98SB plays whatever a DOS program sends**. A game
 that turns its mixer up, a program that sends garbage or a fault in the
 emulation can produce loud noise, up to full volume. So:
 
@@ -95,8 +95,8 @@ emulation can produce loud noise, up to full volume. So:
   game, then raise it step by step.
 - Put headphones on only after you have heard the sound play at a sane
   level through them from a distance.
-- If games are generally too loud, lower W98SB's volume (see "Too quiet
-  or too loud").
+- Leave "Volume boost" on the Settings page off until you know how
+  loud a game is (see "Too quiet or too loud").
 
 ## Settings
 
@@ -138,8 +138,7 @@ play no sound effects.
 
 `W98SBH.EXE` starts with Windows and has no window. Ctrl+Alt+Del lists
 it as `W98sbh`. What you would want to change about it is on the
-Settings page (see "Device Manager" below), except the volume (see "Too
-quiet or too loud"). It also has options for its start line, for
+Settings page (see "Device Manager" below). It also has options for its start line, for
 example for a delay between the page's three choices. They are in
 `SETTINGS.TXT` too.
 
@@ -238,6 +237,14 @@ it does for DOS games. Leave it off when your sound card has a real FM
 chip, or when Windows plays MIDI through an FM driver: their sound
 would then go to W98SB and no longer to the chip.
 
+**Volume boost** makes digital sound and FM music louder: Off, +6 dB
+or +12 dB. It is off after the installation, so every game plays as
+clean as it sends its sound. Most games have volume settings of their
+own, so try those first. Choose a boost when a game stays too quiet,
+for example its effects next to General MIDI music. A game that
+already plays at full level then sounds overdriven, because a boost
+has to bend the loudest peaks (see "Too quiet or too loud").
+
 OK works at once. A running game goes silent for a moment, and its FM
 music can sound wrong until the next tune. Options in the helper's
 start line win over the choices here (`SETTINGS.TXT`).
@@ -321,12 +328,22 @@ synthesizer, and start the helper again.
 
 ### Too quiet or too loud
 
-Try the game's own volume settings first. To change W98SB's volume for
-all games, give the helper the option `/V`: run regedit, go to
-`HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`,
-open the value `W98SBH` and add for example ` /V 6` at the end of its
-line (the default is 12, less is quieter, 18 is louder). Then restart
-Windows. General MIDI is not affected. Its volume is Windows' own.
+Try the game's own volume settings first. If a game stays too quiet,
+choose +6 dB or +12 dB at "Volume boost" on the Settings page in Device
+Manager. It makes digital sound and FM music louder in all games.
+General MIDI is not affected. Its volume is Windows' own.
+
+W98SB up to 0.7.0 always played with +12 dB. Since 0.8.0 the boost is
+off unless you choose it, so after an update everything is quieter than
+before. Choose +12 dB to get the old loudness back.
+
+With a boost, a game that plays at full level sounds overdriven: Sam &
+Max Hit the Road's AdLib music does with +12 dB. Choose a smaller boost
+or Off for such a game.
+
+For a step between the page's three, or to make everything quieter,
+give the helper the option `/V` (`SETTINGS.TXT`). It wins over the
+page's choice.
 
 ### Choppy sound or bursts
 
@@ -368,9 +385,9 @@ Windows 98 has no use for more memory anyway.
 - On a sound card without DirectSound hardware buffers the sound comes
   about 0.1 s after the picture. During long pauses (level loads) a
   little digital sound can drop.
-- FM music gets the helper's 12 dB of extra volume too, and a game with
-  loud FM music can sound overdriven. A lower volume cures it (see "Too
-  quiet or too loud").
+- The volume boost on the Settings page raises digital sound and FM
+  music alike, and a game with loud FM music can sound overdriven with
+  it (see "Too quiet or too loud").
 - The IRQ has to be free, or shared by your sound card's driver (see
   "Settings").
 - Without the helper, games run normally but silently.

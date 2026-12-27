@@ -11,6 +11,14 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
 
 ### What's new
 
+- **Quieter after the update: the volume boost is now a choice, and it
+  starts as Off.** Earlier versions made digital sound and FM music
+  12 dB louder in every game, and games with loud FM music sounded
+  overdriven (Sam & Max). Now every game plays as clean as it sends
+  its sound, and most games have volume settings of their own. If a
+  game stays too quiet, choose +6 dB or +12 dB at "Volume boost" on
+  the Settings page in Device Manager. **+12 dB is the loudness of
+  0.7.0.**
 - **FM sound for Windows games that drive the chip themselves.** A few
   16-bit Windows games, Warpath for one, write to the FM chip of a
   sound card directly instead of playing MIDI. On a PC without such a

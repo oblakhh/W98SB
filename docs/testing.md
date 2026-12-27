@@ -387,7 +387,8 @@ exits 0 when every check passes:
    `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, no W98SB
    device line left, `StaticVxD` in the registry, each `[W98SB]` key
    once, the last `SET BLASTER` line the INF's, the Run value (without
-   a `/Q`), the preset `2`, `Compatible` `0`, `TimerFix` `1`, `WinFM` `0`, the
+   a `/Q`), the preset `2`, `Compatible` `0`, `TimerFix` `1`, `WinFM` `0`,
+   `VolumeBoost` `0`, the
    uninstall entry and the Device Manager
    entry (class `MEDIA`, named in the VxD's key, `DevLoader`
    `*CONFIGMG`, `EnumPropPages` naming `W98SBUI.DLL`).
@@ -396,10 +397,12 @@ exits 0 when every check passes:
    `TEST\SBHTEST.BAT /NOPAUSE` passes six times with `BLASTER from the
    environment` (`AUTOEXEC.BAT`). The
    helper started from the Run key (its log, written at `/SAVELOG`) and
-   plays with the preset Balanced. Then `Preset` is set to `3`,
-   `Compatible` to `1`, `TimerFix` to `0` and `WinFM` to `1`, and a helper is started
+   plays with the preset Balanced and a volume boost of 0 dB. Then
+   `Preset` is set to `3`, `Compatible` to `1`, `TimerFix` to `0`,
+   `WinFM` to `1` and `VolumeBoost` to `12`, and a helper is started
    with `/RESTART`, as the
-   page does it: its log names Relaxed and 100, 50, 10 and 40 ms and
+   page does it: its log names Relaxed and 100, 50, 10 and 40 ms and a
+   volume boost of 12 dB and
    says digital sound goes through waveOut by your choice, and the
    status in the registry says the driver runs and names the same.
    `W98SBH.EXE /EXPORT`, the page's "Export log", writes
@@ -416,8 +419,8 @@ exits 0 when every check passes:
    Then the INF is installed again.
 5. Reinstalled, with a `Clock=1` line added to `[W98SB]` for the
    removal to find: the VxD traps its 22 ports again, `Preset` is still
-   `3`, `Compatible` still `1`, `TimerFix` still `0` and `WinFM` still
-   `1`, which the VxD's log confirms.
+   `3`, `Compatible` still `1`, `TimerFix` still `0`, `VolumeBoost`
+   still `12` and `WinFM` still `1`, which the VxD's log confirms.
 6. Removal with the `UninstallString` as Add/Remove Programs runs it,
    while the helper runs: `WININIT.INI` gets `NUL=C:\W98SB\W98SBH.EXE`.
 7. Windows starts. The VxD is not loaded, the five files are gone,
@@ -456,7 +459,9 @@ takes a new preset at `/RESTART`, the status it writes) is in
 Give each key a second or two (a `sleep` between the commands). The
 presets have the keys Alt+A, Alt+B and Alt+R, then Space to choose and
 Enter for OK. Alt+C turns the compatible path's check box, Alt+T the
-timer fix's, Alt+W the one for Windows games, Alt+E is "Export log" (its message box closes with Enter).
+timer fix's, Alt+W the one for Windows games, Alt+V goes to the list
+"Volume boost" (Down and Up choose), Alt+E is "Export log" (its message
+box closes with Enter).
 After OK or after a DOS box has closed, Alt+Tab brings System
 Properties back to the front. `C:\W98SB\W98SBH.EXE /STOP` through
 Start > Run (`meta_l-r`, `w98vm.py type`) writes the helper's log,
@@ -483,6 +488,10 @@ What to look for, and what the VM showed:
   presets.
 - The check box and OK: the page, opened again, has it ticked, and both
   lines say `Compatible path (forced by setting)`.
+- "Volume boost" shows Off after the installation. +12 dB and OK: the
+  helper's log has `helper: volume boost 12 dB`, and the page, opened
+  again, shows +12 dB. A helper started with `/V 9 ... /RESTART`: the
+  list is grey and `Set on command line: +9 dB` stands beside it.
 - A helper started with `/Q 200 ... /RESTART`: `Digital sound: 230 ms,
   FM: 220 ms (set on command line)`, and the line under the presets is
   grey.
@@ -491,7 +500,7 @@ What to look for, and what the VM showed:
   VM's disk with `mtype -i tmp/vm/page/c.img@@1M
   '::/WINDOWS/Desktop/W98SB-log.txt'`: the date, the status lines, `In
   detail` with the exact reasons, `Settings: Preset=2 Compatible=1
-  TimerFix=1`,
+  TimerFix=1 WinFM=0 VolumeBoost=0`,
   the Run value and the helper's log. With the helper stopped the box
   adds that the file holds the log of its last run.
 - The timer fix's check box cleared and OK: the VxD's log says `timer:

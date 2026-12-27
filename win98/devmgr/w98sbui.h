@@ -14,4 +14,6 @@
 #define IDC_TIMER       133
 #define IDC_TIMERNOTE   134
 #define IDC_WINFM       135
+#define IDC_BOOST       136
+#define IDC_BOOSTNOTE   137
 #define IDC_LABEL       30      /* a status line's label: its number plus this */

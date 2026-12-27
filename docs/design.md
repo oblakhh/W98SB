@@ -409,8 +409,9 @@ ahead to the newest data. Neither side locks or waits.
   written, so the bound approaches the true offset from below and
   follows a slow drift.
 - The mix is scaled by the SB mixer's master, voice and FM volumes (the
-  mixer registers are in the shared memory) and raised by a make-up gain
-  (`/V dB`, default 12) with a soft limiter above -2.5 dBFS.
+  mixer registers are in the shared memory) and, when the user chooses
+  it, raised by the volume boost (section 13, or `/V dB`), with a soft
+  limiter above -2.5 dBFS.
 - It goes to `waveOut` in blocks of 10 ms with a target queue of 60 ms
   (`/Q ms`). A driver that plays from a large DMA buffer needs about
   200 ms: Windows' ISA SB16 driver in the VM plays in bursts below that.
@@ -629,7 +630,7 @@ log (`W98SB.VXD is of another version than W98SBH.EXE`) and ends.
 
 Four more control codes carry the direct path (section 11):
 `W98SB_IOCTL_DS_ATTACH` (in `struct w98sb_ds_attach`: the buffer's
-address, its bytes, the rate, the lead in ms and the make-up gain, out a
+address, its bytes, the rate, the lead in ms and the volume boost, out a
 `W98SB_DS_ERR_*` code), `W98SB_IOCTL_DS_DETACH`, `W98SB_IOCTL_DS_TIME`
 (out the VxD's clock) and `W98SB_IOCTL_DS_PAIR` (in `struct
 w98sb_ds_pair`: that time and the two cursors).
@@ -735,7 +736,7 @@ from the helper's log.
 - **MIDI** with the 40 ms delay on a real PC: 94 to 97 % of the bytes
   leave within 5 ms of their due time. Sent as read, the music's rhythm
   follows the helper's scheduling pauses.
-- **Level**: without the make-up gain games sit about 16 dB below
+- **Level**: without the volume boost games sit about 16 dB below
   Windows' own sounds.
 - **The direct path on a real PC** (section 11: Duke Nukem 3D, Doom and
   Comanche 3): digital sound plays 15 ms after the emulated card took
@@ -869,7 +870,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **waveOut for the helper's mix.** | No focus rules (a full-screen DOS box has the focus, not the helper), and every driver offers it. Digital sound leaves it where the direct path works (the rows at the end). |
 | **Nuked OPL3 for FM**, as Nuked-OPL3-fast, compiled into the helper unmodified (LGPL 2.1 or later). | An exact OPL3 emulation, in 0.36 to 0.45 of the original's time with the same output (section 8). The helper's source is public, as the LGPL asks. |
 | **The DMA channels' address and count ports are W98SB's**, taken from VDMAD at `Init_Complete`. | VDMAD answers a VM's reads from the physical 8237 or with the value written, and the Apogee Sound System computes its mixing page from the address register (sections 4 and 9). |
-| **Mixer reset with voice and FM at full, a 12 dB make-up gain with a soft limiter** (`/V`). | A game that does not set the mixer at all (Comanche 3) is nearly silent without them, and games sit about 16 dB below Windows' own sounds (section 8). |
+| **Mixer reset with voice and FM at full, and a volume boost with a soft limiter as a choice that is off by default** (the Settings page, `/V`). | A game that does not set the mixer at all (Comanche 3) is nearly silent without the first. Games sit about 16 dB below Windows' own sounds (section 8), which a boost makes up for, but a boost on a game that plays at full level is bent by the limiter and sounds overdriven (Sam & Max Hit the Road's FM music with 12 dB). Without it every game sounds as it sends its sound, and its own volume settings do the rest. |
 | **MIDI bytes are sent 40 ms after their time stamp** (`/M`). | Sent as read, the music's rhythm follows the helper's scheduling pauses. With the fixed delay 94 to 97 % of the bytes leave within 5 ms of their due time (section 8). |
 | **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 keeps its LGPL. |
 | **VPICD's shared virtual IRQ, and nothing else**: when the IRQ is taken by a driver that does not share it, the game gets no interrupt and the log says so. | It is VPICD's own path and plays every game tried on a real PC, also on a PCI sound card's shared IRQ. Delivering the interrupt without VPICD beside such a driver was tried and is not in the code: games that read the in-service register ignore it, and DOS/4GW games crackle or crash (section 5). A free IRQ is an easier fix for the user than a half-working emulation. |
@@ -880,7 +881,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **An OPL timer also runs out after its share of status reads** (2.5 us each, `OPL_READ_TICKS`), not only after its real time. | Programs time the wait with status reads and the VGA's retrace, which VMs and windowed DOS boxes fake. The report that Adlib Tracker II did not find the OPL came from a user's VMware. On a real PC the real time still decides. |
 | **No game port emulation.** | DOS games in a DOS box reach the joystick through Windows' own joystick support. |
 | **Digital sound is written into a DirectSound hardware buffer by the VxD** where the driver offers one, and goes through the ring and waveOut everywhere else, by itself. | Windows holds a Win32 thread off for a second or two when a DOS game starts or loads, so the helper needs 90 ms of reserve and queue. A VxD's time-out comes at most 54 ms late in the same moments, and almost always within 5 ms. That leaves about 15 ms of delay (section 11). |
-| **The direct path's buffer is always 16-bit stereo at the game's sample rate, and the VxD applies the mixer's volumes, the make-up gain and the limiter itself.** | The sound has the helper's level, sample for sample. 8-bit sound keeps its resolution under a low volume, the left and right volumes work for mono sound, and a new sample rate is one `SetFrequency` instead of a new buffer. A buffer's own volume could only attenuate. |
+| **The direct path's buffer is always 16-bit stereo at the game's sample rate, and the VxD applies the mixer's volumes, the volume boost and the limiter itself.** | The sound has the helper's level, sample for sample. 8-bit sound keeps its resolution under a low volume, the left and right volumes work for mono sound, and a new sample rate is one `SetFrequency` instead of a new buffer. A buffer's own volume could only attenuate. |
 | **The direct path follows the emulated card's clock and holds its lead by leaving out or repeating single frames.** | The emulated card has a clock of its own (section 4), the buffer plays on the sound card's clock. One frame per 10 ms at most covers any crystal, needs nothing from the helper and is not heard as a pitch change. |
 | **The direct path's lead is 5 ms beyond DirectSound's write cursor** (`/DL`). | On a real PC 84 % of the time-outs come within 5 ms in games and nearly all others within 10 ms. Those write between the play and the write cursor, where the card measured still plays them. Only a time-out more than 15 ms late costs sound, a few ms, once, and the delay stays. A longer lead would delay every sound to save those. |
 | **Sound that reached the ring before the VxD took over plays through the helper's mix**, late and over what follows. | The other choice is to drop it, and then every first sound after a pause loses its start. A doubled start for a few ms is the smaller fault. |
@@ -985,7 +986,7 @@ too.
 **The level.** The buffer is always 16-bit stereo. The VxD converts the
 game's format (8 or 16 bits, mono or stereo, signed or not), multiplies
 by the SB16 mixer's voice and master volume for each side and by the
-make-up gain the helper passes at the attach (`/V`), and bends the
+gain the helper passes at the attach (the volume boost), and bends the
 result above -2.5 dBFS with the helper's soft limiter. That is the
 helper's arithmetic, so a game is as loud on both paths. The one
 difference: the helper limits the sum of digital sound and FM, here
@@ -1058,7 +1059,7 @@ holding `Lock`: a driver that copies the buffer to the card in `Unlock`
 does not play what the VxD wrote. The card measured plays it.
 
 **The counters.** The helper's `/LOG` prints the direct path's state
-after the make-up gain's line, as `direct:` lines:
+after the volume boost's line, as `direct:` lines:
 
 - the state, why it last stopped, the rate, the lead and the write
   cursor's distance in frames, the frames taken, and the chunks that
@@ -1199,7 +1200,7 @@ digital sound from the ring. Its half for FM is not used on this path:
 the clock sets the cursor, and a gap moves it on by exactly its length.
 
 **The level** is the helper's, the same render with the SB16
-mixer's volumes, the make-up gain and the limiter. When the VxD plays
+mixer's volumes, the volume boost and the limiter. When the VxD plays
 digital sound in its own buffer, the card adds the two, each limited on
 its own.
 
@@ -1248,8 +1249,9 @@ lock and is released as it is.
 W98SB's entry in Device Manager has a page of its own, "Settings",
 beside General and Driver. It shows whether the driver and the helper
 run, which way digital sound and FM go and why, and the delays in use,
-and it offers the delay as three presets and three check boxes, for the
-compatible path, the timer fix and the OPL3 chip for Windows games. This section says how the
+and it offers the delay as three presets, three check boxes, for the
+compatible path, the timer fix and the OPL3 chip for Windows games, and
+the volume boost as a list. This section says how the
 page gets there, where the settings live and how a change reaches the
 helper.
 
@@ -1312,9 +1314,24 @@ hooks installed.
 (section 16, "The switch"): set only when the value is `1`. It takes
 effect when the helper starts anew, in both directions.
 
+**The volume boost.** The string `VolumeBoost` is the gain on digital
+sound and FM in dB: `6` or `12`, and anything else is none. The page
+has it as a drop-down list (Off, +6 dB, +12 dB), the steps are in
+`w98sbcfg.h`, and the INF writes `0` with flag 2. The helper multiplies
+its mix by the gain before the soft limiter and passes the same gain to
+the VxD for the direct path (section 11), so both paths are as loud.
+MIDI is not touched. It is off unless chosen because the limiter bends
+what a boost drives above -2.5 dBFS: a game that plays at full level
+sounds overdriven with it, and one that is merely quiet has its own
+volume settings. `/V dB` on the helper's command line goes before the
+value and takes any step from -24 to 24. The helper then writes `Set on
+command line: +9 dB` into the status string `Boost`, and the page shows
+that beside the list and greys the list. The helper's log has the gain
+in use (`helper: volume boost 12 dB, limited samples ...`).
+
 **A change starts the helper anew.** When you choose another preset or
 turn a check box and press OK (the sheet has no Apply button), the page
-writes the four values and runs the helper's command line from the Run
+writes the five values and runs the helper's command line from the Run
 key with `/RESTART` added. That instance sets the running helper's stop
 event, waits until its event is gone (up to 5 s) and then starts as
 usual, with the new settings. Windows does not restart. For a game that
@@ -1339,7 +1356,8 @@ those that have changed: `Driver`, `Digital`, `FM` and `Buffers` as the
 page shows them, `Path` (a letter each for digital sound and FM: `D`
 DirectSound, `C` the compatible path, `?` not known yet, and a `*`
 after them when an option on the command line overrides the preset),
-`Timer` (why the timer fix is not as its switch says), `Detail` (the
+`Timer` (why the timer fix is not as its switch says), `Boost` (what
+`/V` on the command line sets in place of the volume boost), `Detail` (the
 exact reasons, for the export), `Log` (the path of its `/LOG` file) and
 `Export` (the export's answer, below). It writes below `Software\W98SB`
 only while that key is there, so a helper that still runs after the
@@ -1381,7 +1399,7 @@ the button starts `W98SBH.EXE /EXPORT` from the DLL's own folder and
 returns. That short-lived instance asks a running helper for a fresh
 log (the `/SAVELOG` event, then 0.7 s), finds the desktop in
 `HKEY_CURRENT_USER\...\Explorer\Shell Folders`, `Desktop`, and writes
-`W98SB-log.txt` there: the date, the status strings, the three
+`W98SB-log.txt` there: the date, the status strings, the
 settings, the Run value and then the log file. Without a log file (no
 `/LOG`, or the helper never ran) the status alone is written. The file
 is written anew each time, because one known name is easier to find and

@@ -3,7 +3,8 @@
 `W98SBUI.DLL` is the page "Settings" on W98SB's entry in Device Manager.
 It shows whether the driver and the helper run, which way digital sound
 and FM go and why, and it sets the delay as one of three presets, the
-compatible path and the timer fix.
+compatible path, the timer fix, the OPL3 chip for Windows games and the
+volume boost.
 Windows 98's Device Manager takes pages from 16-bit DLLs, so this is
 one: Device Manager loads it by the `EnumPropPages` value the INF
 writes and calls its `EnumPropPages`. How it works, where the status

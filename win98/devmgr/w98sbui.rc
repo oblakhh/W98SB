@@ -26,16 +26,20 @@ BEGIN
     LTEXT "Buffers:", IDC_DELAYS + IDC_LABEL, 14, 51, 50, 8
     LTEXT "", IDC_DELAYS, 66, 51, 174, 8, SS_NOPREFIX
 
-    GROUPBOX "Buffer size", -1, 7, 79, 238, 66
-    CONTROL "&Aggressive: Fastest, but short gaps are possible", IDC_PRESET1, "BUTTON", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 14, 91, 226, 10
-    CONTROL "&Balanced: Safe choice in most cases", IDC_PRESET1 + 1, "BUTTON", BS_AUTORADIOBUTTON, 14, 103, 226, 10
-    CONTROL "&Relaxed: For slower PCs, if sound stutters", IDC_PRESET1 + 2, "BUTTON", BS_AUTORADIOBUTTON, 14, 115, 226, 10
-    LTEXT "", IDC_VALUES, 26, 130, 214, 8, WS_GROUP | SS_NOPREFIX
+    GROUPBOX "Buffer size", -1, 7, 78, 238, 60
+    CONTROL "&Aggressive: Fastest, but short gaps are possible", IDC_PRESET1, "BUTTON", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 14, 89, 226, 10
+    CONTROL "&Balanced: Safe choice in most cases", IDC_PRESET1 + 1, "BUTTON", BS_AUTORADIOBUTTON, 14, 100, 226, 10
+    CONTROL "&Relaxed: For slower PCs, if sound stutters", IDC_PRESET1 + 2, "BUTTON", BS_AUTORADIOBUTTON, 14, 111, 226, 10
+    LTEXT "", IDC_VALUES, 26, 124, 214, 8, WS_GROUP | SS_NOPREFIX
 
-    CONTROL "Always use &compatible path", IDC_COMPAT, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 152, 226, 10
-    CONTROL "Fix the &timer for DOS games", IDC_TIMER, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 165, 110, 10
-    LTEXT "", IDC_TIMERNOTE, 126, 166, 116, 8, SS_NOPREFIX
-    CONTROL "Emulate OPL3 chip for &Windows games", IDC_WINFM, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 178, 226, 10
-    LTEXT "Changes will pause running audio playback.", -1, 14, 196, 164, 8
-    PUSHBUTTON "&Export log", IDC_EXPORT, 185, 193, 60, 14
+    CONTROL "Always use &compatible path", IDC_COMPAT, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 143, 226, 10
+    CONTROL "Fix the &timer for DOS games", IDC_TIMER, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 155, 110, 10
+    LTEXT "", IDC_TIMERNOTE, 126, 156, 116, 8, SS_NOPREFIX
+    CONTROL "Emulate OPL3 chip for &Windows games", IDC_WINFM, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 167, 226, 10
+    /* the list's height is that of the open list: three lines */
+    LTEXT "&Volume boost:", -1, 14, 182, 50, 8
+    COMBOBOX IDC_BOOST, 66, 180, 52, 48, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_BOOSTNOTE, 122, 182, 120, 8, SS_NOPREFIX
+    LTEXT "Changes will pause running audio playback.", -1, 14, 201, 164, 8
+    PUSHBUTTON "&Export log", IDC_EXPORT, 185, 198, 60, 14
 END
