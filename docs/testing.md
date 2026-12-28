@@ -627,6 +627,17 @@ are described in [design.md](design.md) section 7.
   interrupts instead of 12. The DOS/4GW build and `/A16` do not show it.
 - With the helper recording (`/WAV`) `SBTEST32 /A16` starts its transfer
   and does not return in 1 of 4 runs. Run it again.
+- `w98vm.py --sound hda` gives the guest QEMU's Intel HD Audio instead of
+  the sb16. Windows 98 SE has no driver for it, so bring a WDM driver
+  with `--stage` and point the wizard at `C:\SB`. What Windows plays is
+  in `OUT/out.wav`. With the one driver tested, W98SB takes the
+  compatible path (`DirectSound gives no hardware buffer with global
+  focus`).
+- `w98vm.py --pci BDF` hands a host PCI device to the guest. A device
+  that cannot mask its interrupt needs a host interrupt line of its own.
+  On a shared line QEMU ends at once, `OUT/qemu.log` says `Failed to set
+  up TRIGGER eventfd signaling for interrupt INTX-0 ... Device or
+  resource busy`, and the kernel log says `genirq: Flags mismatch`.
 - During the Add New Hardware wizard's Plug and Play search the standard
   VGA screen shows garbage for about 40 s.
 - QEMU's `wav` audio back end with Windows' SB16 driver takes about 40 s

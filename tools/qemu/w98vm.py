@@ -21,8 +21,9 @@ Options of run/start:
     --vxd NAME       add "device=C:\\SB\\NAME" to SYSTEM.INI [386Enh] (several)
     --ini SEC:K=V    set a SYSTEM.INI entry (several), e.g. W98SB:Irq=7
     --ini-tail TEXT  end SYSTEM.INI with TEXT, without a line end
-    --sound sb16|sb16-240|none  QEMU's sb16 (220h/IRQ 5/DMA 1/5, or 240h/IRQ 10/
-                     DMA 3/7) for Windows' own sound driver, writing OUT/out.wav
+    --sound sb16|sb16-240|hda|none  QEMU's sb16 (220h/IRQ 5/DMA 1/5, or 240h/IRQ 10/
+                     DMA 3/7) for Windows' own sound driver, or QEMU's Intel HD Audio
+                     (ICH6, 8086:2668) for a WDM driver, writing OUT/out.wav
     --retrace dumb|precise  QEMU's VGA retrace bit (port 3DAh): dumb (QEMU's
                      default) flips on every read, precise follows a frame
     --pci BDF        hand a host PCI device to the guest (vfio-pci,host=BDF; the
@@ -281,8 +282,11 @@ def qemu(a, out, c):
          "-serial", "file:%s" % os.path.join(out, "serial.log"),
          "-usb", "-device", "usb-tablet"]
     if a.sound != "none":
-        q += ["-audiodev", "wav,id=snd,path=%s" % os.path.join(out, "out.wav"),
-              "-device", "sb16,audiodev=snd" + (",iobase=0x240,irq=10,dma=3,dma16=7" if a.sound == "sb16-240" else "")]
+        q += ["-audiodev", "wav,id=snd,path=%s" % os.path.join(out, "out.wav")]
+    if a.sound == "hda":
+        q += ["-device", "intel-hda", "-device", "hda-duplex,audiodev=snd"]
+    elif a.sound != "none":
+        q += ["-device", "sb16,audiodev=snd" + (",iobase=0x240,irq=10,dma=3,dma16=7" if a.sound == "sb16-240" else "")]
     for host in a.pci:      # a host PCI device handed to the guest (bound to vfio-pci on the host)
         q += ["-device", "vfio-pci,host=%s" % host]
     if a.trace:
@@ -397,7 +401,7 @@ def main():
         s.add_argument("--vxd", action="append", default=[])
         s.add_argument("--ini", action="append", default=[])
         s.add_argument("--ini-tail", default="", metavar="TEXT")
-        s.add_argument("--sound", default="sb16", choices=["sb16", "sb16-240", "none"])
+        s.add_argument("--sound", default="sb16", choices=["sb16", "sb16-240", "hda", "none"])
         s.add_argument("--retrace", default="dumb", choices=["dumb", "precise"])
         s.add_argument("--seconds", type=float, default=240)
         s.add_argument("--shot-every", type=float, default=10)
