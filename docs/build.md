@@ -14,7 +14,7 @@ Any x86-64 Linux with:
 | --- | --- | --- |
 | GNU make, gcc, python3 | everything: the host tests, `tools/lefix.py`, `tools/check_version.py` | the distribution |
 | Open Watcom V2 (`wcc386`, `wcc`, `wrc`, `wlink`, `wcl`, `wcl386`) in `/opt/watcom` or `$WATCOM` | `W98SB.VXD`, `W98SBUI.DLL`, `IRQHOG.VXD`, the DOS test programs. `DOS4GW.EXE` is copied from its `binw/` | the `ow-snapshot.tar.xz` of a release on github.com/open-watcom/open-watcom-v2 |
-| MinGW-w64, 32-bit (`i686-w64-mingw32-gcc`, `MINGW=` overrides) | `W98SBH.EXE`, `W98RUN.EXE` | the distribution (`gcc-mingw-w64-i686`) |
+| MinGW-w64, 32-bit (`i686-w64-mingw32-gcc`, `MINGW=` overrides) | `W98SBH.EXE`, `W98RUN.EXE`, `WINFM.EXE` | the distribution (`gcc-mingw-w64-i686`) |
 | zip (or python3's `zipfile`), git | `make kit` (the zip, `VERSION.TXT`'s commit) | the distribution |
 
 To install Open Watcom, download `ow-snapshot.tar.xz`, check its sha256
@@ -40,6 +40,7 @@ build container" below).
 | `build/win98/W98SBUI.DLL` | the Settings page in Device Manager, a 16-bit DLL: `win98/devmgr/` | `wcc`, `wrc`, `wlink system windows_dll` |
 | `build/win98/W98RUN.EXE` | the test VM's runner | MinGW, no C run-time |
 | `build/win98/IRQHOG.VXD` | a test double that owns an IRQ | as `W98SB.VXD` |
+| `build/win98/WINFM.EXE` | a Windows program at the FM chip's ports, the test of `WinFM=1` | MinGW, no C run-time |
 | `build/dos/sbtest/` | `SBTEST.EXE`, `SBTEST32.EXE` with `DOS4GW.EXE` | `tools/dos/sbtest/build.sh` (Open Watcom) |
 | `build/dos/fmtest/FMTEST.EXE` | the OPL and MPU-401 test | `tools/dos/fmtest/build.sh` (Open Watcom) |
 | `build/dos/ticktest/TICKTEST.EXE` | the clock test's DOS program | `tools/dos/ticktest/build.sh` (Open Watcom) |

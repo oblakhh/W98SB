@@ -55,6 +55,8 @@ u8   sb_read(u32 off, u32 now);             /* off: port - base, 0..0x0F */
 void sb_write(u32 off, u8 v, u32 now);
 u8   sb_opl_read(u32 idx, u32 now);         /* idx: port - 388h, 0..3 */
 void sb_opl_write(u32 idx, u8 v, u32 now);
+u8   sb_opl_sys_read(u32 idx, u32 now);     /* the same ports from the System VM ([W98SB] WinFM=1), */
+void sb_opl_sys_write(u32 idx, u8 v, u32 now);  /* docs/design.md section 16 */
 u8   sb_mpu_read(u32 idx, u32 now);         /* idx: port - 330h, 0..1 */
 void sb_mpu_write(u32 idx, u8 v, u32 now);
 int  sb_poll(u32 now);                      /* advance the transfer; nonzero: keep polling */

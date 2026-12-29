@@ -121,6 +121,7 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 | a sound driver on the SB's IRQ | `w98vm.py run` with `--golden golden-snd.img --sound sb16 --ini W98SB:Port=240 --ini W98SB:Dma=3 --ini W98SB:HDma=7`, `BLASTER A240 I5 D3 H7`, the helper running | Windows' SB16 driver keeps IRQ 5 and plays (the helper's waveOut opens), W98SB logs that IRQ 5 is taken |
 | FM and MPU-401 | `BAT=tests/vm/fmtest.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh fm` | OPL3 found at 388h, 220h, 228h, and the MPU answers `FEh` |
 | Adlib Tracker II's detection | `BAT=tests/vm/at2.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh at2 --retrace precise` (or `dumb`, QEMU's default) | `FMTEST /R` finds the OPL3 at 388h and 220h and prints how many reads of 3DAh the retrace waits took |
+| a Windows program at the FM chip | `BAT=tests/vm/winfm.bat EXTRA=build/win98/WINFM.EXE vmtest.sh winfm --ini W98SB:WinFM=1` | `winfm: status 00 then c0 then 00: PASS`: the chip test passes from the System VM, and the VxD's log has the two `winfm:` lines. With `HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV'` the note is in the recording. Without `--ini W98SB:WinFM=1` the line says `ff then ff then ff: FAIL` in the VM, which has no FM chip, and `vmtest` reports rc=1 |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |
 | the DSP alone | `BAT=tests/vm/dsp.bat vmtest.sh dsp` | reset, version 4.05 |
 
@@ -189,6 +190,50 @@ with `--stage DIR`, with `DUKE3D.CFG` set to Sound Blaster for effects
 and music. What you should see: no "Error initializing sound", the title
 and the demo loop with effects and FM music until the runner's time-out.
 The VxD's statistics count blocks and OPL writes.
+
+## Warpath in the test VM
+
+Warpath 1.0 is a 16-bit Windows game that writes its sound effects to
+the FM chip's ports itself ([design.md](design.md) section 16). It is
+the test of `WinFM=1` with a real game (`WINFM.EXE` in the table of
+variants above is the quick one). It is not in the repository: bring
+`WARPATH.EXE`, `MYIPX.DLL`, `WARPATH.HLP` and its `.WAV` files with
+`--stage`. The game needs the mouse, so the run is an interactive one:
+
+    printf '& C:\\SB\\W98SBH.EXE /NODEV /WAV C:\\SB\\RES\\MIX.WAV /LOG C:\\SB\\RES\\H.LOG\r\n600 C:\\SB\\WARPATH.EXE\r\n5 C:\\SB\\W98SBH.EXE /STOP\r\n' > STAGE/RUN.TXT
+    tools/qemu/w98vm.py start OUT --stage STAGE --vxd W98SB.VXD --sound none --ini W98SB:WinFM=1
+
+Then steer it with `w98vm.py key`, `click` and `shot`, on a 640 by 480
+screen: Enter closes the About box, and the main menu's OPTIONS has the
+check boxes "FM Synth" (on) and "WAV File" (off). The game keeps them
+in `C:\WINDOWS\WARPATH.INI` as `AdlibSound=1` and `WaveFiles=0` under
+`[Configuration]`, so a later run can bring that file and copy it there
+from `RUN.TXT`. NEW GAME, Solo, PLAY GAME, a name, PLAY GAME starts a
+game. A left click in the black sector screen sends the ship there, and
+a right click fires the laser. Alt+F4 and Enter end the game, the
+runner stops the helper and shuts Windows down, and `w98vm.py stop OUT`
+reads the results back.
+
+What you should see with `WinFM=1`: the VxD's log has `winfm: ports
+388-38B of the System VM are the emulated FM chip's (WinFM=1)` and
+`winfm: the System VM writes the FM ports`, the helper's log counts
+`opl writes` (about 2000 for two minutes with a few shots) with `pcm
+records 0`, and `wavtone.py OUT/res/MIX.WAV` lists the game's sounds:
+the ship's start as a stretch of 5 s near 195 Hz, a laser shot as one
+of 1.7 to 3.2 s, mostly around 2.2 kHz. Without the key the same
+session gives `opl writes 0` and a silent recording.
+
+For the other side run the suite and FMTEST with the switch on:
+`tools/qemu/vmtest.sh sbtest --ini W98SB:WinFM=1` and the FM variant
+above with the same option. Both give what they give without it.
+
+To see that a Windows program's FM leaves a DOS program's transfer
+alone, run both at once: start Warpath with `&` in `RUN.TXT`, then the
+suite's batch file with a wait in front (`CHOICE /C:YN /T:Y,99 > NUL`
+gives you 99 s to start a game), add `--ini W98SB:Verbose=2`, and keep
+firing while the suite runs. Every SBTEST result says PASS, the VxD's
+log has one `owner:` line, and its `io sys out 389` lines go on between
+the suite's `dsp: play` lines.
 
 ## Epic Pinball in the test VM
 
@@ -342,7 +387,7 @@ exits 0 when every check passes:
    `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, no W98SB
    device line left, `StaticVxD` in the registry, each `[W98SB]` key
    once, the last `SET BLASTER` line the INF's, the Run value (without
-   a `/Q`), the preset `2`, `Compatible` `0`, `TimerFix` `1`, the
+   a `/Q`), the preset `2`, `Compatible` `0`, `TimerFix` `1`, `WinFM` `0`, the
    uninstall entry and the Device Manager
    entry (class `MEDIA`, named in the VxD's key, `DevLoader`
    `*CONFIGMG`, `EnumPropPages` naming `W98SBUI.DLL`).
@@ -352,7 +397,7 @@ exits 0 when every check passes:
    environment` (`AUTOEXEC.BAT`). The
    helper started from the Run key (its log, written at `/SAVELOG`) and
    plays with the preset Balanced. Then `Preset` is set to `3`,
-   `Compatible` to `1` and `TimerFix` to `0`, and a helper is started
+   `Compatible` to `1`, `TimerFix` to `0` and `WinFM` to `1`, and a helper is started
    with `/RESTART`, as the
    page does it: its log names Relaxed and 100, 50, 10 and 40 ms and
    says digital sound goes through waveOut by your choice, and the
@@ -371,7 +416,8 @@ exits 0 when every check passes:
    Then the INF is installed again.
 5. Reinstalled, with a `Clock=1` line added to `[W98SB]` for the
    removal to find: the VxD traps its 22 ports again, `Preset` is still
-   `3`, `Compatible` still `1` and `TimerFix` still `0`.
+   `3`, `Compatible` still `1`, `TimerFix` still `0` and `WinFM` still
+   `1`, which the VxD's log confirms.
 6. Removal with the `UninstallString` as Add/Remove Programs runs it,
    while the helper runs: `WININIT.INI` gets `NUL=C:\W98SB\W98SBH.EXE`.
 7. Windows starts. The VxD is not loaded, the five files are gone,
@@ -410,7 +456,7 @@ takes a new preset at `/RESTART`, the status it writes) is in
 Give each key a second or two (a `sleep` between the commands). The
 presets have the keys Alt+A, Alt+B and Alt+R, then Space to choose and
 Enter for OK. Alt+C turns the compatible path's check box, Alt+T the
-timer fix's, Alt+E is "Export log" (its message box closes with Enter).
+timer fix's, Alt+W the one for Windows games, Alt+E is "Export log" (its message box closes with Enter).
 After OK or after a DOS box has closed, Alt+Tab brings System
 Properties back to the front. `C:\W98SB\W98SBH.EXE /STOP` through
 Start > Run (`meta_l-r`, `w98vm.py type`) writes the helper's log,

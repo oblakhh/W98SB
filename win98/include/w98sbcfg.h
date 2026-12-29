@@ -19,6 +19,8 @@
 #define W98SB_REG_COMPAT    "Compatible"
 #define W98SB_REG_TIMERFIX  "TimerFix"      /* "0": the timer fix is off (docs/design.md section 15). Read by the VxD
                                                when Windows starts, and by the helper */
+#define W98SB_REG_WINFM     "WinFM"         /* "1": Windows programs get the emulated FM chip at 388h-38Bh
+                                               (docs/design.md section 16). Read like TimerFix */
 /* The status, strings in plain words: the helper writes them when it starts,
  * when it ends and when the page asks, and only what has changed. It writes
  * only below a W98SB key that is there: after the removal nothing comes back. */

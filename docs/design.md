@@ -110,7 +110,9 @@ There is one emulated card. It belongs to the DOS VM that last touched
 its ports (the *owner*). When another VM touches them, the running
 transfer stops and ownership moves. When the owner ends
 (`VM_Not_Executeable`), the state is released. I/O from the System VM
-goes to the real ports.
+goes to the real ports. The one exception is a switch that is off by
+default (the Settings page's "Emulate OPL3 chip for Windows games"): with it the System VM's accesses to the FM chip's ports
+388h-38Bh reach the emulated chip (section 16).
 
 ## 3. Services used
 
@@ -148,7 +150,7 @@ parentheses after vmd is the service's decimal number in that header.
 | --- | --- | --- | --- | --- |
 | `Get_VMM_Version` | 0000h | -> AH major, AL minor version (040Ah: Windows 98) | doslib, VM | the timer fix looks for the VTD it knows |
 | `Get_Cur_VM_Handle` | 0001h | -> EBX | RBIL, vmd | |
-| `Get_Sys_VM_Handle` | 0003h | -> EBX | RBIL, vmd, VM | I/O from the System VM is passed through |
+| `Get_Sys_VM_Handle` | 0003h | -> EBX | RBIL, vmd, VM | I/O from the System VM is passed through, or answered by the emulated FM chip (section 16) |
 | `Set_Global_Time_Out` | 003Ch | EAX ms, EDX ref, ESI callback -> ESI handle | RBIL, vmd, ddk31, VM | the 1 ms tick while a transfer runs |
 | `Cancel_Time_Out` | 003Eh | ESI handle | RBIL, vmd | |
 | `Get_System_Time` | 003Fh | -> EAX ms | RBIL, vmd | log, statistics |
@@ -159,7 +161,7 @@ parentheses after vmd is the service's decimal number in that header.
 | `Hook_PM_Fault` | 0080h | as `Hook_V86_Fault`, for the faults of a VM's protected-mode program | doslib, ddk95, VM | the timer fix: fault 0Dh, with `Hook_V86_Fault` |
 | `_SelectorMapFlat` | 006Eh | C: VM, selector, 0 -> the selector's base address, -1: none | doslib, VM | the timer fix: where a protected-mode program's instruction is |
 | `Simulate_IO` | 0094h | jump with the I/O callback's registers | RBIL, vmd (148), ddk31 | word and string I/O broken into bytes |
-| `Install_IO_Handler` | 0096h | ESI callback, EDX port. Carry: taken. Callback: EAX data, EBX VM, ECX type, EDX port, EBP client registers -> EAX. Windows 95: also after initialisation (ddk95) | RBIL, vmd (150), ddk31, ddk95, doslib (types), VM | the port traps |
+| `Install_IO_Handler` | 0096h | ESI callback, EDX port. Carry: taken. Callback: EAX data, EBX VM, ECX type, EDX port, EBP client registers -> EAX. Windows 95: also after initialisation (ddk95). The port is trapped in every VM, the System VM included: a 16-bit Windows program's access comes to the callback with the System VM's handle (VM: section 16) | RBIL, vmd (150), ddk31, ddk95, doslib (types), VM | the port traps |
 | `Remove_IO_Handler` | 0116h | EDX port. Carry: none installed | RBIL, vmd (278), ddk95 (S31F8), VM | VDMAD's handlers of our channels' address and count ports |
 | `Get_Profile_Decimal_Int` / `Hex_Int` | 00ABh / 00AFh | EAX default, ESI section, EDI key -> EAX | RBIL, vmd (171, 175), ddk31, VM | SYSTEM.INI `[W98SB]` |
 | `Get_DDB` | 0146h | EAX device ID (0: by name), EDI the 8-character name padded with blanks -> ECX the first DDB of that name, 0: none | VM (section 9) | a second copy of W98SB unloads |
@@ -589,13 +591,16 @@ The registry loads the driver (section 2), SYSTEM.INI holds its settings:
     Verbose=0     ; 1 transfers and DMA programming, 2 every port access and interrupt
     Prof=0        ; 1: a VPICD IRET procedure times the DOS program's handler
     Clock=1       ; 1: the card's time is the CPU's time stamp counter where the CPU says it keeps one rate, else VTD_Get_Real_Time. 0: VTD's always. 2: the counter on any CPU that has one (section 15)
+    WinFM=0       ; 1: Windows programs get the emulated FM chip at 388h-38Bh whatever the Settings page says (section 16, for tests)
 
 A missing key takes the default shown. The DOS program gets
 `SET BLASTER=A220 I5 D1 H5 P330 T6`. The installer
 (`install/W98SB.INF`, [build.md](build.md) "The installer and the kit")
-writes `StaticVxD`, the keys from `Port` to `Mpu` with these values,
+writes `StaticVxD`, the keys from `Port` to `Mpu` with these values
+(not `WinFM`, which is set by hand),
 the helper's Run entry, the settings in the registry (the delay preset,
-the compatible path and the timer fix, sections 13 and 15) and the
+the compatible path, the timer fix and the OPL3 chip for Windows games,
+sections 13, 15 and 16) and the
 `BLASTER` line. The emulated card's settings stay in SYSTEM.INI because
 `Get_Profile_*` is the simple way to read them at `Device_Init`. The
 timer fix's switch is in the registry, where the Settings page can
@@ -891,6 +896,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **No repair after the fact, and no second tick from the real-time clock.** | Polling from IRQ 8 (1024 Hz) and setting a timer chip anew when it is found at a long count cures Epic Pinball as well (measured on a real PC), but it takes IRQ 8 from DOS programs, writes the real-time clock's index port behind ring-0 code's back, and acts a poll late. The fix at the program's own write needs none of it. |
 | **Windows' clocks are corrected by what W98SB's own timer starts did, summed to the tick, and by nothing else.** | The sum matches what VTD's clock gains on a real PC to the millisecond. Correcting by the difference between VTD's clock and the time stamp counter would turn any error in the counter's measured rate into an error of Windows' clock, and on a real PC VTD keeps time by itself. |
 | **The time stamp counter is the card's clock only where the CPU says it keeps one rate** (`Clock=2` forces it). | A counter that follows the CPU's speed is a worse clock than VTD's. Checking such a counter against the real-time clock's seconds means writing that clock's index port while a DOS program may be between its own two port accesses. |
+| **Windows programs reach the emulated FM chip only through a switch that is off** (the Settings page's "Emulate OPL3 chip for Windows games"), only at 388h-38Bh, with index registers and timers of their own and the one synthesizer shared with the DOS boxes. | Windows' own FM drivers and a real OPL chip live at the same ports, so passing them through stays the default. The Sound Blaster's ports stay with the real card's Windows driver. Separate index registers and timers keep a Windows program and a DOS game out of each other's half-done writes and chip tests, and sharing the voices is what one chip does (section 16). |
 
 ## 11. The direct path
 
@@ -1242,8 +1248,8 @@ lock and is released as it is.
 W98SB's entry in Device Manager has a page of its own, "Settings",
 beside General and Driver. It shows whether the driver and the helper
 run, which way digital sound and FM go and why, and the delays in use,
-and it offers the delay as three presets and two check boxes, for the
-compatible path and the timer fix. This section says how the
+and it offers the delay as three presets and three check boxes, for the
+compatible path, the timer fix and the OPL3 chip for Windows games. This section says how the
 page gets there, where the settings live and how a change reaches the
 helper.
 
@@ -1302,9 +1308,13 @@ version)`, `(after a restart of Windows)`, `(could not be installed)`
 helper starts anew, and so does turning it on where the VxD has its
 hooks installed.
 
+**Emulate OPL3 chip for Windows games.** A third check box is the string `WinFM`
+(section 16, "The switch"): set only when the value is `1`. It takes
+effect when the helper starts anew, in both directions.
+
 **A change starts the helper anew.** When you choose another preset or
 turn a check box and press OK (the sheet has no Apply button), the page
-writes the three values and runs the helper's command line from the Run
+writes the four values and runs the helper's command line from the Run
 key with `/RESTART` added. That instance sets the running helper's stop
 event, waits until its event is gone (up to 5 s) and then starts as
 usual, with the new settings. Windows does not restart. For a game that
@@ -1796,3 +1806,104 @@ and the decoding have host tests (`win98/tests/test_timerfix.c`).
 - *A lightweight VM around the game* would have to emulate the timer
   chip, the interrupt controller and the VGA's retrace bit against real
   time, which is the same timer problem one level down.
+
+## 16. FM for Windows programs
+
+A few 16-bit Windows programs write to the FM chip's ports themselves
+instead of using Windows' MIDI output. Warpath 1.0 does it for its
+sound effects, with the C run-time's `outp(388h)` and `outp(389h)`.
+Windows 98 runs such a program in the System VM, and W98SB passes the
+System VM's port accesses on to the real ports (section 2). On a PC
+without an OPL chip nothing answers there, and the program is silent.
+
+**The switch** is the registry value `WinFM` under
+`HKLM\Software\W98SB`, the Settings page's check box "Emulate OPL3 chip
+for Windows games" (section 13). With `1` the System VM's accesses to
+388h-38Bh go to the emulated chip instead. The VxD reads the value at
+`Device_Init`, and the helper passes it on whenever it starts
+(`W98SB_IOCTL_WINFM`), so a change on the page acts without a restart
+of Windows. The VxD's log then has the line `winfm: ports 388-38B of
+the System VM are the emulated FM chip's (WinFM=1)`, and `winfm: the
+System VM writes the FM ports` at the first write. With any other
+value every access of the System VM goes to the real ports as before.
+The INF writes `0` and keeps a value that is there. The key `WinFM=1`
+in `[W98SB]` (section 6) switches it on whatever the registry says: it
+is for the test VM's runs, which set `SYSTEM.INI` keys.
+
+It is off by default because the same ports belong to a real OPL chip
+and to the 16-bit FM MIDI drivers of Windows, where a PC has them:
+with the switch on, their writes play through the helper and the real
+chip hears nothing.
+
+**What is emulated for the System VM, and what is not.** Only the four
+FM ports. The Sound Blaster's own ports (2x0h-2xFh, with the FM chip's
+second address at 2x0h-2x3h and 2x8h-2x9h), the MPU-401 and the DMA
+channels' ports are passed through for the System VM whatever the
+switch says: that is where the Windows driver of a real Sound Blaster
+talks to its card. The trap needs nothing new. `Install_IO_Handler`
+traps a port in every VM, and W98SB's handler has always been called
+for the System VM too. It only chose the real port there.
+
+**No owner.** A write from the System VM does not make it the card's
+owner (section 2). It claims no IRQ, stops no transfer, touches no DMA
+channel and does not poll the transfer. A DOS game that plays digital
+sound keeps playing while a Windows program plays FM.
+
+**One synthesizer, two sets of ports.** The helper has one OPL3, and
+the register writes of the DOS boxes and of the System VM reach it in
+the order they come, as `W98SB_REC_OPL` records with the VxD's time
+stamp. What each side has for itself is the part of the chip that
+lives in the VxD (`sbcore.c`, `struct opl_front`): the two index
+registers, the timers and the status register. Windows switches
+between VMs at any instruction, so with one index register a Windows
+program's index write between a DOS game's index and data write would
+send the game's data to the wrong register. With separate timers a
+chip test in one VM (reset the timers, start one, read the status)
+cannot be spoilt by the other's. The voices themselves are shared. A
+Windows program and a DOS game that both play FM write the same nine
+or eighteen voices and are heard in each other's sound, as two
+programs at one real chip would be. A DOS game that leaves the chip in
+OPL3 mode (register 105h) leaves it so for a Windows program that
+writes OPL2 registers only, and such a program's voices then need the
+output bits of registers C0h-C8h, which an OPL2 program does not set.
+That is the same between two DOS games (one emulated card for all DOS
+boxes).
+
+**The status.** A read of 388h from the System VM returns the System
+VM's status register with its timers, by the same rule as for a DOS
+program: a timer runs out after its time or after its share of status
+reads (section 10). Reads of 389h-38Bh return FFh. Warpath does no
+chip test. It reads 388h 6 times after an index write and 35 times
+after a data write as a delay, and gets 0 each time.
+
+**The helper needs nothing new.** It opens its sound device when
+records come and closes it when none have come for the idle time
+(`/IDLE`). Neither depends on a DOS VM owning the card: the helper
+looks at the ring only. The FM time stamps are the VxD's clock in both
+cases.
+
+**Tested in the VM** with Warpath 1.0 (the registered version, which
+its author made free), "FM Synth" on and "WAV File" off in its
+options, a solo game, the helper recording (`/NODEV /WAV`). With
+`WinFM=1` the helper's log counts about 2000 register writes in two
+minutes and the recording has the game's sounds: two short tones when
+the game begins, a tone of 5 s near 195 Hz when a left click in the
+sector screen sends the ship off, and a burst of 1.7 to 3.2 s for each
+of three laser shots (right clicks), two of them around 2.2 kHz.
+Without the key the same session writes nothing to the ring and the
+recording is silent. The game was played no further than that.
+
+The SBTEST suite passes with the switch on, and FMTEST in a DOS box
+finds the chip at 388h, 220h and 228h and plays its two notes into the
+recording. With the suite running in a DOS box while Warpath fires
+(`Verbose=2`), the VxD's log shows about 200 register writes of the
+System VM between the suite's six transfers and during them, one
+`owner:` line for the DOS box, and every SBTEST result is PASS
+([testing.md](testing.md) "Warpath in the test VM"). Warpath does not
+test the chip, so `WINFM.EXE` (`win98/tests/winfm/`) does: a Win32
+program that resets the timers, starts timer 1 and reads the status at
+388h. It reads 00h, C0h and 00h with the switch on and FFh three times
+without it, in the VM, which has no FM chip. Its port accesses are
+trapped like a 16-bit program's. The core's part has a host test
+(`win98/tests/test_sbcore.c`). What is not tested is in
+[open-points.md](open-points.md).

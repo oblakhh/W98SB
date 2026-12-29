@@ -110,6 +110,7 @@ Windows starts. The card's own keys (`Port`, `Irq`, `Dma`, `HDma`,
 | --- | --- | --- |
 | `Verbose` | 0 | log detail. 1: transfers and DMA programming. 2: every port access |
 | `Prof` | 0 | 1: the profiling counters also time the game's interrupt handler |
+| `WinFM` | 0 | for tests. 1: "Emulate OPL3 chip for Windows games" is on whatever the check box on the Settings page says |
 | `Clock` | 1 | where the emulated card's time comes from. 1: the CPU's own counter where the CPU says that it keeps one rate (newer CPUs do), and Windows' timer on all others. 0: always Windows' timer. Try 0 if all sound plays too fast or too slow. 2: the CPU's counter on any CPU |
 
 The installer does not write these keys. Removing W98SB deletes them.

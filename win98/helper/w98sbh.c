@@ -703,6 +703,15 @@ static void timer_switch(void)
     ds_ioctl(W98SB_IOCTL_TIMERFIX, &on, 4, NULL, 0);
 }
 
+/* "Emulate OPL3 chip for Windows games" (the page's check box, docs/design.md section 16) */
+static int winfm_want;
+
+static void winfm_switch(void)
+{
+    u32 on = (u32)winfm_want;
+    ds_ioctl(W98SB_IOCTL_WINFM, &on, 4, NULL, 0);
+}
+
 /* for the page: why the fix is not as the switch says, empty when it is */
 static const char *timer_text(void)
 {
@@ -1438,6 +1447,8 @@ static void cfg_load(int *target)
     if (v[0] == '1' && !v[1]) { ds_allow = 0; ds_why = WHY_SETTING; }
     reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
     timer_want = !(v[0] == '0' && !v[1]);
+    reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_WINFM, v, sizeof v);
+    winfm_want = v[0] == '1' && !v[1];
     *target = presets[cfg_preset - 1].q / 10;
     pcm_target = MS_FRAMES(presets[cfg_preset - 1].p);
     ds_lead_ms = presets[cfg_preset - 1].dl;
@@ -1598,7 +1609,9 @@ static void export_log(void)
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_COMPAT, c, sizeof c);
         fput(f, "Settings: Preset=%s Compatible=%s", v, c);
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
-        fput(f, " TimerFix=%s\r\n", v);
+        fput(f, " TimerFix=%s", v);
+        reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_KEY, W98SB_REG_WINFM, v, sizeof v);
+        fput(f, " WinFM=%s\r\n", v);
         reg_str(HKEY_LOCAL_MACHINE, W98SB_REG_RUN, W98SB_REG_RUN_NAME, v, sizeof v);
         fput(f, "Run value: %s\r\n", v);
         if (logp[0]) in = CreateFileA(logp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
@@ -1755,6 +1768,7 @@ void __stdcall start(void)
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
     timer_switch();
+    winfm_switch();
     status_window();
     status_write(NULL);
 

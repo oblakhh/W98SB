@@ -230,6 +230,14 @@ game behaves differently with it than without. When ticking the box
 needs a restart of Windows, or the fix cannot work on your Windows
 (it is made for Windows 98 SE), the page says so beside the box.
 
+**Emulate OPL3 chip for Windows games** is off after the installation. A few
+16-bit Windows games, Warpath for one, write to the FM chip of a sound
+card themselves instead of playing MIDI. On a PC without such a chip
+they stay silent. With the box ticked W98SB plays their FM sound, as
+it does for DOS games. Leave it off when your sound card has a real FM
+chip, or when Windows plays MIDI through an FM driver: their sound
+would then go to W98SB and no longer to the chip.
+
 OK works at once. A running game goes silent for a moment, and its FM
 music can sound wrong until the next tune. Options in the helper's
 start line win over the choices here (`SETTINGS.TXT`).
@@ -353,7 +361,8 @@ Windows 98 has no use for more memory anyway.
 
 - There is one emulated card for all DOS boxes. It belongs to the DOS
   box that last used it. Port accesses of Windows programs go to the
-  real hardware.
+  real hardware. The one exception is "Emulate OPL3 chip for Windows games" on
+  the Settings page.
 - No recording (silence), no ADPCM (timed silence), no ASP/CSP, no
   MPU-401 interrupts.
 - On a sound card without DirectSound hardware buffers the sound comes
@@ -490,7 +499,7 @@ use and test them.
 | `win98/helper/` | `W98SBH.EXE`, with Nuked OPL3 in `nuked/` |
 | `win98/devmgr/` | `W98SBUI.DLL`: the Settings page in Device Manager, a 16-bit DLL |
 | `win98/include/` | `w98sb.h` (what the VxD and the helper share), `w98sbcfg.h` (what the helper and the page share), `version.h` (the version) |
-| `win98/w98run/`, `win98/tests/` | the test VM's runner, the core's host test and `IRQHOG.VXD` |
+| `win98/w98run/`, `win98/tests/` | the test VM's runner, the core's host test, `IRQHOG.VXD` and `WINFM.EXE` |
 | `install/` | the INF, the kit script, the test batch file |
 | `tests/vm/` | batch files the test VM runs in a DOS box |
 | `tools/` | DOS test programs (`dos/`), the test VMs (`qemu/`), build and release scripts |

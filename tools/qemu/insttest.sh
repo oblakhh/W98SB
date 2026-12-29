@@ -123,6 +123,7 @@ check "1: the Run key sets no delay (the preset does)" sh -c "! tr -d '\\000' < 
 check "1: the delay preset is Balanced" regval 1 SET.REG '"Preset"="2"'
 check "1: the compatible path is not forced" regval 1 SET.REG '"Compatible"="0"'
 check "1: the timer fix is on" regval 1 SET.REG '"TimerFix"="1"'
+check "1: Emulate OPL3 chip for Windows games is off" regval 1 SET.REG '"WinFM"="0"'
 check "1: the INF cleared an older version's status texts" sh -c "! tr -d '\\000' < '$OUT/res1/SET.REG' | grep -q -e '\"Old\"' -e 'On after a restart'"
 check "1: the entry's driver key names the page (EnumPropPages)" \
   regval 1 CLASS.REG '"EnumPropPages"="C:\\W98SB\\W98SBUI.DLL,EnumPropPages"'
@@ -138,7 +139,7 @@ cp "$KIT/TEST/"* "$ST/"
 { printf '@ECHO OFF\r\nC:\r\nCD \\SB\r\nCALL SBHTEST.BAT /NOPAUSE\r\nCOPY SBHTEST.TXT C:\\SB\\RES\r\n'
   printf 'ECHO done > C:\\SB\\RES\\DONE\r\n'; } > "$ST/T.BAT"
 printf '%s\n"CSConfigFlags"=hex:01,00,00,00\n' "[$CSKEY]" | regfile DISABLE.REG
-printf '%s\n"Preset"="3"\n"Compatible"="1"\n"TimerFix"="0"\n' "[$REGSET]" | regfile PRESET3.REG
+printf '%s\n"Preset"="3"\n"Compatible"="1"\n"TimerFix"="0"\n"WinFM"="1"\n' "[$REGSET]" | regfile PRESET3.REG
 { printf '120 C:\\COMMAND.COM /C C:\\SB\\T.BAT\r\n'
   printf '10 C:\\W98SB\\W98SBH.EXE /SAVELOG\r\n'
   printf '10 C:\\COMMAND.COM /C COPY C:\\W98SB\\W98SBH.LOG C:\\SB\\RES\\HLOG1.TXT\r\n'
@@ -175,6 +176,9 @@ check "2: the status for the page names the choice" regval 2 SET.REG '"Digital"=
 mtype -i "$IMG@@1M" '::/WINDOWS/Desktop/W98SB-log.txt' 2>/dev/null | tr -d '\r' > "$OUT/res2/W98SB-log.txt" || true
 head -8 "$OUT/res2/W98SB-log.txt" | sed 's/^/        /'
 check "2: /EXPORT wrote the status to the desktop" grep -q '^Settings: Preset=3 Compatible=1' "$OUT/res2/W98SB-log.txt"
+check "2: /EXPORT names the switch for Windows games" grep -q '^Settings: .* WinFM=1' "$OUT/res2/W98SB-log.txt"
+check "2: WinFM 1 and /RESTART: the VxD gives Windows programs the FM chip" \
+  grep -q "winfm: ports 388-38B of the System VM are the emulated FM chip's" "$OUT/res2/debugcon.log"
 check "2: /EXPORT: with the running helper's log, written just now" \
   sh -c "grep -q 'W98SBH.LOG, written just now' '$OUT/res2/W98SB-log.txt' && grep -q 'helper: delays: preset Relaxed' '$OUT/res2/W98SB-log.txt'"
 check "2: /EXPORT left its answer for the page" regval 2 SET.REG '"Export"="The log is saved as C:\\WINDOWS\\Desktop\\W98SB-log.txt."'
@@ -218,6 +222,9 @@ check "5: SYSTEM.INI [W98SB] has a Clock line for the removal to find (found $c)
 check "5: the INF kept the chosen preset (3)" regval 5 SET.REG '"Preset"="3"'
 check "5: the INF kept the choice of the compatible path" regval 5 SET.REG '"Compatible"="1"'
 check "5: the INF kept the timer fix switched off" regval 5 SET.REG '"TimerFix"="0"'
+check "5: the INF kept Emulate OPL3 chip for Windows games switched on" regval 5 SET.REG '"WinFM"="1"'
+check "5: switched on, the VxD reads it when Windows starts" \
+  grep -q "winfm: ports 388-38B of the System VM are the emulated FM chip's" "$OUT/res5/debugcon.log"
 check "5: switched off, the VxD hooks nothing" grep -q 'timer: the timer fix is switched off' "$OUT/res5/debugcon.log"
 check "5: reinstalled: W98SB.VXD loads and traps its ports" grep -q 'init: 22 of 22 ports trapped' "$OUT/res5/debugcon.log"
 

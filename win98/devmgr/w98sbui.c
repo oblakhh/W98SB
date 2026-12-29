@@ -65,6 +65,7 @@ static const struct w98sb_preset presets[W98SB_PRESETS] = W98SB_PRESET_TABLE;
 static int saved;           /* the preset in the registry, 1 to 3 */
 static int saved_compat;    /* the compatible path chosen there */
 static int saved_timer;     /* the timer fix chosen there */
+static int saved_winfm;     /* Emulate OPL3 chip for Windows games chosen there */
 static int export_looks;    /* how often the export's answer has been looked for */
 static int grey;            /* the line under the presets is drawn in the colour of disabled text */
 static HBRUSH face;         /* the page's background, for that line */
@@ -118,6 +119,13 @@ static int timer_get(void)     /* on unless the registry says "0" */
     char v[8];
     reg_get(HKLM, W98SB_REG_KEY, W98SB_REG_TIMERFIX, v, sizeof v);
     return !(v[0] == '0' && !v[1]);
+}
+
+static int winfm_get(void)     /* off unless the registry says "1" */
+{
+    char v[8];
+    reg_get(HKLM, W98SB_REG_KEY, W98SB_REG_WINFM, v, sizeof v);
+    return v[0] == '1' && !v[1];
 }
 
 /* a text only when it differs: no flicker once a second. TRUE: it changed. */
@@ -288,6 +296,8 @@ BOOL CALLBACK __loadds PageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         CheckDlgButton(dlg, IDC_COMPAT, saved_compat);
         saved_timer = timer_get();
         CheckDlgButton(dlg, IDC_TIMER, saved_timer);
+        saved_winfm = winfm_get();
+        CheckDlgButton(dlg, IDC_WINFM, saved_winfm);
         status(dlg);
         SetTimer(dlg, 1, 1000, NULL);
         return TRUE;
@@ -304,18 +314,23 @@ BOOL CALLBACK __loadds PageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_COMMAND:
         if (wp == IDC_EXPORT) export_start(dlg);
-        else if ((wp >= IDC_PRESET1 && wp < IDC_PRESET1 + W98SB_PRESETS) || wp == IDC_COMPAT || wp == IDC_TIMER) {
+        else if ((wp >= IDC_PRESET1 && wp < IDC_PRESET1 + W98SB_PRESETS) || wp == IDC_COMPAT || wp == IDC_TIMER ||
+                 wp == IDC_WINFM) {
             values(dlg);
             if (chosen(dlg) != saved || (int)IsDlgButtonChecked(dlg, IDC_COMPAT) != saved_compat ||
-                (int)IsDlgButtonChecked(dlg, IDC_TIMER) != saved_timer)
+                (int)IsDlgButtonChecked(dlg, IDC_TIMER) != saved_timer ||
+                (int)IsDlgButtonChecked(dlg, IDC_WINFM) != saved_winfm)
                 SendMessage(GetParent(dlg), PSM_CHANGED, (WPARAM)dlg, 0);
         }
         return TRUE;
     case WM_NOTIFY:
         if (((NMHDR FAR *)lp)->code == PSN_APPLY) {
             int p = chosen(dlg), c = IsDlgButtonChecked(dlg, IDC_COMPAT) != 0, t = IsDlgButtonChecked(dlg, IDC_TIMER) != 0;
-            if (p != saved || c != saved_compat || t != saved_timer) {
-                if (digit_set(W98SB_REG_PRESET, p) && digit_set(W98SB_REG_COMPAT, c) && digit_set(W98SB_REG_TIMERFIX, t)) {
+            int w = IsDlgButtonChecked(dlg, IDC_WINFM) != 0;
+            if (p != saved || c != saved_compat || t != saved_timer || w != saved_winfm) {
+                if (digit_set(W98SB_REG_PRESET, p) && digit_set(W98SB_REG_COMPAT, c) && digit_set(W98SB_REG_TIMERFIX, t) &&
+                    digit_set(W98SB_REG_WINFM, w)) {
+                    saved_winfm = w;
                     saved = p;
                     saved_compat = c;
                     saved_timer = t;

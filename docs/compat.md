@@ -39,6 +39,16 @@ size Balanced, General MIDI through the sound card's synthesizer.
 | King's Quest VI (the non-interactive demo) | speech and AdLib music | The demo's setup: `audioDrv = AUDBLAST.DRV`, `soundDrv = ADL.DRV`. Now and then the demo starts without speech ("Hard cases"). |
 | Adlib Tracker II 2.3.58 (G3, DOS) | FM music | Finds the OPL3 and plays, also notes played by hand. |
 
+## Windows programs that write to the FM chip
+
+A few 16-bit Windows games write to the FM chip's ports themselves.
+They play through W98SB when "Emulate OPL3 chip for Windows games" is ticked on
+the Settings page. It is off after the installation.
+
+| Program | Sound | What it needs, and its limits |
+| --- | --- | --- |
+| Warpath 1.0 (registered version, Windows 3.1) | FM sound effects | "Emulate OPL3 chip for Windows games" on the Settings page, and "FM Synth" ticked in the game's OPTIONS. Without it the FM effects are silent on a PC without an FM chip. The game's WAV effects ("WAV File") go through Windows' own sound output and were left off in the test. Played on the test PC. |
+
 ## Notes for every game
 
 - **DOS/4GW and much memory.** DOS/4GW programs (Duke Nukem 3D, Doom,

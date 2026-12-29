@@ -11,6 +11,14 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
 
 ### What's new
 
+- **FM sound for Windows games that drive the chip themselves.** A few
+  16-bit Windows games, Warpath for one, write to the FM chip of a
+  sound card directly instead of playing MIDI. On a PC without such a
+  chip they were silent. Tick "Emulate OPL3 chip for Windows games" on
+  the Settings page and W98SB plays their FM sound, as it does for DOS
+  games. The box is off after the installation, because on a PC with a
+  real FM chip it would take that chip's sound away.
+
 ## W98SB 0.7.0 (2026-12-26)
 
 ### What's new

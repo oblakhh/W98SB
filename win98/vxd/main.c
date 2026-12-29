@@ -66,6 +66,8 @@ static struct {
     u32 step, step_vm, step_ms;     /* instructions left until a short block ends, in this VM; when that began */
     u32 ds_page, ds_pages, ds_proc; /* the direct path: the locked pages of the helper's buffer, its process */
     u8  ready;
+    u8  winfm, winfm_ini, winfm_seen;   /* the System VM's FM ports are the emulated chip's (the Settings page's
+                                           switch, or [W98SB] WinFM=1 by hand); the key; the System VM wrote one */
 } g;
 
 /* ------------------------------------------------------------ profiling
@@ -1233,6 +1235,22 @@ static void irq_claim(void);
 
 static u32 io_run, io_last;         /* the last port access came while a transfer ran, and when */
 
+/* The switch "Emulate OPL3 chip for Windows games" (docs/design.md section 16): a Windows program at the FM
+ * chip's ports 388h..38Bh gets the emulated chip, with index registers and
+ * timers of its own (sb_opl_sys_*). Nothing else of the card is touched: the
+ * System VM never becomes the owner, claims no IRQ and stops no transfer. */
+static u32 winfm_io(u32 idx, int out, u32 data)
+{
+    u32 now = now_ticks(), v = 0xFF;
+    if (out) {
+        if (!g.winfm_seen) { g.winfm_seen = 1; sbh_log("winfm: the System VM writes the FM ports"); }
+        sb_opl_sys_write(idx, (u8)data, now);
+        if (idx & 1) stats();
+    } else v = sb_opl_sys_read(idx, now);
+    if (g.verbose > 1) sbh_log("io sys %s %x %x", out ? "out" : "in ", 0x388 + idx, out ? (data & 0xFF) : v);
+    return out ? data : v;
+}
+
 static u32 io_body(u32 vm, u32 port, u32 type, u32 data)
 {
     int run;
@@ -1240,6 +1258,7 @@ static u32 io_body(u32 vm, u32 port, u32 type, u32 data)
     u64 tp;
     int out = type == IO_BYTE_OUTPUT;
     if (vm == g.sys_vm || !g.ready) {   /* Windows itself: the real ports */
+        if (g.winfm && g.ready && port >= 0x388 && port <= 0x38B) return winfm_io(port - 0x388, out, data);
         if (out) { io_out8(port, (u8)data); return data; }
         return io_in8(port);
     }
@@ -1429,6 +1448,9 @@ static u32 device_init(void)
     g.verbose = vmm_get_profile_decimal_int(0, sect, "Verbose");
     g.prof_iret = vmm_get_profile_decimal_int(0, sect, "Prof");
     ck.cfg = vmm_get_profile_decimal_int(1, sect, "Clock");
+    g.winfm_ini = vmm_get_profile_decimal_int(0, sect, "WinFM") == 1;
+    { char w[4] = { 0, 0, 0, 0 };
+      g.winfm = g.winfm_ini || (reg_read(W98SB_REG_KEY, W98SB_REG_WINFM, w, sizeof w - 1) && w[0] == '1' && !w[1]); }
     sbh_log("W98SB.VXD " W98SB_VERSION_STR ": A%x I%u D%u H%u P%x, sys VM %x", g.port, g.irq,
             g.dma, g.hdma, g.mpu, g.sys_vm);
     if (g.dma > 3 || g.hdma > 7 || g.irq > 15) { sbh_log("init: bad configuration, not loaded"); return 0; }
@@ -1447,6 +1469,7 @@ static u32 device_init(void)
     g.irq_mode = 0;                     /* claimed at the first DOS access (irq_claim) */
     timer_start();
     g.ready = 1;
+    if (g.winfm) sbh_log("winfm: ports 388-38B of the System VM are the emulated FM chip's (WinFM=1)");
     sbh_log("init: %u of 22 ports trapped, DMA handles %x %x, shared memory at %x", n, g.ch[g.dma].handle,
             g.ch[g.hdma & 7].handle, (u32)g_shm);
     return 0;
@@ -1489,6 +1512,16 @@ static u32 ioctl(struct dioc_params *p)
         fx.cw = 0;
         fx_publish();
         return 0;
+    case W98SB_IOCTL_WINFM: {           /* in: u32, the Settings page's switch. [W98SB] WinFM=1 keeps it on */
+        u8 on;
+        if (!p->in_buf || p->in_size < 4) return ERROR_INVALID_PARAMETER;
+        on = (u8)(g.winfm_ini || *(const u32 *)p->in_buf != 0);
+        if (on != g.winfm)
+            sbh_log(on ? "winfm: ports 388-38B of the System VM are the emulated FM chip's (WinFM=1)"
+                       : "winfm: ports 388-38B of the System VM are the real ports again (WinFM=0)");
+        g.winfm = on;
+        return 0;
+    }
     case W98SB_IOCTL_INFO:
         if (!p->out_buf || p->out_size < sizeof *info) return ERROR_INVALID_PARAMETER;
         info = (struct w98sb_info *)p->out_buf;

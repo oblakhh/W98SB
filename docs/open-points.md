@@ -148,6 +148,51 @@ row in [design.md](design.md) section 10 as well.
   the OPL registers as the game last wrote them (two arrays of 256
   bytes in the shared memory) for a new helper to replay.
 
+## FM for Windows programs
+
+The check box "Emulate OPL3 chip for Windows games" ([design.md](design.md)
+section 16) is off after the installation. This is what is not tried
+yet:
+
+- **One game on one PC.** Warpath 1.0 plays its FM effects on the test
+  PC (Audigy 2 ZS, FM through a DirectSound hardware buffer) with
+  "FM Synth" on and "WAV File" off. Both on at once is not tried.
+- **A PC with a real OPL chip, and Windows' own FM MIDI drivers.** With
+  the switch on, every access to 388h-38Bh from the System VM's ring 3
+  goes to the emulated chip. A 16-bit FM MIDI driver that writes those
+  ports then plays through the helper, and a real chip stays silent. A
+  driver that writes them from ring 0 (a VxD or a WDM driver) is not
+  trapped and still reaches the real chip, so Windows' MIDI music and a
+  Windows program's own FM could end up in two different places. None
+  of this is tried: no machine with an OPL chip or with such a driver
+  has run the switch. A sound card with Windows' "FM Synthesis" MIDI
+  device, a MIDI file and the switch on and off would show what each
+  driver does.
+- **Programs that test the chip first.** The System VM's status
+  register and timers pass our own test program's chip test
+  (`WINFM.EXE`), and no program from outside has used them. The FM
+  package for Windows 3.x (`FM31.DRV` in place of
+  `sound.drv`, with `PLAYER.EXE` for ROL songs) does the timer test,
+  but it cannot show it: with `sound.drv=fm31.drv` in `SYSTEM.INI`
+  `[boot]` Windows 98 SE stops at its start with "Windows protection
+  error" in the VM, with the switch on, with it off and without
+  W98SB.VXD. A Windows program that tests the chip and runs on
+  Windows 98 is still to be found.
+- **Other programs.** The AdLib Waveform Driver for Windows 3.1 plays
+  digital sound through the chip with one register write per sample
+  and brings a VxD of its own. Activision's Atari 2600 Action Pack is
+  reported to write the FM ports for its "FM sound" setting. Neither
+  is tried.
+- **The Sound Blaster's own FM ports.** A Windows program that writes
+  the chip at 2x8h or 2x0h instead of 388h is passed through, because
+  those ports belong to the real card's Windows driver. No such
+  program is known.
+- **A Windows program and a DOS game at once.** They share the voices,
+  and a DOS game that switches the chip to OPL3 mode leaves a Windows
+  program's OPL2 voices without output ([design.md](design.md) section
+  16). Whether the System VM should get a synthesizer of its own
+  depends on whether anyone plays both at once.
+
 ## Installer
 
 - **An installation over an earlier one** sets the `[W98SB]` keys back to

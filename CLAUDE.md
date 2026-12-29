@@ -13,7 +13,7 @@ truth for every document. Documents for people follow `CONTRIBUTING.md`
 
 ## Build and test
 
-    make            # W98SB.VXD, W98SBH.EXE, W98SBUI.DLL, W98RUN.EXE, IRQHOG.VXD, the DOS test programs (SBTEST, FMTEST, TICKTEST)
+    make            # W98SB.VXD, W98SBH.EXE, W98SBUI.DLL, W98RUN.EXE, IRQHOG.VXD, WINFM.EXE, the DOS test programs (SBTEST, FMTEST, TICKTEST)
     make test       # the SB core's host tests and tools/check_version.py
     make kit        # the user kit: build/kit/W98SBKIT/, build/w98sb-<version>.zip
     make clean

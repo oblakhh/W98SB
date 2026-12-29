@@ -52,10 +52,12 @@ static struct {
     u32 t_end_rd, t_end_n;
 
     /* OPL */
-    u8 opl_addr[2];
-    u8 opl_t1, opl_t2, opl_ctl, opl_stat;
-    u32 opl_t1_start, opl_t2_start;
-    u32 opl_t1_reads, opl_t2_reads;         /* status reads since the timer (re)started */
+    struct opl_front {                      /* what a program sees at the chip's ports */
+        u8 addr[2];
+        u8 t1, t2, ctl, stat;
+        u32 t1_start, t2_start;
+        u32 t1_reads, t2_reads;             /* status reads since the timer (re)started */
+    } opl[2];                               /* SB_OPL_DOS: the DOS VMs', SB_OPL_SYS: the System VM's */
 
     /* MPU-401 */
     u8 mpu_q[8];
@@ -466,6 +468,8 @@ void sb_write(u32 off, u8 v, u32 now)
  * a fast host 37 trapped reads take less than 80 us. On a real PC a trapped
  * read takes about 4 us, so there the real time decides as before. */
 #define OPL_READ_TICKS 3u
+#define SB_OPL_DOS 0
+#define SB_OPL_SYS 1
 static u32 opl_period(u8 v, u32 us) { return (u32)(((u64)(256u - v) * us * HZ) / 1000000u); }
 
 static int opl_ran_out(u32 now, u32 start, u32 reads, u32 period)
@@ -473,52 +477,62 @@ static int opl_ran_out(u32 now, u32 start, u32 reads, u32 period)
     return now - start >= period || reads * OPL_READ_TICKS >= period;
 }
 
-static void opl_timers(u32 now)
+static void opl_timers(struct opl_front *o, u32 now)
 {
-    if ((s.opl_ctl & 0x01) && !(s.opl_ctl & 0x40) && opl_ran_out(now, s.opl_t1_start, s.opl_t1_reads, opl_period(s.opl_t1, 80))) {
-        s.opl_stat |= 0xC0;
-        s.opl_t1_start = now;
-        s.opl_t1_reads = 0;
+    if ((o->ctl & 0x01) && !(o->ctl & 0x40) && opl_ran_out(now, o->t1_start, o->t1_reads, opl_period(o->t1, 80))) {
+        o->stat |= 0xC0;
+        o->t1_start = now;
+        o->t1_reads = 0;
     }
-    if ((s.opl_ctl & 0x02) && !(s.opl_ctl & 0x20) && opl_ran_out(now, s.opl_t2_start, s.opl_t2_reads, opl_period(s.opl_t2, 320))) {
-        s.opl_stat |= 0xA0;
-        s.opl_t2_start = now;
-        s.opl_t2_reads = 0;
+    if ((o->ctl & 0x02) && !(o->ctl & 0x20) && opl_ran_out(now, o->t2_start, o->t2_reads, opl_period(o->t2, 320))) {
+        o->stat |= 0xA0;
+        o->t2_start = now;
+        o->t2_reads = 0;
     }
 }
 
-u8 sb_opl_read(u32 idx, u32 now)
+static u8 opl_read(struct opl_front *o, u32 idx, u32 now)
 {
     if (idx & 1) return 0xFF;
-    s.opl_t1_reads++;
-    s.opl_t2_reads++;
-    opl_timers(now);
-    return s.opl_stat;                      /* bits 1-2 clear: an OPL3 */
+    o->t1_reads++;
+    o->t2_reads++;
+    opl_timers(o, now);
+    return o->stat;                         /* bits 1-2 clear: an OPL3 */
 }
 
-void sb_opl_write(u32 idx, u8 v, u32 now)
+static void opl_write(struct opl_front *o, u32 idx, u8 v, u32 now)
 {
     u32 a = idx >> 1;
     u8 rec[4];
-    if (!(idx & 1)) { s.opl_addr[a] = v; return; }
+    if (!(idx & 1)) { o->addr[a] = v; return; }
     if (a == 0) {
-        opl_timers(now);
-        switch (s.opl_addr[0]) {
-        case 0x02: s.opl_t1 = v; break;
-        case 0x03: s.opl_t2 = v; break;
+        opl_timers(o, now);
+        switch (o->addr[0]) {
+        case 0x02: o->t1 = v; break;
+        case 0x03: o->t2 = v; break;
         case 0x04:
-            if (v & 0x80) { s.opl_stat = 0; break; }
-            if ((v & 0x01) && !(s.opl_ctl & 0x01)) { s.opl_t1_start = now; s.opl_t1_reads = 0; }
-            if ((v & 0x02) && !(s.opl_ctl & 0x02)) { s.opl_t2_start = now; s.opl_t2_reads = 0; }
-            s.opl_ctl = v;
+            if (v & 0x80) { o->stat = 0; break; }
+            if ((v & 0x01) && !(o->ctl & 0x01)) { o->t1_start = now; o->t1_reads = 0; }
+            if ((v & 0x02) && !(o->ctl & 0x02)) { o->t2_start = now; o->t2_reads = 0; }
+            o->ctl = v;
             break;
         default: break;
         }
     }
-    rec[0] = (u8)a; rec[1] = s.opl_addr[a]; rec[2] = v; rec[3] = 0;
+    rec[0] = (u8)a; rec[1] = o->addr[a]; rec[2] = v; rec[3] = 0;
     sbh_out(W98SB_REC_OPL, 0, now, rec, 4, 0, 0);
     sb_stats.opl++;
 }
+
+u8   sb_opl_read(u32 idx, u32 now) { return opl_read(&s.opl[SB_OPL_DOS], idx, now); }
+void sb_opl_write(u32 idx, u8 v, u32 now) { opl_write(&s.opl[SB_OPL_DOS], idx, v, now); }
+
+/* The System VM at 388h..38Bh (docs/design.md section 16): its own index
+ * registers, timers and status, so that a Windows program and a DOS program
+ * never see each other's half-done register write or timer test. The
+ * register writes of both go to the one synthesizer in the order they come. */
+u8   sb_opl_sys_read(u32 idx, u32 now) { return opl_read(&s.opl[SB_OPL_SYS], idx, now); }
+void sb_opl_sys_write(u32 idx, u8 v, u32 now) { opl_write(&s.opl[SB_OPL_SYS], idx, v, now); }
 
 /* ------------------------------------------------------------ MPU-401, UART mode */
 static void mpu_queue(u8 v)

@@ -30,6 +30,7 @@ typedef unsigned long long u64;
 #define W98SB_IOCTL_DS_TIME   6u              /* out: u32, the VxD's clock (ticks) */
 #define W98SB_IOCTL_DS_PAIR   7u              /* in: struct w98sb_ds_pair */
 #define W98SB_IOCTL_TIMERFIX  8u              /* in: u32, 0: the timer fix rests, else it acts (where its hooks are installed) */
+#define W98SB_IOCTL_WINFM     9u              /* in: u32, nonzero: the System VM's FM ports are the emulated chip's */
 #define W98SB_FIX_WHY_OFF     1u              /* switched off in the registry when Windows started */
 #define W98SB_FIX_WHY_VERSION 2u              /* not the VTD it was made for */
 #define W98SB_FIX_WHY_HOOK    3u              /* a hook could not be installed */

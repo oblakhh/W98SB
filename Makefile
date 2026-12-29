@@ -26,7 +26,7 @@ MLDFLAGS := -nostartfiles -nodefaultlibs -Wl,-e,_start@0 -Wl,--disable-dynamicba
 VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj $(VOUT)/direct.obj $(VOUT)/timerfix.obj
 VHDRS  := $(wildcard win98/vxd/*.h win98/core/*.h win98/include/*.h)
 
-all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/W98SBH.EXE $(OUT)/W98SBUI.DLL dos
+all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/WINFM.EXE $(OUT)/W98SBH.EXE $(OUT)/W98SBUI.DLL dos
 
 $(VOUT)/%.obj: win98/vxd/%.c $(VHDRS)
 	@mkdir -p $(VOUT)
@@ -60,6 +60,11 @@ $(OUT)/IRQHOG.VXD: win98/tests/irqhog/irqhog.c $(VHDRS) tools/lefix.py
 	python3 -I tools/lefix.py $@
 
 $(OUT)/W98RUN.EXE: win98/w98run/w98run.c
+	@mkdir -p $(OUT)
+	$(MINGW) $(MCFLAGS) $< $(MLDFLAGS) -Wl,--subsystem,windows -lkernel32 -luser32 -o $@
+
+# a Windows program at the FM chip's ports: the test of WinFM=1 (win98/tests/winfm)
+$(OUT)/WINFM.EXE: win98/tests/winfm/winfm.c
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) $< $(MLDFLAGS) -Wl,--subsystem,windows -lkernel32 -luser32 -o $@
 

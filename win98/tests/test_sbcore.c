@@ -63,7 +63,7 @@ static void reset(void) { sb_write(6, 1, now); sb_write(6, 0, now); }
 int main(void)
 {
     struct sb_cfg cfg = { 5, 1, 5 };
-    u32 i, e, a0, l0;
+    u32 i, j, e, a0, l0;
     sb_init(&cfg, mixer);
     now = 12345;
 
@@ -228,6 +228,49 @@ int main(void)
     CHECK(last_opl[0] == 1 && last_opl[1] == 5 && last_opl[2] == 1);
     sb_write(8, 0xB0, now); sb_write(9, 0x2A, now);
     CHECK(last_opl[0] == 0 && last_opl[1] == 0xB0 && last_opl[2] == 0x2A);
+
+    /* The System VM's side of the OPL ([W98SB] WinFM=1): its own index and
+       timers, the same synthesizer. A DOS program between its index and its
+       data write keeps its index, and neither sees the other's timer test. */
+    i = opl_recs;
+    sb_opl_write(0, 0xA0, now);                         /* the DOS program's index */
+    sb_opl_sys_write(0, 0x20, now); sb_opl_sys_write(1, 0x01, now);
+    CHECK(opl_recs == i + 1 && last_opl[0] == 0 && last_opl[1] == 0x20 && last_opl[2] == 0x01);
+    sb_opl_sys_write(0, 0xB0, now);                     /* and the Windows program's */
+    sb_opl_write(1, 0x57, now);
+    CHECK(opl_recs == i + 2 && last_opl[0] == 0 && last_opl[1] == 0xA0 && last_opl[2] == 0x57);
+    sb_opl_sys_write(1, 0x31, now);
+    CHECK(opl_recs == i + 3 && last_opl[0] == 0 && last_opl[1] == 0xB0 && last_opl[2] == 0x31);
+    CHECK(sb_opl_sys_read(1, now) == 0xFF);
+    /* the timer detection from the System VM, while the DOS side's timer 2 runs */
+    sb_opl_write(0, 3, now); sb_opl_write(1, 0xFF, now);
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x42, now);
+    sb_opl_sys_write(0, 4, now); sb_opl_sys_write(1, 0x60, now);
+    sb_opl_sys_write(0, 4, now); sb_opl_sys_write(1, 0x80, now);
+    CHECK((sb_opl_sys_read(0, now) & 0xE0) == 0);
+    sb_opl_sys_write(0, 2, now); sb_opl_sys_write(1, 0xFF, now);
+    sb_opl_sys_write(0, 4, now); sb_opl_sys_write(1, 0x21, now);
+    now += W98SB_TICK_HZ / 1000;
+    CHECK((sb_opl_sys_read(0, now) & 0xE0) == 0xC0);    /* timer 1 only: timer 2 is the DOS side's */
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0xA0);        /* and the DOS side sees its timer 2 only */
+    sb_opl_sys_write(0, 4, now); sb_opl_sys_write(1, 0x60, now);
+    sb_opl_sys_write(0, 4, now); sb_opl_sys_write(1, 0x80, now);
+    CHECK((sb_opl_sys_read(0, now) & 0xE0) == 0);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0xA0);        /* the System VM's reset leaves the DOS side's flag */
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x60, now);
+    sb_opl_write(0, 4, now); sb_opl_write(1, 0x80, now);
+    CHECK((sb_opl_read(0, now) & 0xE0) == 0);
+    /* Warpath's write: index, 6 status reads, data, 35 status reads, with no timer set */
+    i = opl_recs;
+    sb_opl_sys_write(0, 0xB0, now);
+    for (j = 0; j < 6; j++) CHECK(sb_opl_sys_read(0, now) == 0);
+    sb_opl_sys_write(1, 0x2A, now);
+    for (j = 0; j < 35; j++) CHECK(sb_opl_sys_read(0, now) == 0);
+    CHECK(opl_recs == i + 1 && last_opl[1] == 0xB0 && last_opl[2] == 0x2A);
+    /* the second register set from the System VM */
+    sb_opl_sys_write(2, 5, now); sb_opl_sys_write(3, 1, now);
+    CHECK(last_opl[0] == 1 && last_opl[1] == 5 && last_opl[2] == 1);
+    sb_opl_sys_write(2, 5, now); sb_opl_sys_write(3, 0, now);
 
     /* MPU-401: reset, UART mode, a byte */
     sb_mpu_write(1, 0xFF, now);
