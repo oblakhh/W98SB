@@ -27,6 +27,9 @@ page to get the loudness of 0.7.0 back.
   sounded overdriven. Now every game plays as clean as it sends its
   sound. If one stays too quiet, choose +6 dB or +12 dB at "Volume
   boost" on the Settings page.
+- **Compressed sound effects (ADPCM) play.** Some early Sound Blaster
+  games, Duke Nukem II for one, keep their effects in the card's own
+  compressed format. Those effects were silent until now.
 - **FM music survives a change on the Settings page.** After OK a
   running game's music goes on with the right instruments. Before, they
   were wrong until the next tune.
@@ -46,9 +49,12 @@ start entry yourself are gone and want adding again.
 
 - A real Windows 98 SE PC with a Sound Blaster Audigy 2 ZS and
   Creative's driver: Duke Nukem 3D, Blood, Comanche 3, Epic Pinball,
-  Jazz Jackrabbit, Sam & Max and Warpath, by ear.
+  Jazz Jackrabbit, Sam & Max, Duke Nukem II and Warpath, by ear.
 - A test VM (Windows 98 SE in QEMU): the test suite, the installer over
   0.5.0 and 0.6.0, and the Settings page.
+
+The ADPCM decoder comes from SoX and is under the GNU LGPL
+(`SOXADPCM.TXT` in the kit).
 
 ## W98SB 0.7.0 (2026-12-26)
 

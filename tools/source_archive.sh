@@ -5,7 +5,8 @@
 # source_archive.sh LABEL - dist/w98sb-LABEL-source.tar.gz: the committed
 # tree of HEAD (git archive), the folder w98sb-LABEL/ inside. The release
 # workflow publishes it next to the kit; it is the complete source of the
-# binaries, Nuked OPL3 included (the kit's NUKEDOPL.TXT names it).
+# binaries, Nuked OPL3 and SoX's ADPCM codec included (the kit's
+# NUKEDOPL.TXT and SOXADPCM.TXT name it).
 set -eu
 cd "$(dirname "$0")/.."
 LABEL=${1:?usage: source_archive.sh LABEL}

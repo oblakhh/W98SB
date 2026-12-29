@@ -130,7 +130,10 @@ W98SB is under the MIT license (`LICENSE`, Copyright (c) 2026 W98SB
 contributors). Contributions are accepted under it. Third-party code
 keeps its own license and notices and stays unmodified in its own folder:
 Nuked OPL3 in `win98/helper/nuked/` (LGPL 2.1 or later, with its origin
-and hashes in its README). Headers that describe Windows 98 interfaces
+and hashes in its README). SoX's ADPCM codec in `win98/core/sox/` (LGPL
+2.1 or later) is the one exception to "unmodified": it is reduced to
+what the driver needs, every change is marked in the file with its
+date, and its README lists them. Headers that describe Windows 98 interfaces
 are written from interface facts with their sources listed
 ([docs/design.md](docs/design.md) section 3). The repository holds no DDK
 headers, no Microsoft or Creative sample code and no copied code of other

@@ -26,7 +26,7 @@ MLDFLAGS := -nostartfiles -nodefaultlibs -Wl,-e,_start@0 -Wl,--disable-dynamicba
 # The ADPCM decoder behind win98/core/adpcm.h: the one C file that implements
 # it (docs/build.md "The ADPCM decoder"). The VxD, the core's host tests and
 # SBTEST's block generator link this file and no other decoder.
-ADPCM  ?= win98/core/adpcm_silent.c
+ADPCM  ?= win98/core/sox/adpcm_sox.c
 ADPCM_DEPS := $(wildcard $(dir $(ADPCM))*.c $(dir $(ADPCM))*.h)
 
 VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj $(VOUT)/adpcm.obj $(VOUT)/direct.obj $(VOUT)/timerfix.obj
@@ -120,6 +120,8 @@ test:
 	@mkdir -p $(OUT)
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_sbcore.c win98/core/sbcore.c $(ADPCM) -o $(OUT)/test_sbcore
 	$(OUT)/test_sbcore
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_adpcm.c $(ADPCM) -o $(OUT)/test_adpcm
+	$(OUT)/test_adpcm
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_latency.c -o $(OUT)/test_latency
 	$(OUT)/test_latency
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_direct.c win98/core/direct.c -o $(OUT)/test_direct
@@ -136,7 +138,7 @@ test:
 	python3 -I tools/check_version.py
 
 kit: all
-	sh install/kit.sh
+	ADPCM=$(ADPCM) sh install/kit.sh
 
 docker:
 	tools/docker-build.sh

@@ -47,9 +47,10 @@ build container" below).
 
 For a given Open Watcom and MinGW build the output is reproducible.
 
-`make test` builds and runs the seven host tests with the host's gcc (no
+`make test` builds and runs the eight host tests with the host's gcc (no
 Windows, no VM): `win98/tests/test_sbcore.c` against
-`win98/core/sbcore.c` and the ADPCM decoder, `test_latency.c` against
+`win98/core/sbcore.c` and the ADPCM decoder, `test_adpcm.c` against the
+ADPCM decoder alone, `test_latency.c` against
 `win98/helper/latency.h`, `test_direct.c` against `win98/core/direct.c`,
 `test_dsmix.c` against `win98/helper/dsmix.h`, `test_timerfix.c`
 against `win98/core/timerfix.c`, `test_oplload.c` against
@@ -72,14 +73,15 @@ test VM's images and `tmp/` stay.
 The core decodes ADPCM through `win98/core/adpcm.h`
 ([design.md](design.md) section 17), and the build links exactly one
 implementation of that header: the C file the Makefile's variable
-`ADPCM` names. The default is `win98/core/adpcm_silent.c`, which plays
-every block as silence of the right length.
+`ADPCM` names. The default is `win98/core/sox/adpcm_sox.c`, the codec
+of SoX under the GNU LGPL 2.1 or later
+(`win98/core/sox/README.md`).
 
-    make                                   # the silent one
+    make                                   # SoX's decoder
     make ADPCM=win98/core/adpcm_mine.c     # another one
 
 Three things link that file: `W98SB.VXD` (as `adpcm.obj`), the host
-test `test_sbcore`, and `adpcmgen`, the host program
+tests `test_sbcore` and `test_adpcm`, and `adpcmgen`, the host program
 that encodes the ADPCM blocks of `SBTEST /P4`, `/P26` and `/P2`
 (`tools/dos/sbtest/`). `make test` and `make kit` take the same
 variable, so give it to each of them.
@@ -88,7 +90,14 @@ The file implements the three functions of `adpcm.h`, with a state that
 fits into `struct adpcm`, in the C99 subset of `win98/core/` and without
 the C library, floating point or memory allocation, because the VxD runs
 it in ring 0. Run `make clean` first. The tests hold no decoding rule,
-so they tell you whether the core counts right with it.
+so they tell you whether a tone comes through and whether the core
+counts right. `make kit` writes `SOXADPCM.TXT` only for a file in
+`win98/core/sox/`: a decoder from elsewhere needs its own notice in
+`install/kit.sh` and in the root `README.md` "Licenses".
+
+**As long as SoX's decoder is linked, `W98SB.VXD` contains LGPL code.**
+What that asks of a distribution and how the kit meets it is under "The
+kit" below.
 
 ## Flags and why
 
@@ -121,7 +130,8 @@ The flags are in the `Makefile`. Here are the reasons.
   services through naked jumps (bit 15 of the service number).
 - `win98/core/` is in the C99 subset both GCC and Open Watcom compile:
   no VLAs, no compound literals. The host tests build the same files
-  with GCC.
+  with GCC. That holds for the ADPCM decoder in `win98/core/sox/` too,
+  which is compiled with the same flags.
 
 **The helper and the runner (MinGW-w64)**
 
@@ -289,11 +299,40 @@ from:
 | `README.TXT` | the root `README.md` down to its `<!-- kit-end` line (the user part) |
 | `INSTALL.TXT`, `RELNOTES.TXT`, `SETTINGS.TXT`, `LICENSE.TXT` | `INSTALL.md`, `RELEASE-NOTES.md`, `docs/settings.md`, `LICENSE` |
 | `NUKEDOPL.TXT` | a header written by `kit.sh` (what, which version, where the source is) and `win98/helper/nuked/LICENSE` |
+| `SOXADPCM.TXT` | a header written by `kit.sh` (what, which version, the notices of the files in `win98/core/sox/` as they stand there, where the source is) and `win98/core/sox/LICENSE` |
 | `VERSION.TXT` | written by `kit.sh`: the label, the commit, the binaries' sha256 |
 | `TEST\SBTEST.EXE`, `SBTEST32.EXE`, `DOS4GW.EXE`, `FMTEST.EXE` | `build/dos/sbtest/`, `build/dos/fmtest/` |
 
 The zip's entries are sorted and carry the commit's time, so the same
 commit gives the same zip.
+
+### The LGPL parts of the kit
+
+Two binaries of the kit contain code under the GNU LGPL 2.1 or later,
+linked statically: `W98SBH.EXE` has Nuked OPL3 (`win98/helper/nuked/`)
+and `W98SB.VXD` has SoX's ADPCM codec (`win98/core/sox/`). The LGPL's
+section 6 lets such a binary go out under terms of our own, here the
+MIT license, which allows changing it and taking it apart to debug the
+change. In return it asks for the following, and this is how the kit
+and the release answer:
+
+| The LGPL asks for | Where it is |
+| --- | --- |
+| a notice with each copy that the library is used and that the LGPL covers it and its use | `NUKEDOPL.TXT` and `SOXADPCM.TXT` in the kit, and `README.TXT` "Licenses" |
+| a copy of the license | at the end of each of the two files |
+| the library's copyright notices | in the two files. `kit.sh` takes them from the source files, so they are never typed by hand |
+| the library's source with the changes that were made, and the rest of the binary in a form that lets you link it again with a changed library (section 6a), offered from the same place as the binary (section 6d) | `w98sb-<label>-source.tar.gz` next to the kit on the release page: the whole repository at the kit's commit, with the Makefile and the build container. The compilers are free (Open Watcom V2, MinGW-w64) |
+| changed files that say so, and when (section 2) | the files in `win98/core/sox/` say it at their top and mark each change, and the README there lists the changes. Nuked OPL3's files are unchanged |
+
+None of the programs shows a copyright notice while it runs, so the
+rule about such notices has nothing to act on. The release workflow
+publishes the kit and the source archive together. **If you pass a kit
+on some other way, pass the source archive of the same build on with
+it.**
+
+`TEST\SBTEST.EXE` and `SBTEST32.EXE` hold ADPCM data that a host program
+made with the decoder at build time. They hold no part of the decoder
+itself, so the LGPL does not reach them.
 
 ### The INF
 

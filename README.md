@@ -38,15 +38,16 @@ tell you what it brings and what it was tested on.
 - **Joysticks** on the PC's game port keep working. W98SB leaves the
   game port (201h) alone, so a DOS box reaches it through Windows' own
   joystick support and the game port's Windows driver.
+- **ADPCM sound**, the compressed effects of some early Sound Blaster
+  games, plays too.
 - **FM sound for Windows games** that write to the sound card's FM chip
   themselves, on PCs without such a chip. Off by default.
-- **Not emulated:** recording (programs that record get silence) and
-  ADPCM.
+- **Not emulated:** recording (programs that record get silence).
 
 **Tested with** Duke Nukem 3D, Blood, Comanche 3, Doom, Doom II
 (FastDoom), Hexen, F-22 Lightning II, Wolfenstein 3D, Terminal Velocity, Commander
 Keen 4, Warcraft II (demo), Epic Pinball, One Must Fall 2097, Jazz
-Jackrabbit, Tyrian, Adlib Tracker II, the demos of Sam &
+Jackrabbit, Tyrian, Duke Nukem II, Adlib Tracker II, the demos of Sam &
 Max Hit the Road, King's Quest VI and Day of the Tentacle, and the
 Windows game Warpath, on a real Windows 98 SE PC with a PCI sound card.
 A few of them need a setting or a patch first: the project's
@@ -406,8 +407,7 @@ Windows 98 has no use for more memory anyway.
 - There is one emulated card for all DOS boxes. It belongs to the DOS
   box that last used it. Windows programs don't see it, except for its
   FM chip when "Emulate OPL3 chip for Windows games" is ticked.
-- No recording (silence), no ADPCM (timed silence), no ASP/CSP, no
-  MPU-401 interrupts.
+- No recording (silence), no ASP/CSP, no MPU-401 interrupts.
 - On a sound card without DirectSound hardware buffers the sound comes
   about 0.1 s after the picture. During long pauses (level loads) a
   little digital sound can drop.
@@ -474,6 +474,13 @@ contributors.
   this repository, https://github.com/oblakhh/W98SB, and the source
   archive on each release's page,
   https://github.com/oblakhh/W98SB/releases.
+- `W98SB.VXD` contains the codec for Creative's ADPCM of **SoX** (Sound
+  eXchange, a part of its library libSoX), (c) 2007-8
+  robs@users.sourceforge.net, changed for W98SB, under the GNU LGPL 2.1
+  or later ([win98/core/sox/](win98/core/sox/), `SOXADPCM.TXT` in the
+  kit). Its complete source, and the driver's, is this repository,
+  https://github.com/oblakhh/W98SB, and the source archive on each
+  release's page, https://github.com/oblakhh/W98SB/releases.
 - `W98SB.VXD`, `W98SBUI.DLL` and the DOS test programs contain parts of
   the **Open Watcom** C run-time library, covered by the Sybase Open
   Watcom Public License 1.0. Its source is available under that
@@ -539,7 +546,7 @@ use and test them.
 
 | Path | What |
 | --- | --- |
-| `win98/vxd/`, `win98/core/` | `W98SB.VXD`: the VMM, VPICD, VDMAD and VTD glue, and the portable SB16 core |
+| `win98/vxd/`, `win98/core/` | `W98SB.VXD`: the VMM, VPICD, VDMAD and VTD glue, and the portable SB16 core, with SoX's ADPCM decoder in `core/sox/` |
 | `win98/helper/` | `W98SBH.EXE`, with Nuked OPL3 in `nuked/` |
 | `win98/devmgr/` | `W98SBUI.DLL`: the Settings page in Device Manager, a 16-bit DLL |
 | `win98/include/` | `w98sb.h` (what the VxD and the helper share), `w98sbcfg.h` (what the helper and the page share), `version.h` (the version) |
@@ -558,6 +565,9 @@ W98SB stands on the work of others:
   ([github.com/nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3)),
   in the faster version **Nuked-OPL3-fast** by Tony Gies
   ([github.com/tgies/Nuked-OPL3-fast](https://github.com/tgies/Nuked-OPL3-fast)).
+- **SoX**, Sound eXchange, whose codec for Creative's ADPCM decodes
+  the compressed effects in the driver
+  ([sox.sourceforge.net](https://sox.sourceforge.net/)).
 - **Open Watcom V2**, which builds the VxD, the Settings page and the
   DOS programs and ships
   DOS/4GW ([github.com/open-watcom/open-watcom-v2](https://github.com/open-watcom/open-watcom-v2)),

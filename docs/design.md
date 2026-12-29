@@ -941,7 +941,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **The DMA channels' address and count ports are W98SB's**, taken from VDMAD at `Init_Complete`. | VDMAD answers a VM's reads from the physical 8237 or with the value written, and the Apogee Sound System computes its mixing page from the address register (sections 4 and 9). |
 | **Mixer reset with voice and FM at full, and a volume boost with a soft limiter as a choice that is off by default** (the Settings page, `/V`). | A game that does not set the mixer at all (Comanche 3) is nearly silent without the first. Games sit about 16 dB below Windows' own sounds (section 8), which a boost makes up for, but a boost on a game that plays at full level is bent by the limiter and sounds overdriven (Sam & Max Hit the Road's FM music with 12 dB). Without it every game sounds as it sends its sound, and its own volume settings do the rest. |
 | **MIDI bytes are sent 40 ms after their time stamp** (`/M`). | Sent as read, the music's rhythm follows the helper's scheduling pauses. With the fixed delay 94 to 97 % of the bytes leave within 5 ms of their due time (section 8). |
-| **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 keeps its LGPL. |
+| **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 and SoX's ADPCM codec keep their LGPL. |
 | **VPICD's shared virtual IRQ, and nothing else**: when the IRQ is taken by a driver that does not share it, the game gets no interrupt and the log says so. | It is VPICD's own path and plays every game tried on a real PC, also on a PCI sound card's shared IRQ. Delivering the interrupt without VPICD beside such a driver was tried and is not in the code: games that read the in-service register ignore it, and DOS/4GW games crackle or crash (section 5). A free IRQ is an easier fix for the user than a half-working emulation. |
 | **The helper keeps its delay where it belongs**: digital sound 30 ms before the mix, FM 20 ms after its time stamp, an excess drained 2 % faster up to 70 ms and skipped beyond, the same rule for both. | Without it a pause of the helper leaves its backlog for the rest of the session: 200 to 500 ms between picture and sound in Duke Nukem 3D on a real PC. A skipped burst is better than sound that comes late, and the same rule keeps digital sound and FM together (section 4). |
 | **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
@@ -967,7 +967,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **Windows' clocks are corrected by what W98SB's own timer starts did, summed to the tick, and by nothing else.** | The sum matches what VTD's clock gains on a real PC to the millisecond. Correcting by the difference between VTD's clock and the time stamp counter would turn any error in the counter's measured rate into an error of Windows' clock, and on a real PC VTD keeps time by itself. |
 | **The time stamp counter is the card's clock only where the CPU says it keeps one rate** (`Clock=2` forces it). | A counter that follows the CPU's speed is a worse clock than VTD's. Checking such a counter against the real-time clock's seconds means writing that clock's index port while a DOS program may be between its own two port accesses. |
 | **Windows programs reach the emulated FM chip only through a switch that is off** (the Settings page's "Emulate OPL3 chip for Windows games"), only at 388h-38Bh, with index registers and timers of their own and the one synthesizer shared with the DOS boxes. | Windows' own FM drivers and a real OPL chip live at the same ports, so passing them through stays the default. The Sound Blaster's ports stay with the real card's Windows driver. Separate index registers and timers keep a Windows program and a DOS game out of each other's half-done writes and chip tests, and sharing the voices is what one chip does (section 16). |
-| **The ADPCM decoder is behind an interface** (`win98/core/adpcm.h`). | It keeps the decoding rules out of the core, so that a decoder can be exchanged without touching the DSP (section 17). |
+| **ADPCM is decoded by SoX's codec** (LGPL 2.1 or later, compiled into the VxD), **behind an interface that knows nothing of it** (`win98/core/adpcm.h`). | SoX's codec covers the three kinds and its license is plain in its files. The interface keeps the decoding rules and the LGPL code out of the core (section 17). The VxD's source is public, as the LGPL asks. |
 
 ## 11. The direct path
 
@@ -2044,7 +2044,7 @@ trapped like a 16-bit program's. The core's part has a host test
 
 Some early Sound Blaster programs keep their digital sound in the
 card's own compressed form, Creative's 8-bit ADPCM, and let the DSP
-unpack it. W98SB
+unpack it. Duke Nukem II does that for most of its effects. W98SB
 decodes it in the core and hands the helper plain 8-bit samples.
 
 **The commands** are the ones of Creative's Sound Blaster Series
@@ -2098,9 +2098,17 @@ implementation. A copy of it is a second decoder, which is what the
 tests' encoder relies on. The header says nothing about how a code
 becomes a sample.
 
-**The decoder that is linked**, `win98/core/adpcm_silent.c`, turns every code
-into the middle (80h): the block has its length, its timing and its
-interrupt, and is silent.
+**The decoder that is linked** is the codec for Creative's ADPCM of
+SoX 14.4.2 (`src/adpcms.c`), under the GNU LGPL 2.1 or later. It lives
+in `win98/core/sox/` with its notices, the LGPL's text and a README
+that lists its origin and every change: the two SoX files are reduced
+to the Creative codec, and `adpcm_sox.c` puts the interface on it.
+SoX's codec keeps 16-bit samples, so the 8-bit sample sits in its high
+byte. When the kind changes without a reference byte, SoX's codec
+starts anew from its last sample. Its samples have not been compared
+with a real card's. Because of this decoder `W98SB.VXD`
+contains LGPL code. The kit says so in `SOXADPCM.TXT`, and the root
+`README.md` under "Licenses".
 
 **Another decoder** takes one C file that implements the three
 functions, and `make ADPCM=<that file>` ([build.md](build.md) "The
@@ -2112,5 +2120,10 @@ through the interface and keeping the one that comes nearest
 
 Tested on the host: `test_sbcore` covers the lengths, the timing, the
 interrupts, the reference byte, blocks that go on, auto-init and
-pause. In the test VM `SBTEST /P4`, `/P26` and `/P2` check the
-interrupts from a DOS program.
+pause. `test_adpcm` sends a tone through each kind and gets it back
+within 24 steps of 256 at every sample and 2 steps on average. In the
+test VM `SBTEST /P4`, `/P26` and `/P2` pass and their tone is in the
+helper's recording, and Duke Nukem II's intro plays its effects with
+the commands 75h, 74h and 77h ([testing.md](testing.md) "Duke Nukem II
+in the test VM"). On a real PC the game's effects sound right by ear.
+What is not tested is in [open-points.md](open-points.md).

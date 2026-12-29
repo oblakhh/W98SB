@@ -20,6 +20,7 @@ its program reads it, writes its results to `C:\SB\RES\` and ends with
 | `winfm.bat` | `WINFM.EXE`, a Windows program at the FM chip's ports (needs `EXTRA=build/win98/WINFM.EXE` and `--ini W98SB:WinFM=1`) | none |
 | `ticktest.bat` | `TICKTEST` in a window and in mode 13h: the clock test (needs `EXTRA=build/dos/ticktest/TICKTEST.EXE`, `TMO=150`, and `HELPER=` with `/LOG` for the timer fix's counters) | none |
 | `duke.bat` | Duke Nukem 3D's start-up and demo loop (the game's files staged with `--stage`) | 220h, IRQ 5, DMA 1, 5 |
+| `dn2.bat` | Duke Nukem II's intro with its ADPCM effects (the game's files staged with `EXTRA=` or `--stage`) | 220h, IRQ 5, DMA 1 |
 | `duke240.bat` | the same beside Windows' SB16 driver | 240h, IRQ 7, DMA 3, 7 |
 
 `twice.reg` is not a batch file: `REG=tests/vm/twice.reg` makes

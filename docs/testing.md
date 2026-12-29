@@ -23,10 +23,11 @@ test, and on a real PC `SBHTEST.BAT` and a game.
 
 ## `make test`
 
-`make test` builds seven host tests with gcc, runs them and then runs
+`make test` builds eight host tests with gcc, runs them and then runs
 `tools/check_version.py` ([build.md](build.md) "The version"). They
 need no Windows and no VM: the SB core with a fake clock and a fake DMA
-channel (`test_sbcore`), the helper's delay control (`test_latency`),
+channel (`test_sbcore`), the ADPCM decoder the build links
+(`test_adpcm`), the helper's delay control (`test_latency`),
 the direct path's writer and its automatic lead against a model of a
 sound card (`test_direct`), the helper's mix in a DirectSound buffer
 (`test_dsmix`), the timer fix's decoding and sums (`test_timerfix`),
@@ -126,7 +127,7 @@ with these options), `EXTRA` (more files for `C:\SB`), `VMTEST_OUT`
 | FM through a new helper | `BAT=tests/vm/fmkeep.bat EXTRA=build/dos/fmtest/FMTEST.EXE HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' vmtest.sh fmkeep`, then `wavtone.py` on `res/MIX.WAV` and `res/MIX2.WAV` | FMTEST plays its two notes, a second helper is started with `/RESTART` and records `MIX2.WAV`, and `FMTEST /K` strikes the two keys without writing the instruments. Both recordings have two stretches of about 1 s at about 440 and 660 Hz (wavtone's estimate), and `res/H2.LOG` says `FM registers taken over from the driver at the start: 18 set`. `FMTEST /K` alone, on an empty chip, records silence |
 | Adlib Tracker II's detection | `BAT=tests/vm/at2.bat EXTRA=build/dos/fmtest/FMTEST.EXE vmtest.sh at2 --retrace precise` (or `dumb`, QEMU's default) | `FMTEST /R` finds the OPL3 at 388h and 220h and prints how many reads of 3DAh the retrace waits took |
 | a Windows program at the FM chip | `BAT=tests/vm/winfm.bat EXTRA=build/win98/WINFM.EXE vmtest.sh winfm --ini W98SB:WinFM=1` | `winfm: status 00 then c0 then 00: PASS`: the chip test passes from the System VM, and the VxD's log has the two `winfm:` lines. With `HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV'` the note is in the recording. Without `--ini W98SB:WinFM=1` the line says `ff then ff then ff: FAIL` in the VM, which has no FM chip, and `vmtest` reports rc=1 |
-| ADPCM | `BAT=tests/vm/adpcm.bat HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' vmtest.sh adpcm` | `SBTEST /P4`, `/P26` and `/P2` pass with 2 interrupts each, the first after about 500 ms. The VxD's log has `dsp: ADPCM, 2 samples a byte, reference byte` and the like for each block. |
+| ADPCM | `BAT=tests/vm/adpcm.bat HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' vmtest.sh adpcm` | `SBTEST /P4`, `/P26` and `/P2` pass with 2 interrupts each, the first after about 500 ms. The VxD's log has `dsp: ADPCM, 2 samples a byte, reference byte` and the like for each block. `wavtone.py` lists the tones in the recording, 1 s for each run, some as two stretches with a short gap between the two blocks. Its estimate for a triangle is rough, 400 to 441 Hz. The period in the recording is 99.2 samples at 44100 Hz in all three kinds, 444 Hz, which is the triangle's 25 samples at the 11111 Hz the DSP's time constant gives |
 | the DMA registers | `BAT=tests/vm/dma.bat vmtest.sh dma` | address and count move and wrap |
 | the DSP alone | `BAT=tests/vm/dsp.bat vmtest.sh dsp` | reset, version 4.05 |
 
@@ -195,6 +196,29 @@ with `--stage DIR`, with `DUKE3D.CFG` set to Sound Blaster for effects
 and music. What you should see: no "Error initializing sound", the title
 and the demo loop with effects and FM music until the runner's time-out.
 The VxD's statistics count blocks and OPL writes.
+
+## Duke Nukem II in the test VM
+
+Duke Nukem II keeps most of its digital effects as ADPCM
+([design.md](design.md) section 17), and its intro plays some of them
+without a key press. The shareware episode is not in the repository.
+Bring its files (`NUKEM2.EXE`, `NUKEM2.CMP`, `NUKEM2.F1` to `.F5`) with
+`EXTRA=` or `--stage`:
+
+    BAT=tests/vm/dn2.bat TMO=200 HELPER='/NODEV /WAV C:\SB\RES\MIX.WAV' \
+        EXTRA="DIR/NUKEM2.EXE DIR/NUKEM2.CMP DIR/NUKEM2.F1 ..." \
+        tools/qemu/vmtest.sh dn2 --ini W98SB:Verbose=2
+
+The game takes the card from `BLASTER`. About 100 s after the start of
+the VM the intro's shooting range begins. `vmtest` reports rc=1, because
+no SBTEST result is there. What to look at is the VxD's log: `dsp: play
+7042 Hz flags 0 single block 3477 bytes` with `dsp: ADPCM, 2 samples a
+byte, reference byte` for each of the ten shots, later pairs of a block
+with a reference byte and one without, and two blocks with 3 samples a
+byte. With `Verbose=2` the log has every port access, so you see the
+DSP commands themselves: in a run of 200 s 75h 19 times, 74h 4 times
+and 77h twice. `wavtone.py` and `wavstat.py` show the recording's
+sound: the shots and the voice over the FM music.
 
 ## Warpath in the test VM
 

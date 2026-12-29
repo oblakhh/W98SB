@@ -13,6 +13,14 @@ entry names, with how it was measured, and delete the entry here, all in
 the same commit. If it led to a decision that matters later, give it a
 row in [design.md](design.md) section 10 as well.
 
+## Emulation
+
+- **2-bit and auto-init ADPCM in a game.** Duke Nukem II's effects sound
+  right on a real PC, and what its intro plays is the 4-bit and 2.6-bit
+  kinds. No game's 2-bit effect has been heard, and no program is known
+  that uses the auto-init ADPCM commands (7Dh, 7Fh, 1Fh). The core's
+  host test covers both. A game that plays them would settle it.
+
 ## Interrupt and timing
 
 - **CPUs without an invariant time stamp counter** get VTD's clock for

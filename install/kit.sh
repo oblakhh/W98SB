@@ -73,6 +73,58 @@ You may change Nuked OPL3 and build W98SBH.EXE again from that source
 
 EOF
   cat win98/helper/nuked/LICENSE; } | txt - NUKEDOPL.TXT
+# The ADPCM decoder in W98SB.VXD (the Makefile's ADPCM, docs/build.md "The ADPCM
+# decoder"). SoX's codec is under the LGPL: its notices exactly as in its
+# source files, never typed by hand. Another decoder brings its own notice here.
+ADPCM=${ADPCM:-win98/core/sox/adpcm_sox.c}
+case $ADPCM in
+win98/core/sox/*)
+  S=win98/core/sox
+  # a file's leading comments: from its second line (the first is the SPDX line) to the first code line
+  notice() { sed -n '2,$p' "$1" | sed '/^#include/,$d; /^typedef/,$d'; }
+  for f in adpcms.c adpcms.h adpcm_sox.c; do
+    notice $S/$f | grep -q 'GNU Lesser General Public License' \
+      || { echo "kit.sh: no LGPL notice found in $S/$f" >&2; exit 1; }
+  done
+  SOX_ORIGIN=$(sed -n '1,/^$/p' $S/README.md | tr '\n' ' ' | sed 's/`//g; s/ *$//')
+  [ -n "$SOX_ORIGIN" ] || { echo "kit.sh: no origin found in $S/README.md" >&2; exit 1; }
+  { cat <<EOF
+SoX's ADPCM codec, the ADPCM decoder inside W98SB.VXD
+=====================================================
+
+W98SB.VXD contains a part of libSoX, the library of SoX (Sound eXchange):
+its codec for Creative's 8-bit ADPCM. The library is used in W98SB.VXD,
+and the library and its use are covered by the GNU Lesser General Public
+License 2.1 or later. The license's text is at the end of this file.
+
+The files are adpcms.c and adpcms.h, changed for W98SB (reduced to the
+Creative codec, so that they compile without the rest of libSoX), and
+adpcm_sox.c, which W98SB adds to them. The notices below say when.
+
+Version and origin: $SOX_ORIGIN
+
+The notices of these files, as in the source:
+
+---- adpcms.c
+$(notice $S/adpcms.c)
+---- adpcms.h
+$(notice $S/adpcms.h)
+---- adpcm_sox.c
+$(notice $S/adpcm_sox.c)
+----
+
+The complete source of W98SB.VXD, these files included, is W98SB's source
+archive w98sb-$LABEL-source.tar.gz, published next to this kit on the
+project's release page, https://github.com/oblakhh/W98SB/releases, and
+its public repository, https://github.com/oblakhh/W98SB. W98SB's own part
+is under the MIT license (LICENSE.TXT).
+You may change the decoder, or put another in its place, and build
+W98SB.VXD again from that source (docs/build.md in it).
+
+EOF
+    cat $S/LICENSE; } | txt - SOXADPCM.TXT ;;
+*) echo "kit.sh: W98SB.VXD has the ADPCM decoder $ADPCM: kit.sh writes no notice file for it" ;;
+esac
 { printf 'W98SB %s\n' "$LABEL"
   printf 'commit %s%s\n' "$(git -c safe.directory='*' rev-parse --short HEAD 2>/dev/null || echo unknown)" \
     "$(git -c safe.directory='*' diff --quiet HEAD -- 2>/dev/null || echo ' (with uncommitted changes)')"

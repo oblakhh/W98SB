@@ -14,7 +14,7 @@ OUT=$REPO/build/dos/sbtest
 mkdir -p "$OUT"
 # the ADPCM blocks of the /P modes, encoded on this host against the decoder
 # the build links (adpcmgen.c). The DOS programs get them as data.
-ADPCM=${ADPCM:-win98/core/adpcm_silent.c}
+ADPCM=${ADPCM:-win98/core/sox/adpcm_sox.c}
 case $ADPCM in /*) ;; *) ADPCM=$REPO/$ADPCM ;; esac
 ${CC:-gcc} -O1 -Wall -Wextra -I"$REPO/win98/include" -I"$REPO/win98/core" -I"$REPO/win98/tests" \
   adpcmgen.c "$ADPCM" -o "$OUT/adpcmgen"

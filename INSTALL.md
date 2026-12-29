@@ -227,6 +227,7 @@ and W98SB, decide for one ("Before you start").
 | `VERSION.TXT` | which build this is (version, commit, the binaries' sha256) |
 | `LICENSE.TXT` | the MIT license of W98SB |
 | `NUKEDOPL.TXT` | Nuked OPL3's license (LGPL 2.1) and where its source is |
+| `SOXADPCM.TXT` | the license of SoX's ADPCM decoder in `W98SB.VXD` (LGPL 2.1) and where its source is |
 | `TEST\SBHTEST.BAT` | the check described under "Checking" |
 | `TEST\SBTEST.EXE`, `TEST\SBTEST32.EXE` | the Sound Blaster test in real mode and under DOS/4GW |
 | `TEST\DOS4GW.EXE`, `TEST\DOS4GW.TXT` | the DOS/4GW extender `SBTEST32.EXE` needs, and its notice |

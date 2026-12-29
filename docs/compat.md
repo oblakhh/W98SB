@@ -41,6 +41,7 @@ most do at +12 dB too. A few overdrive there, Sam & Max for one.
 | Day of the Tentacle (the non-interactive demo) | digital sound and AdLib music | |
 | King's Quest VI (the non-interactive demo) | speech and AdLib music | The demo's setup: `audioDrv = AUDBLAST.DRV`, `soundDrv = ADL.DRV`. |
 | Adlib Tracker II 2.3.58 (G3, DOS) | FM music | Finds the OPL3 and plays, also notes played by hand. |
+| Duke Nukem II (shareware) | effects (ADPCM) and AdLib music | Takes the card from `BLASTER`. |
 
 ## Windows programs that write to the FM chip
 
