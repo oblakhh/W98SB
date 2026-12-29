@@ -7,7 +7,7 @@ Below you find what each release brings, newest first. In the kit this
 file is `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`).
 The settings and troubleshooting are in `README.TXT` (`README.md`).
 
-## W98SB 0.8.0 (not released yet)
+## W98SB 0.8.0 (2026-12-29)
 
 **After the update everything is quieter than before: the volume boost
 is now a choice, and it starts as Off.** Choose +12 dB on the Settings
