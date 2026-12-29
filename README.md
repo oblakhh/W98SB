@@ -64,9 +64,10 @@ first: the project's `docs/compat.md` has a line for each game.
 1. Unzip `w98sb-0.8.0.zip`, for example to `C:\`. You get one folder,
    `W98SBKIT`.
 2. Right-click `W98SB.INF` in that folder and choose **Install**. It is
-   done within a second and shows no dialog. It copies W98SB's three
+   done within a second and shows no dialog. It copies W98SB's
    files to `C:\W98SB`, makes Windows load them at every start
-   and sets `BLASTER=A220 I5 D1 H5 P330 T6` in `C:\AUTOEXEC.BAT`.
+   and sets `BLASTER=A220 I5 D1 H5 P330 T6` through a line in
+   `C:\AUTOEXEC.BAT`.
 3. **Restart Windows.** The installer does not ask for it, but the
    driver loads only when Windows starts.
 4. Turn the volume down, then double-click `W98SBKIT\TEST\SBHTEST.BAT`.
@@ -104,8 +105,10 @@ emulation can produce loud noise, up to full volume. So:
 
 The driver reads the `[W98SB]` section of `C:\WINDOWS\SYSTEM.INI` when
 Windows starts. A key you leave out takes its default. After a change,
-restart Windows, and change `BLASTER` in `C:\AUTOEXEC.BAT` and the
-game's setup to match.
+restart Windows twice: at the first start the card takes the new
+settings and W98SB writes `BLASTER` to match, and from the second start
+on DOS programs get it (see "BLASTER" below). Then change each game's
+setup to match.
 
 | Key | In `BLASTER` | Default | Meaning |
 | --- | --- | --- | --- |
@@ -125,14 +128,35 @@ The driver's keys for diagnosis are in `SETTINGS.TXT` (the project's
 
 ### BLASTER
 
-The installer puts this line into `C:\AUTOEXEC.BAT`, so every DOS box
-inherits it:
+Every DOS box gets this variable:
 
-    SET BLASTER=A220 I5 D1 H5 P330 T6
+    BLASTER=A220 I5 D1 H5 P330 T6
 
 `T6` tells games the card is a Sound Blaster 16. Many games read only
 this variable to find the card (FastDoom does). If it is missing, they
-play no sound effects.
+play no sound effects. To see it, type `SET` in a DOS box.
+
+It comes from the line `SET BLASTER=A220 I5 D1 H5 P330 T6` in
+`C:\AUTOEXEC.BAT`, as with a real card in the old days. The helper
+puts it there when you install W98SB, and you don't need to edit it:
+whenever Windows starts, the helper compares the line with the card's
+settings in `[W98SB]` and writes it anew if they differ. There is only
+ever one such line. `AUTOEXEC.BAT` has run by then, so the new
+`BLASTER` counts from the next start on. Until then the Settings page
+says in its Driver line that `BLASTER` is not the card's, for example
+"Running, but BLASTER is not A220 I7 D1 H5 P330: restart Windows". If
+you are in a hurry, change the line yourself together with `[W98SB]`,
+and one restart does it.
+
+The helper touches only lines of exactly that form. A `SET BLASTER`
+line that looks different, as a real sound card's installer writes it,
+stays as it is, and W98SB's line goes after it, because DOS keeps the
+last one. The first time the helper changes `AUTOEXEC.BAT` it keeps
+the file as it was in `C:\W98SB\AUTOEXEC.OLD`.
+
+If the Driver line stays after a restart, something else sets
+`BLASTER` after `AUTOEXEC.BAT` has run, for example a batch file you
+start games with.
 
 ### The helper
 
@@ -311,8 +335,9 @@ whether it found the driver.
 
 ### One game plays no sound effects, although others work
 
-The game reads only `BLASTER` (FastDoom does). Check the line in
-`C:\AUTOEXEC.BAT` and restart Windows.
+The game reads only `BLASTER` (FastDoom does). Type `SET` in a DOS box
+and compare `BLASTER` with the card's settings (see "BLASTER" under
+"Settings").
 
 ### No FM music, or no MIDI
 
@@ -393,10 +418,14 @@ Windows 98 has no use for more memory anyway.
 - Without the helper, games run normally but silently.
 - The timer fix works on Windows 98 SE, the one Windows it has run on.
   On another Windows it stays off and the Settings page says so.
-- Installing over an earlier installation sets `[W98SB]` and the
-  helper's options back to the defaults and adds another `BLASTER` line
-  (the last one counts).
-  Removal turns the `BLASTER` lines into `REM` lines.
+- After a change of the card's settings in `[W98SB]`, `BLASTER` follows
+  one restart of Windows later (see "BLASTER").
+- Installing over an earlier installation keeps the card's settings and
+  your choices on the Settings page, but sets the helper's start line
+  back to the installer's, so options you added there are gone.
+- A `SET BLASTER` line of exactly W98SB's form that something else
+  wrote counts as W98SB's: installing makes it W98SB's line, removal
+  takes it out.
 - The installer does not ask for the restart it needs.
 
 Things that are still unsolved are listed in the project's

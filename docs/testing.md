@@ -23,15 +23,16 @@ test, and on a real PC `SBHTEST.BAT` and a game.
 
 ## `make test`
 
-`make test` builds six host tests with gcc, runs them and then runs
+`make test` builds seven host tests with gcc, runs them and then runs
 `tools/check_version.py` ([build.md](build.md) "The version"). They
 need no Windows and no VM: the SB core with a fake clock and a fake DMA
 channel (`test_sbcore`), the helper's delay control (`test_latency`),
 the direct path's writer and its automatic lead against a model of a
 sound card (`test_direct`), the helper's mix in a DirectSound buffer
-(`test_dsmix`), the timer fix's decoding and sums (`test_timerfix`)
-and the FM registers a starting helper loads, with Nuked OPL3
-(`test_oplload`).
+(`test_dsmix`), the timer fix's decoding and sums (`test_timerfix`),
+the FM registers a starting helper loads, with Nuked OPL3
+(`test_oplload`) and the helper's edit of `AUTOEXEC.BAT`
+(`test_blaster`).
 Each prints its name and `all checks pass`. What each one covers is in
 [win98/tests/README.md](../win98/tests/README.md).
 
@@ -386,20 +387,29 @@ exits 0 when every check passes:
    line), then 0.6.0's (it writes `/Q 60` into the helper's Run
    value), then this one twice with `RUNDLL.EXE setupx.dll,InstallHinfSection
    DefaultInstall 128 C:\SB\W98SB.INF` (128 means no restart), then once
-   with right-click > Install's flag 132. Checks: the three files in
+   with right-click > Install's flag 132. Before all that a line `SET
+   BLASTER=A220 I5 D1 T4` is appended to `AUTOEXEC.BAT`, as a sound
+   card's own installer may write it. Checks: the three files in
    `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, no W98SB
    device line left, `StaticVxD` in the registry, each `[W98SB]` key
-   once, the last `SET BLASTER` line the INF's, the Run value (without
-   a `/Q`), the preset `2`, `Compatible` `0`, `TimerFix` `1`, `WinFM` `0`,
-   `VolumeBoost` `0`, the
-   uninstall entry and the Device Manager
-   entry (class `MEDIA`, named in the VxD's key, `DevLoader`
-   `*CONFIGMG`, `EnumPropPages` naming `W98SBUI.DLL`).
+   once. After this INF's first installation
+   `AUTOEXEC.BAT` has one `SET BLASTER` line of W98SB's in place of the
+   two old versions' two, so setupx ran `W98SBH /BLASTER` from the
+   `RunOnce` value without a restart. It still has one after all three,
+   for the defaults and as the last `SET BLASTER` line, the sound
+   card's line is still there, `C:\W98SB\AUTOEXEC.OLD` exists and the
+   `RunOnce` value is gone. Then the Run value (without a `/Q`), the
+   preset `2`, `Compatible` `0`, `TimerFix` `1`, `WinFM` `0`,
+   `VolumeBoost` `0`, the uninstall entry and the Device Manager entry
+   (class `MEDIA`, named in the VxD's key, `DevLoader` `*CONFIGMG`,
+   `EnumPropPages` naming `W98SBUI.DLL`).
 2. Without `vmtest`'s device line: `W98SB.VXD <version>` in the VxD's
    log, loaded from the registry and only once. The kit's
    `TEST\SBHTEST.BAT /NOPAUSE` passes six times with `BLASTER from the
-   environment` (`AUTOEXEC.BAT`). The
-   helper started from the Run key (its log, written at `/SAVELOG`) and
+   environment` (`AUTOEXEC.BAT`'s line). The
+   helper started from the Run key (its log, written at `/SAVELOG`),
+   finds `BLASTER` in its own environment as the card's, leaves
+   `AUTOEXEC.BAT` as it is and
    plays with the preset Balanced and a volume boost of 0 dB. Then
    `Preset` is set to `3`, `Compatible` to `1`, `TimerFix` to `0`,
    `WinFM` to `1` and `VolumeBoost` to `12`, and a helper is started
@@ -419,19 +429,37 @@ exits 0 when every check passes:
    loaded ...` in the status. Then the flag is
    cleared and the entry deleted, as Device Manager's Remove does.
 4. Removed: the VxD logs `removed in Device Manager` and traps no port.
-   Then the INF is installed again.
+   Then the INF is installed again, over a `[W98SB]` whose `Irq` was
+   set to 7 before the boot, as a user does it: `Irq=7` is still there,
+   each of the five keys once and nothing else, and W98SB's line in
+   `AUTOEXEC.BAT` says `I7`.
 5. Reinstalled, with a `Clock=1` line added to `[W98SB]` for the
-   removal to find: the VxD traps its 22 ports again, `Preset` is still
+   removal to find and `Irq` set to 10 by hand: the VxD emulates IRQ
+   10, `BLASTER` still says `I7`, so the status says `Running, but
+   BLASTER is not A220 I10 D1 H5 P330: restart Windows` and the
+   starting helper writes W98SB's line anew with `I10`. The INF,
+   installed once more after that (the fifth time), keeps the 10, and
+   `AUTOEXEC.BAT` still has one line of W98SB's and the sound card's. The VxD traps its 22 ports again, `Preset` is still
    `3`, `Compatible` still `1`, `TimerFix` still `0`, `VolumeBoost`
    still `12` and `WinFM` still `1`, which the VxD's log confirms.
-6. Removal with the `UninstallString` as Add/Remove Programs runs it,
+6. A DOS box has `BLASTER=A220 I10 D1 H5 P330 T6` now, and the status
+   says `Running`. Then the removal with the `UninstallString` as
+   Add/Remove Programs runs it,
    while the helper runs: `WININIT.INI` gets `NUL=C:\W98SB\W98SBH.EXE`.
-7. Windows starts. The VxD is not loaded, the five files are gone,
+7. Windows starts. The VxD is not loaded, the six files are gone,
    `Software\W98SB` is gone (the helper that ran during the removal
    did not bring its status back), and
-   there is no device line, no `[W98SB]` key (`Clock` included), no active `SET BLASTER`
-   line (they are `REM` lines), no Run value, no VxD key, no Device
+   there is no device line, no `[W98SB]` key (`Clock` included), no
+   `SET BLASTER` line of W98SB's (the sound card's is the one left),
+   no `RunOnce` value, no Run value, no VxD key, no Device
    Manager entry and no uninstall key.
+
+setupx starts the program of a `RunOnce` value and returns without
+waiting for it, so the next job in `RUN.TXT` can run before the helper
+has written `AUTOEXEC.BAT`. After an installation or a removal that
+changes the file the test therefore runs `WAIT.BAT`, which looks every
+two seconds, ten times at most, whether the file has the lines it
+should have.
 
 What setupx does with each INF entry is in [build.md](build.md) "The
 installer and the kit".
@@ -495,6 +523,11 @@ What to look for, and what the VM showed:
   helper's log has `helper: volume boost 12 dB`, and the page, opened
   again, shows +12 dB. A helper started with `/V 9 ... /RESTART`: the
   list is grey and `Set on command line: +9 dB` stands beside it.
+- Installed over a `[W98SB]` with `Irq=7` (`--ini W98SB:Irq=7` at the
+  installing run): `Driver: Running, but BLASTER is not A220 I7 D1 H5
+  P330: restart Windows`, in two lines. After a restart of Windows
+  (Start > Run > `RUNDLL32 USER,ExitWindows`, then `stop` and `start
+  --keep`) it says `Running`.
 - A helper started with `/Q 200 ... /RESTART`: `Digital sound: 230 ms,
   FM: 220 ms (set on command line)`, and the line under the presets is
   grey.

@@ -594,15 +594,72 @@ The registry loads the driver (section 2), SYSTEM.INI holds its settings:
     Clock=1       ; 1: the card's time is the CPU's time stamp counter where the CPU says it keeps one rate, else VTD_Get_Real_Time. 0: VTD's always. 2: the counter on any CPU that has one (section 15)
     WinFM=0       ; 1: Windows programs get the emulated FM chip at 388h-38Bh whatever the Settings page says (section 16, for tests)
 
-A missing key takes the default shown. The DOS program gets
-`SET BLASTER=A220 I5 D1 H5 P330 T6`. The installer
+A missing key takes the default shown. The installer
 (`install/W98SB.INF`, [build.md](build.md) "The installer and the kit")
 writes `StaticVxD`, the keys from `Port` to `Mpu` with these values
-(not `WinFM`, which is set by hand),
+where they are missing (not `WinFM`, which is set by hand),
 the helper's Run entry, the settings in the registry (the delay preset,
-the compatible path, the timer fix and the OPL3 chip for Windows games,
-sections 13, 15 and 16) and the
-`BLASTER` line. The emulated card's settings stay in SYSTEM.INI because
+the compatible path, the timer fix, the OPL3 chip for Windows games and
+the volume boost, sections 13, 15 and 16) and the line for `BLASTER` in
+`C:\AUTOEXEC.BAT`.
+
+**BLASTER follows the settings.** The DOS program gets
+`BLASTER=A220 I5 D1 H5 P330 T6`, and what it says has to be what the
+VxD emulates. An INF can neither compute the line from `[W98SB]` nor
+keep one `SET BLASTER` line in `AUTOEXEC.BAT` up to date (build.md). So
+the helper writes the line, straight into `C:\AUTOEXEC.BAT` (on the
+boot drive, `BootDir` in the registry's `Setup` key), in two places
+with one function (`blaster_edit` in `win98/helper/blaster.h`, tested
+on the host by `test_blaster`):
+
+- `W98SBH /BLASTER` makes the line from `[W98SB]` in `SYSTEM.INI`, with
+  the VxD's defaults for missing keys, and ends. The installer runs it:
+  the INF writes it as a `RunOnce` value, which setupx executes when
+  the installation is done, before any restart (build.md).
+  `W98SBH /NOBLASTER` takes the line out, and the removal runs that the
+  same way.
+- A helper that starts makes the line from the settings the VxD
+  reports. So a change of `Irq` in `SYSTEM.INI` reaches `AUTOEXEC.BAT`
+  at Windows' next start without a new installation.
+
+W98SB's line is one of exactly the form `SET BLASTER=A220 I5 D1 H5 P330
+T6`: the six fields in this order, any values, any case of letters. The
+installers of 0.5.0 to 0.7.0 appended such a line at every
+installation, and their documents told the user to change the values in
+it. The file ends up with one such line for the card, where the last
+of them was, and the others go. Every other `SET BLASTER` line (other
+fields, as a sound card's own installer writes it, a `REM` line, a
+line behind `IF`) is somebody else's and stays. DOS keeps the last
+`SET`, so when such a line follows W98SB's last one, or the file has
+none of W98SB's, the line goes to the file's end. A line of W98SB's
+form from another installer cannot be told from W98SB's own. It would
+lose to W98SB's line after it in any case, and a PC has one card at
+the BLASTER address. The rest of the file stays byte for byte: the
+line ends as they are (a new line gets the file's kind, CR LF in a new
+file), a last line without a line end gets one before an appended
+line, an end-of-file mark (1Ah) stays last. The file is written only
+when its text would differ. The new text goes to `AUTOEXEC.$W9` beside
+it, which then takes the file's name and attributes, and before the
+first change the file is copied to `AUTOEXEC.OLD` in the helper's
+folder, once (the removal deletes that copy). A missing `AUTOEXEC.BAT`
+is created, a file above 64 KB is left alone. The helper is a Windows
+program and does this while Windows runs, never from a batch file
+that `AUTOEXEC.BAT` calls, so DOS is not reading the file that is
+replaced. `AUTOEXEC.BAT` has run long before, so
+a new `BLASTER` counts from Windows' next start on. For the time
+between, and for a `BLASTER` set by something else, the helper compares
+the variable in its own environment with the card: a Win32 program
+started by Windows has the environment `AUTOEXEC.BAT` left, the one
+the DOS boxes get (in the VM the helper's log shows `BLASTER` as
+`AUTOEXEC.BAT` set it). When port, IRQ, DMA channels or MPU port differ
+it writes `Running, but BLASTER is not A220 I7 D1 H5 P330: restart
+Windows` as the status string `Driver`, which the Settings page shows,
+and its log has both (`helper: BLASTER for DOS programs ...`). So a
+wrong `BLASTER` is never silent, and it is right one restart after the
+card's settings changed. What would make it right at once is in
+[open-points.md](open-points.md).
+
+The emulated card's settings stay in SYSTEM.INI because
 `Get_Profile_*` is the simple way to read them at `Device_Init`. The
 timer fix's switch is in the registry, where the Settings page can
 write it (section 15, "The switch").
@@ -1397,8 +1454,9 @@ it once a second (`FindWindow`: found means the helper runs, and the
 helper only runs with the driver) and posts it a message. The helper
 takes its messages in every round of its loop, and on that message it
 writes its strings to `HKEY_LOCAL_MACHINE\Software\W98SB\Status`, only
-those that have changed: `Driver`, `Digital`, `FM` and `Buffers` as the
-page shows them, `Path` (a letter each for digital sound and FM: `D`
+those that have changed: `Driver` (`Running`, with a word about
+`BLASTER` when that is not the card's, section 6), `Digital`, `FM` and
+`Buffers` as the page shows them, `Path` (a letter each for digital sound and FM: `D`
 DirectSound, `C` the compatible path, `?` not known yet, and a `*`
 after them when an option on the command line overrides the preset),
 `Timer` (why the timer fix is not as its switch says), `Boost` (what

@@ -247,7 +247,7 @@ static void status(HWND dlg)
     HWND helper = FindWindow(W98SB_STATUS_CLASS, NULL);
     if (helper) PostMessage(helper, W98SB_STATUS_ASK, 0, 0);    /* fresh lines for the next time */
     reg_get(HKLM, W98SB_REG_STATUS, W98SB_ST_DRIVER, b, sizeof b);
-    if (helper) lstrcpy(b, "Running");
+    if (helper) { if (b[0] != 'R') lstrcpy(b, "Running"); }    /* its own word: it may add that BLASTER is not the card's */
     else if (b[0] != 'N') lstrcpy(b, "Unknown (helper not running)");
     changed = text(dlg, IDC_DRIVER, b);
     changed |= text(dlg, IDC_HELPER, helper ? "Running" : "Not running");

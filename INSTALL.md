@@ -27,13 +27,15 @@ The settings and what to do when a game stays silent are in `README.TXT`
    Keep the folder: its `TEST\` is the check described under "Checking".
 2. Right-click `W98SB.INF` > **Install**. There is no dialog, and the
    installer is done within a second. It
-   - copies `W98SB.VXD`, `W98SBH.EXE` and `W98SBUI.DLL` to `C:\W98SB`,
-     and `W98SB.INF` to `C:\WINDOWS\INF` (for the removal),
+   - copies `W98SB.VXD`, `W98SBH.EXE` and `W98SBUI.DLL`
+     to `C:\W98SB`, and `W98SB.INF` to `C:\WINDOWS\INF` (for the
+     removal),
    - makes Windows load the driver at every start, through an entry in
      the registry (it removes the `device=` line that W98SB 0.5.0 wrote
      into `SYSTEM.INI`),
    - adds a `[W98SB]` section to `C:\WINDOWS\SYSTEM.INI` with the
-     defaults `Port=220`, `Irq=5`, `Dma=1`, `HDma=5`, `Mpu=330`,
+     defaults `Port=220`, `Irq=5`, `Dma=1`, `HDma=5`, `Mpu=330`. A key
+     that is there already keeps its value,
    - adds "Sound Blaster 16 Emulation (W98SB)" to Device Manager,
      where you can switch it off and where its Settings page shows the
      status and sets the delay (`README.TXT`, "Device Manager"),
@@ -46,7 +48,12 @@ The settings and what to do when a game stays silent are in `README.TXT`
      C:\W98SB\W98SBH.LOG`, the value `W98SBH` in
      `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`),
    - adds "W98SB 0.8.0" to Add/Remove Programs,
-   - appends `SET BLASTER=A220 I5 D1 H5 P330 T6` to `C:\AUTOEXEC.BAT`.
+   - puts the line `SET BLASTER=A220 I5 D1 H5 P330 T6` into
+     `C:\AUTOEXEC.BAT`, for DOS programs (with your values, if
+     `[W98SB]` has others). The helper writes it, right at the end of
+     the installation. A line of an earlier installation is replaced,
+     so there is only ever one. The file as it was before is kept as
+     `C:\W98SB\AUTOEXEC.OLD`.
 3. If you want another IRQ than 5, change it now (see "Choosing the
    IRQ").
 4. **Restart Windows** (Start > Shut Down > Restart). The installer does
@@ -69,9 +76,15 @@ To use IRQ 7:
 
 1. Open `C:\WINDOWS\SYSTEM.INI` in Notepad. In `[W98SB]` change `Irq=5`
    to `Irq=7`.
-2. Open `C:\AUTOEXEC.BAT`. In the last `SET BLASTER` line change `I5` to
-   `I7`.
+2. Open `C:\AUTOEXEC.BAT` in Notepad. In the line `SET BLASTER=A220 I5
+   D1 H5 P330 T6` change `I5` to `I7`. (Or click Start > Run and enter
+   `C:\W98SB\W98SBH.EXE /BLASTER`, which does the same.)
 3. Restart Windows, and use IRQ 7 in every game's sound setup.
+
+If you skip step 2, W98SB does it for you when Windows starts, but DOS
+programs get the new `BLASTER` only after one more restart. Until then
+the Settings page in Device Manager says "Running, but BLASTER is not
+A220 I7 D1 H5 P330: restart Windows" (`README.TXT`, "BLASTER").
 
 The other settings (port, DMA channels) are described in `README.TXT`
 under "Settings", and the helper's options in `SETTINGS.TXT`.
@@ -91,8 +104,9 @@ ears").
 2. It ends with six result lines. Each says PASS. The details are in
    `TEST\SBHTEST.TXT`.
 3. The first line says where `BLASTER` came from. "BLASTER is not set"
-   means `C:\AUTOEXEC.BAT` has no `SET BLASTER` line. Add the line shown
-   under "Installing" and restart.
+   means `C:\AUTOEXEC.BAT` has no `SET BLASTER` line, or Windows has
+   not been restarted since the installation. Restart, or add the line
+   shown under "Installing" and restart.
 
 If a line says `FAIL, 0 IRQ(s)`, the IRQ is most likely taken by a
 driver that does not share it. `README.TXT` tells you how to make sure
@@ -147,7 +161,10 @@ Add/Remove Programs, so to remove W98SB you undo the steps by hand.
    /LOG C:\W98SB\W98SBH.LOG`, or enter that command line with
    regedit as the string value `W98SBH` in
    `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`.
-4. Add `SET BLASTER=A220 I5 D1 H5 P330 T6` to `C:\AUTOEXEC.BAT`.
+4. Add `SET BLASTER=A220 I5 D1 H5 P330 T6` to `C:\AUTOEXEC.BAT`. (The
+   helper adds the line itself when it first starts, but then DOS
+   programs see it only after one more restart. It keeps a copy of
+   the file as `C:\W98SB\AUTOEXEC.OLD` then.)
 5. Restart Windows.
 
 ## Updating
@@ -159,12 +176,23 @@ the version you come from had no `W98SBUI.DLL`, install the INF instead:
 it is what gives the Device Manager entry its Settings page.
 
 Installing the new kit's `W98SB.INF` also works, and it gives you the
-Device Manager entry. It sets the `[W98SB]` keys and the helper's Run
-value back to their defaults, though, and adds one more `SET BLASTER`
-line to `C:\AUTOEXEC.BAT` (the last one counts). What you chose on the
-Settings page stays. Check the others afterwards, before you restart.
-If you had installed W98SB by hand with a `device=`
-line, that's fine too: W98SB still loads only once.
+Device Manager entry. The card's settings in `[W98SB]` and what you
+chose on the Settings page stay. The helper's Run value goes back to
+the installer's, so add your options again if you had any. If you had
+installed W98SB by hand with a `device=` line, that's fine too: W98SB
+still loads only once.
+
+**Coming from 0.7.0 or earlier?** Those versions added a `SET BLASTER`
+line to `C:\AUTOEXEC.BAT` at every installation, and set `[W98SB]` back
+to the defaults. The new installer keeps `[W98SB]` as it is and turns
+those lines into one that matches it. So an `Irq=7` you had stays, and
+`BLASTER` says `I7` without your help. Only lines of exactly the form
+`SET BLASTER=A220 I5 D1 H5 P330 T6` count as W98SB's, with any values.
+A `SET BLASTER` line that looks different (a real sound card's
+installer writes for example `T4`, or no `H`) is not touched. DOS keeps
+the last `SET BLASTER` line, so W98SB's line goes after such a line. If
+you have both a real Sound Blaster's DOS driver and W98SB, decide for
+one (`README.TXT`, "What you need").
 
 **After an update from 0.7.0 or earlier everything is quieter than
 before.** Those versions always played with +12 dB. Now the volume
@@ -178,13 +206,14 @@ too loud").
    undoes everything the installer did: the registry entries (your
    choices on the Settings page too), the Device Manager entry, the
    `[W98SB]` keys in `SYSTEM.INI` (and a `device=C:\W98SB\W98SB.VXD`
-   line, if you had one). It turns the `SET BLASTER` lines of
-   `C:\AUTOEXEC.BAT` into `REM` lines and deletes `W98SB.VXD`,
-   `W98SBUI.DLL`, `W98SBH.LOG` and the INF. The helper's `W98SBH.EXE`
-   is still running, so it is deleted at the next start.
+   line, if you had one). It takes its `SET BLASTER` line out of
+   `C:\AUTOEXEC.BAT` (another sound card's line stays) and deletes
+   `W98SB.VXD`, `W98SBUI.DLL`, `AUTOEXEC.OLD`, `W98SBH.LOG` and the
+   INF. The helper's `W98SBH.EXE` is still running, so it is deleted at
+   the next start.
 2. Restart Windows. What is left you may delete by hand: the empty
-   `[W98SB]` line in `SYSTEM.INI`, the `REM` lines in `C:\AUTOEXEC.BAT`
-   and the folder `C:\W98SB` (once it is empty).
+   `[W98SB]` line in `SYSTEM.INI` and the folder `C:\W98SB` (once it is
+   empty).
 
 ## The files of the kit
 

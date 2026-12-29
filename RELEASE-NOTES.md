@@ -19,6 +19,15 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
   game stays too quiet, choose +6 dB or +12 dB at "Volume boost" on
   the Settings page in Device Manager. **+12 dB is the loudness of
   0.7.0.**
+- **Installing again keeps your card settings.** The installer no
+  longer sets `[W98SB]` in `SYSTEM.INI` back to the defaults: an IRQ 7
+  you chose stays IRQ 7. It also no longer adds a `SET BLASTER` line to
+  `C:\AUTOEXEC.BAT` each time. There is one line there, and W98SB
+  keeps it equal to the card's settings by itself: change `Irq` in
+  `[W98SB]`, and the line follows. The lines that earlier versions
+  piled up become that one line. A `SET BLASTER` line of a real sound
+  card's installer is not touched. If `BLASTER` is not the card's, the
+  Settings page says so.
 - **FM music survives a change on the Settings page.** After OK on the
   Settings page a running game's FM music used to play with wrong
   instruments until the next tune. Now it goes on with the right ones

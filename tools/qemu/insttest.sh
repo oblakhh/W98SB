@@ -10,8 +10,10 @@
 #      writes /Q 60 into the helper's Run value), then this INF
 #      twice without the restart prompt (DefaultInstall, 128): an update
 #      removes the old device= line, an installation over an earlier one must
-#      not double a SYSTEM.INI line; then right-click > Install's own command
-#      line (132; the runner ends it after 30 s)
+#      not double a SYSTEM.INI line, and AUTOEXEC.BAT has one SET BLASTER
+#      line of W98SB's after each (the helper's /BLASTER, which setupx runs)
+#      beside a sound card's own line put there before; then right-click >
+#      Install's own command line (132; the runner ends it after 30 s)
 #   2  without vmtest's device= line: the VxD from the registry's StaticVxD
 #      and the helper from the Run key load; the kit's TEST\SBHTEST.BAT passes
 #      with BLASTER from AUTOEXEC.BAT; the helper plays with the installer's
@@ -24,9 +26,13 @@
 #   3  disabled: W98SB.VXD stays off, the helper ends quietly and says why
 #      in the status for the page; then enabled again and the entry deleted,
 #      as Device Manager's Remove does
-#   4  removed: W98SB.VXD stays off; then the INF installed again
-#   5  the reinstalled W98SB loads again, the chosen preset is still there
-#   6  removal with Add/Remove Programs' UninstallString, the helper running
+#   4  removed: W98SB.VXD stays off; with Irq=7 in [W98SB], as a user sets
+#      it, the INF installed again: it keeps the 7 and the line says I7
+#   5  the reinstalled W98SB loads again, the chosen preset is still there;
+#      Irq is 10 now and BLASTER still says I7, so the helper says so and
+#      writes the line anew; the INF installed once more keeps the 10
+#   6  BLASTER in a DOS box is the card's; then the
+#      removal with Add/Remove Programs' UninstallString, the helper running
 #   7  everything is gone and Windows starts
 #
 #   make kit && tools/qemu/insttest.sh         # results in tmp/vm/inst/
@@ -53,6 +59,7 @@ mt()    { mtype -i "$IMG@@1M" "::$1" 2>/dev/null | tr -d '\r'; }
 exists(){ mdir -b -i "$IMG@@1M" "::$1" >/dev/null 2>&1; }
 section() { mt /WINDOWS/SYSTEM.INI | awk -v s="[$1]" 'tolower($0)==tolower(s){f=1;next} /^\[/{f=0} f'; }
 REGRUN='HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run'
+REGONCE='HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunOnce'
 REGUNI='HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\W98SB'
 REGVXD='HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\W98SB'
 REGENUM='HKEY_LOCAL_MACHINE\Enum\Root\W98SB'
@@ -61,6 +68,7 @@ REGSET='HKEY_LOCAL_MACHINE\Software\W98SB'
 setexport() { printf '20 C:\\WINDOWS\\REGEDIT.EXE /E C:\\SB\\RES\\SET.REG %s\r\n' "$REGSET"; }
 regexport() {   # RUN.TXT lines: the keys into C:\SB\RES
   printf '20 C:\\WINDOWS\\REGEDIT.EXE /E C:\\SB\\RES\\RUN.REG %s\r\n' "$REGRUN"
+  printf '20 C:\\WINDOWS\\REGEDIT.EXE /E C:\\SB\\RES\\ONCE.REG %s\r\n' "$REGONCE"
   printf '20 C:\\WINDOWS\\REGEDIT.EXE /E C:\\SB\\RES\\UNINST.REG %s\r\n' "$REGUNI"
   printf '20 C:\\WINDOWS\\REGEDIT.EXE /E C:\\SB\\RES\\VXD.REG %s\r\n' "$REGVXD"
   printf '20 C:\\WINDOWS\\REGEDIT.EXE /E C:\\SB\\RES\\ENUM.REG %s\r\n' "$REGENUM"
@@ -79,18 +87,39 @@ boot() {        # N [w98vm options]: one boot with $ST staged; C:\SB\RES etc. in
   for f in "$OUT"/shot*.png "$OUT/debugcon.log"; do [ -f "$f" ] && mv "$f" "$OUT/res$n/"; done
   tr -d '\r' < "$OUT/res$n/RUN.LOG" 2>/dev/null | sed "s/^/  boot $n: /" || true
 }
+# setupx starts a RunOnce program (W98SBH /BLASTER or /NOBLASTER) and returns without waiting for it to
+# end. The next job must not look at AUTOEXEC.BAT, nor Windows shut down, before the program has written it.
+# waitline N TEXT: stages WAIT.BAT, which looks every two seconds, 10 times at most, until AUTOEXEC.BAT has N
+# lines with TEXT. It copies the file to C:\SB\RES\AE.TXT either way, for the checks. WAITJOB is its RUN.TXT line.
+WAITJOB='40 C:\\COMMAND.COM /C C:\\SB\\WAIT.BAT\r\n'
+waitline() {
+  { printf '@ECHO OFF\r\nFOR %%%%I IN (1 2 3 4 5 6 7 8 9 10) DO CALL C:\\SB\\WAIT1.BAT\r\n'
+    printf 'COPY C:\\AUTOEXEC.BAT C:\\SB\\RES\\AE.TXT\r\nECHO done > C:\\SB\\RES\\DONE\r\n'; } > "$ST/WAIT.BAT"
+  { printf '@ECHO OFF\r\nIF EXIST C:\\SB\\RES\\WAITED GOTO END\r\n'
+    printf 'C:\\WINDOWS\\COMMAND\\CHOICE.COM /C:N /N /T:N,02 > NUL\r\n'
+    printf 'FIND /C "%s" C:\\AUTOEXEC.BAT > C:\\SB\\RES\\COUNT\r\n' "$2"
+    printf 'FIND ": %s" C:\\SB\\RES\\COUNT > NUL\r\nIF ERRORLEVEL 1 GOTO END\r\n' "$1"
+    printf 'ECHO done > C:\\SB\\RES\\WAITED\r\n:END\r\n'; } > "$ST/WAIT1.BAT"
+}
 regval() { tr -d '\r\000' < "$OUT/res$1/$2" 2>/dev/null | grep -i -F "$3"; }
 
 # ---- boot 1: install twice
-cp "$KIT/W98SB.VXD" "$KIT/W98SBH.EXE" "$KIT/W98SBUI.DLL" "$KIT/W98SB.INF" "$ST/"
+KITFILES="$KIT/W98SB.VXD $KIT/W98SBH.EXE $KIT/W98SBUI.DLL $KIT/W98SB.INF"
+cp $KITFILES "$ST/"
 git show v0.5.0:install/W98SB.INF > "$ST/W98SB050.INF"
 git show v0.6.0:install/W98SB.INF > "$ST/W98SB060.INF"
 # what an older helper may have left for the Settings page: this INF and the new helper must clear it
 printf '%s\n"Timer"="On after a restart of Windows"\n"Old"="stale"\n' "[$REGSET\\Status]" | regfile STALE.REG
-{ printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB050.INF\r\n'
+# a sound card's own line, as its installer may have written it: W98SB leaves it alone
+FOREIGN='SET BLASTER=A220 I5 D1 T4'
+printf '@ECHO OFF\r\nECHO %s>> C:\\AUTOEXEC.BAT\r\nECHO done > C:\\SB\\RES\\DONE\r\n' "$FOREIGN" > "$ST/FOREIGN.BAT"
+waitline 1 'H5 P330 T6'     # the two old installers' lines have become one
+{ printf '20 C:\\COMMAND.COM /C C:\\SB\\FOREIGN.BAT\r\n'
+  printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB050.INF\r\n'
   printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB060.INF\r\n'
   printf '20 C:\\WINDOWS\\REGEDIT.EXE /S C:\\SB\\STALE.REG\r\n'
   printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n'
+  printf "$WAITJOB"
   printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n'
   printf '30 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 132 C:\\SB\\W98SB.INF\r\n'
   regexport; } > "$ST/RUN.TXT"
@@ -113,11 +142,22 @@ for kv in Port=220 Irq=5 Dma=1 HDma=5 Mpu=330; do
 done
 c=$(section W98SB | grep -c -i '^IrqMode=' || true)
 check "1: SYSTEM.INI [W98SB] has no IrqMode (0.5.0's IrqMode=0 removed, found $c)" test "$c" = 0
-c=$(grep -c -i -x -F 'SET BLASTER=A220 I5 D1 H5 P330 T6' "$OUT/res1/AUTOEXEC.BAT.txt" || true)
+# W98SB's SET BLASTER lines in a file: how many, and the last
+ours() { tr -d '\r' < "$1" 2>/dev/null | grep -i -E '^SET BLASTER=A[0-9A-F]+ I[0-9]+ D[0-9]+ H[0-9]+ P[0-9A-F]+ T6 *$' || true; }
+c=$(ours "$OUT/res1/AE.TXT" | grep -c . || true)
+check "1: AUTOEXEC.BAT has one SET BLASTER line of W98SB's after the first install of this INF, in place of 0.5.0's and 0.6.0's two (found $c)" test "$c" = 1
+check "1: setupx ran W98SBH /BLASTER when the installation ended, without a restart" test "$c" = 1
+c=$(ours "$OUT/res1/AUTOEXEC.BAT.txt" | grep -c . || true)
+check "1: and one after three installs (found $c)" test "$c" = 1
+check "1: it is the line for the defaults" test "$(ours "$OUT/res1/AUTOEXEC.BAT.txt")" = 'SET BLASTER=A220 I5 D1 H5 P330 T6'
 last=$(grep -i '^ *set blaster=' "$OUT/res1/AUTOEXEC.BAT.txt" | tail -1)
-check "1: AUTOEXEC.BAT's last BLASTER line is the INF's ($c such lines after four installs)" \
-  test "$last" = 'SET BLASTER=A220 I5 D1 H5 P330 T6'
+check "1: it is the last SET BLASTER line, the one DOS keeps" test "$last" = 'SET BLASTER=A220 I5 D1 H5 P330 T6'
+check "1: the sound card's own line is still there" grep -q -x -F "$FOREIGN" "$OUT/res1/AUTOEXEC.BAT.txt"
 grep -i 'blaster' "$OUT/res1/AUTOEXEC.BAT.txt" | sed 's/^/        /' || true
+check "1: AUTOEXEC.BAT as it was is kept as C:\\W98SB\\AUTOEXEC.OLD" exists /W98SB/AUTOEXEC.OLD
+check "1: no temporary file is left" sh -c "! mdir -b -i '$IMG@@1M' '::/AUTOEXEC.\$W9' >/dev/null 2>&1"
+check "1: the RunOnce key was exported" regval 1 ONCE.REG 'CurrentVersion\RunOnce]'
+check "1: and has no W98SBBlaster value left: setupx ran it" sh -c "! tr -d '\\000' < '$OUT/res1/ONCE.REG' | grep -q -i W98SBBlaster"
 check "1: the Run key starts the helper" regval 1 RUN.REG '"W98SBH"='
 regval 1 RUN.REG W98SBH | sed 's/^/        /' || true
 check "1: the Run key sets no delay (the preset does)" sh -c "! tr -d '\\000' < '$OUT/res1/RUN.REG' | grep -i W98SBH | grep -q -i '/Q '"
@@ -164,6 +204,11 @@ check "2: SBHTEST.BAT took BLASTER from the environment" grep -q 'BLASTER from t
 mt /W98SB/W98SBH.LOG > "$OUT/res2/W98SBH.LOG.txt"
 head -1 "$OUT/res2/W98SBH.LOG.txt" | sed 's/^/        /'
 check "2: the helper started from the Run key (its /LOG written at /SAVELOG)" grep -q '^W98SBH [0-9]' "$OUT/res2/HLOG1.TXT"
+grep -a 'helper: BLASTER' "$OUT/res2/HLOG1.TXT" | tr -d '\r' | sed 's/^/        /' || true
+check "2: the helper finds BLASTER right (its environment is AUTOEXEC.BAT's)" \
+  sh -c "tr -d '\\r' < '$OUT/res2/HLOG1.TXT' | grep -a -q -x 'helper: BLASTER for DOS programs (the environment): \"A220 I5 D1 H5 P330 T6\"'"
+mt /AUTOEXEC.BAT > "$OUT/res2/AUTOEXEC.BAT.txt"
+check "2: and leaves AUTOEXEC.BAT as it is" cmp "$OUT/res1/AUTOEXEC.BAT.txt" "$OUT/res2/AUTOEXEC.BAT.txt"
 grep -a 'helper: delays' "$OUT/res2/HLOG1.TXT" | tr -d '\r' | sed 's/^/        /' || true
 check "2: it plays with the preset Balanced" \
   grep -a -q 'delays: preset Balanced; waveOut: /Q 60 ms, /P 30 ms; DirectSound: /DL 5 ms, /FL 20 ms' "$OUT/res2/HLOG1.TXT"
@@ -211,21 +256,47 @@ mt /W98SB/W98SBH.LOG > "$OUT/res3/W98SBH.LOG.txt"
 check "3: the helper ends quietly (its log: no W98SB.VXD)" grep -q 'no W98SB.VXD' "$OUT/res3/W98SBH.LOG.txt"
 check "3: the status for the page says the driver is not loaded" regval 3 SET.REG '"Driver"="Not loaded'
 
-# ---- boot 4: removed in Device Manager (the entry deleted); then the INF again
+# ---- boot 4: removed in Device Manager (the entry deleted); then the INF again, over Irq=7
 rm -f "$ST"/*
-cp "$KIT/W98SB.VXD" "$KIT/W98SBH.EXE" "$KIT/W98SBUI.DLL" "$KIT/W98SB.INF" "$ST/"
-printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n' > "$ST/RUN.TXT"
-boot 4 --keep
+cp $KITFILES "$ST/"
+waitline 1 'I7 D1 H5 P330 T6'
+{ printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n'
+  printf "$WAITJOB"; } > "$ST/RUN.TXT"
+boot 4 --keep --ini W98SB:Irq=7
+for kv in Port=220 Irq=7 Dma=1 HDma=5 Mpu=330; do
+  c=$(section W98SB | grep -c -i -x -F "$kv" || true)
+  check "4: installed over Irq=7: SYSTEM.INI [W98SB] $kv once (found $c)" test "$c" = 1
+done
+c=$(section W98SB | grep -c '=' || true)
+check "4: and no other key in [W98SB] (found $c lines)" test "$c" = 5
+section W98SB | sed 's/^/        /'
+mt /AUTOEXEC.BAT > "$OUT/res4/AUTOEXEC.BAT.txt"
+check "4: W98SBH /BLASTER wrote the line for Irq=7, once" test "$(ours "$OUT/res4/AUTOEXEC.BAT.txt")" = 'SET BLASTER=A220 I7 D1 H5 P330 T6'
 tr -d '\r' < "$OUT/res4/debugcon.log" | grep 'init:' | sed 's/^/        /' || true
 check "4: removed: W98SB.VXD stays off" grep -q 'removed in Device Manager' "$OUT/res4/debugcon.log"
 check "4: removed: no port trapped" sh -c "! grep -q 'ports trapped' '$OUT/res4/debugcon.log'"
 
-# ---- boot 5: installed again, W98SB is back
+# ---- boot 5: installed again, W98SB is back. Irq is set to 10 by hand, so BLASTER still says I7
+# (the helper started from the Run key gets five seconds before the export and the next install)
 rm -f "$ST"/*
-setexport > "$ST/RUN.TXT"
-boot 5 --keep --ini W98SB:Clock=1
+cp $KITFILES "$ST/"
+{ printf '20 C:\\COMMAND.COM /C C:\\WINDOWS\\COMMAND\\CHOICE.COM /C:N /N /T:N,05\r\n'
+  setexport
+  printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n'; } > "$ST/RUN.TXT"
+boot 5 --keep --ini W98SB:Clock=1 --ini W98SB:Irq=10
 c=$(section W98SB | grep -c -i '^Clock=' || true)
 check "5: SYSTEM.INI [W98SB] has a Clock line for the removal to find (found $c)" test "$c" = 1
+check "5: W98SB.VXD emulates IRQ 10" grep -q 'W98SB.VXD [0-9.]*: A220 I10 D1 H5 P330' "$OUT/res5/debugcon.log"
+regval 5 SET.REG '"Driver"=' | sed 's/^/        /' || true
+check "5: the status for the page says that BLASTER is not the card's" \
+  regval 5 SET.REG '"Driver"="Running, but BLASTER is not A220 I10 D1 H5 P330: restart Windows"'
+mt /AUTOEXEC.BAT > "$OUT/res5/AUTOEXEC.BAT.txt"
+grep -i 'blaster' "$OUT/res5/AUTOEXEC.BAT.txt" | sed 's/^/        /' || true
+check "5: the helper wrote the line anew when it started: one line after five installs, for Irq=10" \
+  test "$(ours "$OUT/res5/AUTOEXEC.BAT.txt")" = 'SET BLASTER=A220 I10 D1 H5 P330 T6'
+check "5: the sound card's own line is still there" grep -q -x -F "$FOREIGN" "$OUT/res5/AUTOEXEC.BAT.txt"
+c=$(section W98SB | grep -c -i -x -F 'Irq=10' || true)
+check "5: installed once more: SYSTEM.INI [W98SB] still Irq=10, once (found $c)" test "$c" = 1
 check "5: the INF kept the chosen preset (3)" regval 5 SET.REG '"Preset"="3"'
 check "5: the INF kept the choice of the compatible path" regval 5 SET.REG '"Compatible"="1"'
 check "5: the INF kept the timer fix switched off" regval 5 SET.REG '"TimerFix"="0"'
@@ -240,8 +311,16 @@ check "5: reinstalled: W98SB.VXD loads and traps its ports" grep -q 'init: 22 of
 rm -f "$ST"/*
 UNSTR=$(regval 1 UNINST.REG '"UninstallString"=' | sed 's/^"UninstallString"="//; s/"$//; s/\\\\/\\/g')
 [ -n "$UNSTR" ] || UNSTR='RunDll setupx.dll,InstallHinfSection W98SB.Remove 4 W98SB.INF'
-{ printf '30 %s\r\n' "$UNSTR"; regexport; } > "$ST/RUN.TXT"
+printf '@ECHO OFF\r\nSET > C:\\SB\\RES\\ENV.TXT\r\nECHO done > C:\\SB\\RES\\DONE\r\n' > "$ST/ENV.BAT"
+waitline 0 'H5 P330 T6'
+{ printf '20 C:\\COMMAND.COM /C C:\\SB\\ENV.BAT\r\n'
+  printf '20 C:\\WINDOWS\\REGEDIT.EXE /E C:\\SB\\RES\\SET0.REG %s\r\n' "$REGSET"
+  printf '30 %s\r\n' "$UNSTR"; printf "$WAITJOB"; regexport; } > "$ST/RUN.TXT"
 boot 6 --keep --shot-every 4
+tr -d '\r' < "$OUT/res6/ENV.TXT" 2>/dev/null | grep -i blaster | sed 's/^/        /' || true
+check "6: after the restart a DOS box has the card's BLASTER" \
+  sh -c "tr -d '\\r' < '$OUT/res6/ENV.TXT' | grep -q -x 'BLASTER=A220 I10 D1 H5 P330 T6'"
+check "6: and the status for the page says Running" regval 6 SET0.REG '"Driver"="Running"'
 mt /WINDOWS/WININIT.INI > "$OUT/res6/WININIT.INI.txt" || true
 [ -s "$OUT/res6/WININIT.INI.txt" ] && sed 's/^/        WININIT.INI: /' "$OUT/res6/WININIT.INI.txt"
 
@@ -250,7 +329,7 @@ regexport > "$ST/RUN.TXT"
 boot 7 --keep
 check "7: Windows started (the runner ran)" grep -q 'shutting Windows down' "$OUT/res7/RUN.LOG"
 check "7: W98SB.VXD not loaded" sh -c "! grep -q 'W98SB.VXD [0-9]' '$OUT/res7/debugcon.log'"
-for f in /W98SB/W98SB.VXD /W98SB/W98SBH.EXE /W98SB/W98SBUI.DLL /W98SB/W98SBH.LOG /WINDOWS/INF/W98SB.INF; do
+for f in /W98SB/W98SB.VXD /W98SB/W98SBH.EXE /W98SB/W98SBUI.DLL /W98SB/AUTOEXEC.OLD /W98SB/W98SBH.LOG /WINDOWS/INF/W98SB.INF; do
   check "7: $f deleted" sh -c "! mdir -b -i '$IMG@@1M' '::$f' >/dev/null 2>&1"
 done
 mt /WINDOWS/SYSTEM.INI > "$OUT/res7/SYSTEM.INI.txt"
@@ -260,9 +339,13 @@ w=$(section W98SB | grep -c '=' || true)
 check "7: SYSTEM.INI [W98SB] has no keys left (found $w)" test "$w" = 0
 c=$(section W98SB | grep -c -i '^Clock=' || true)
 check "7: SYSTEM.INI [W98SB] has no Clock line (found $c)" test "$c" = 0
-check "7: AUTOEXEC.BAT sets no BLASTER (removal turns the lines into REM lines)" \
-  sh -c "! grep -q -i '^ *set blaster' '$OUT/res7/AUTOEXEC.BAT.txt'"
+c=$(ours "$OUT/res7/AUTOEXEC.BAT.txt" | grep -c . || true)
+check "7: AUTOEXEC.BAT has no SET BLASTER line of W98SB's (found $c)" test "$c" = 0
+check "7: the sound card's own line is the one SET BLASTER line left" \
+  test "$(grep -i 'blaster' "$OUT/res7/AUTOEXEC.BAT.txt")" = "$FOREIGN"
 grep -i 'blaster' "$OUT/res7/AUTOEXEC.BAT.txt" | sed 's/^/        /' || true
+check "7: the RunOnce key has no W98SBBlaster value" sh -c "! tr -d '\\000' < '$OUT/res7/ONCE.REG' 2>/dev/null | grep -q -i W98SBBlaster"
+check "7: no temporary file is left" sh -c "! mdir -b -i '$IMG@@1M' '::/AUTOEXEC.\$W9' >/dev/null 2>&1"
 check "7: the Run key has no helper" sh -c "! tr -d '\\000' < '$OUT/res7/RUN.REG' | grep -q -i W98SBH"
 check "7: Device Manager's entry is gone" sh -c "! tr -d '\\000' < '$OUT/res7/ENUM.REG' 2>/dev/null | grep -q -i MEDIA"
 check "7: the entry's driver key is gone" sh -c "! tr -d '\\000' < '$OUT/res7/CLASS.REG' 2>/dev/null | grep -q -i DevLoader"

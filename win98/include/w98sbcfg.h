@@ -52,6 +52,10 @@
 #define W98SB_EXPORT_NAME   "W98SB-log.txt"     /* on the desktop, written anew each time */
 #define W98SB_EXPORT_MAX    600         /* bytes of the export's message, with its 0 */
 #define W98SB_ST_MAX        200         /* bytes of one status string, with its 0 */
+/* W98SB's line in C:\AUTOEXEC.BAT, which the helper keeps equal to the card's
+ * settings (W98SBH /BLASTER, win98/helper/blaster.h, docs/design.md section 6):
+ * port, IRQ, DMA, 16-bit DMA, MPU port. */
+#define W98SB_BLASTER_FMT   "SET BLASTER=A%lX I%lu D%lu H%lu P%lX T6"
 /* The helper's command line, as the installer wrote it: the page starts it
  * with /RESTART added. */
 #define W98SB_REG_RUN       "Software\\Microsoft\\Windows\\CurrentVersion\\Run"

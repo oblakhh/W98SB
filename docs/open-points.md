@@ -198,14 +198,31 @@ yet:
 
 ## Installer
 
-- **An installation over an earlier one** sets the `[W98SB]` keys back to
-  their defaults and adds another `SET BLASTER` line to `C:\AUTOEXEC.BAT`.
-  setupx cannot do better with INI entries and `AUTOEXEC.BAT`
-  ([build.md](build.md) "The installer and the kit"). The plan: the
-  INF writes no `[W98SB]` keys at all (the driver has the same defaults
-  built in), and W98SB puts `BLASTER` into the environment the DOS
-  boxes inherit, built from its own settings, so the INF no longer
-  touches `C:\AUTOEXEC.BAT` and `BLASTER` always matches `[W98SB]`.
+- **`BLASTER` follows a change of `[W98SB]` one restart late.** The
+  helper writes its `SET BLASTER` line in `C:\AUTOEXEC.BAT` anew when
+  Windows has started with the new settings, and the line counts at
+  the start after that ([design.md](design.md) section 6). Until then
+  the Settings page says that `BLASTER` is not the card's. W98SB could
+  put `BLASTER` into the environment the DOS boxes inherit by itself,
+  built from the VxD's settings. How a VxD or a Windows program changes
+  that environment on Windows 98 is to be found out first.
+- **The installer's `BLASTER` handling on a real PC.** The INF's
+  `RunOnce` value and the helper's edit of `AUTOEXEC.BAT` are tested in
+  the VM (`tools/qemu/insttest.sh`) and on the host (`test_blaster`).
+  Not tried: an update on a real PC from 0.7.0 with its hand-edited
+  `SET BLASTER` line, a real sound card's installer and its line, an
+  `AUTOEXEC.BAT` that sets `BLASTER` in a batch file it calls or ends
+  in a jump or a program that does not return, so that W98SB's line
+  never runs, a boot drive other than `C:`, and a read-only or hidden
+  `AUTOEXEC.BAT` (the helper keeps the attributes, by the code).
+- **A user who wants no `SET BLASTER` line of W98SB's** has no switch
+  for it: the helper puts the line back at its next start. Nobody has
+  asked for one.
+- **The helper's start line after an installation over an earlier
+  one.** The INF writes the Run value anew, so options added there are
+  gone. `AddReg`'s flag 2 would keep it, but then an update could not
+  take an old option out either (0.6.0's `/Q 60`). Options that matter
+  could move to the registry key, as the volume boost did.
 - **More than one hardware profile.** The VxD checks the profile named by
   `IDConfigDB`'s `CurrentConfig`, and the removal deletes Device
   Manager's setting in profile `0001` only. Not tested with several

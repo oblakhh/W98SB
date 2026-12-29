@@ -18,7 +18,9 @@ queue (`dsmix.h`, section 12). It also writes the log (`/LOG`,
 `/SAVELOG`, `/EXPORT`) and the profiling report (`/ZERO`, `/DUMP`). Its
 four delays come as one preset from the registry, and it writes its
 status there for the page in Device Manager (`win98/devmgr/`, section
-13). For the timer fix it passes the page's switch to the VxD and sets
+13). When it starts it checks that `BLASTER` names the card and keeps
+its `SET BLASTER` line in `C:\AUTOEXEC.BAT` equal to the card's settings
+(`blaster.h`, `/BLASTER`, section 6). For the timer fix it passes the page's switch to the VxD and sets
 Windows' time of day right (section 15). The protocol is in
 [docs/design.md](../../docs/design.md) sections 4 and 7, the options in
 [docs/settings.md](../../docs/settings.md).
@@ -28,6 +30,7 @@ Windows' time of day right (section 15). The protocol is in
 | `w98sbh.c` | the helper |
 | `latency.h` | the delay control: the decision once per 250 ms, the same for digital sound and FM, checked on the host by `win98/tests/test_latency.c` |
 | `dsmix.h` | the mix in a DirectSound buffer: what to render and where each round, silence behind the play cursor, the FM cursor against the VxD's clock, checked on the host by `win98/tests/test_dsmix.c` |
+| `blaster.h` | W98SB's `SET BLASTER` line in the text of `AUTOEXEC.BAT`: one line for the card, other lines untouched, checked on the host by `win98/tests/test_blaster.c` |
 | `oplload.h` | what a starting helper loads into its synthesizer: the FM chip's registers as the VxD kept them, in a safe order and without the key-on bits, checked on the host by `win98/tests/test_oplload.c` |
 | `nuked/` | Nuked-OPL3-fast, a faster version of Nuked OPL3 1.8 (`opl3.c`, `opl3.h`, `wf_rom.h`), unmodified, LGPL 2.1 or later, with its origin and hashes in `nuked/README.md` |
 

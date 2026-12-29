@@ -46,6 +46,8 @@ And the ones for testing and measuring:
 | `/NODEV` | Open no sound device (with `/WAV`, for tests). |
 | `/DSSW` | Use DirectSound even when the sound card has no hardware buffers. For tests only: it sounds bad. |
 | `/CP ms` | DirectSound: how often the helper tells the driver where the sound card is playing (default 5, 1 to 1000). |
+| `/BLASTER` | Write W98SB's `SET BLASTER` line in `C:\AUTOEXEC.BAT` for the card's settings in `[W98SB]`, then end. One line, in the place of earlier ones, and only when something would change. The installer runs this, and every starting helper does the same by itself. Use it from Windows (Start > Run), not from a batch file that `AUTOEXEC.BAT` calls. |
+| `/NOBLASTER` | Take W98SB's `SET BLASTER` line out of `C:\AUTOEXEC.BAT`, then end. The removal runs this. The next start of the helper puts the line back. |
 | `/ZERO` | Start or reset the driver's profiling counters. They cost nothing until then. |
 | `/DUMP file` | Write the profiling counters to a file: how much time the driver takes for the game's port accesses and for its own timer, and how quickly an interrupt reaches the game. Typical use: `/ZERO`, play for 30 s, `/DUMP C:\W98SB\PROF.TXT`. |
 

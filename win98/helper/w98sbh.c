@@ -10,6 +10,8 @@
  *   W98SBH /STOP                 end the running instance
  *   W98SBH /SAVELOG              the running instance writes its log (/LOG) now and plays on
  *   W98SBH /EXPORT               the status and the log (saved now when an instance runs) to the desktop
+ *   W98SBH /BLASTER              C:\AUTOEXEC.BAT gets the SET BLASTER line for [W98SB] in SYSTEM.INI (the installer)
+ *   W98SBH /NOBLASTER            and loses it (the removal)
  *   W98SBH /ZERO                 reset the VxD's profiling counters
  *   W98SBH /DUMP file            write the profiling counters to a file
  *
@@ -69,6 +71,7 @@
 #include "latency.h"
 #include "dsmix.h"
 #include "oplload.h"
+#include "blaster.h"
 #include "timerfix.h"
 
 typedef long long s64;
@@ -97,6 +100,7 @@ typedef long long s64;
 
 void *memset(void *d, int c, size_t n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
 void *memcpy(void *d, const void *s, size_t n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; return d; }
+size_t strlen(const char *s) { const char *p = s; while (*p) p++; return (size_t)(p - s); }   /* the compiler makes loops into calls of it */
 
 static struct w98sb_shm *shm;
 static u32 shm_bytes;                   /* what the VxD said the shared memory holds: older ones have no diag */
@@ -746,6 +750,127 @@ static const char *timer_text(void)
     }
 }
 
+/* BLASTER (docs/design.md section 6). DOS programs find the card by it, so
+ * it has to name what the VxD emulates. C:\AUTOEXEC.BAT sets it, in one line
+ * that is W98SB's (blaster.h). That line is made equal to the card's settings
+ * when the installer runs W98SBH /BLASTER (from [W98SB] in SYSTEM.INI, which
+ * the VxD reads at Windows' next start) and whenever a helper starts (from
+ * what the VxD emulates), and the file is written only when it would differ.
+ * AUTOEXEC.BAT ran before Windows started, so a new line counts from the
+ * next start on. For the time between, the helper compares the BLASTER of its
+ * own environment, which is AUTOEXEC.BAT's and the DOS boxes', with the card
+ * and says so when they differ. W98SBH /NOBLASTER takes the line out (the
+ * removal). This is a Windows program: it never runs from a batch file that
+ * AUTOEXEC.BAT calls, so DOS is not reading the file while it is replaced. */
+static char blaster_env[80];        /* BLASTER as this process got it */
+static int blaster_bad;             /* it does not name the card's port, IRQ, DMA channels and MPU port */
+static int blaster_wrote;           /* 1: AUTOEXEC.BAT written anew, -1: it could not be */
+
+static u32 blaster_num(const char *s, char key, u32 base)
+{
+    u32 v;
+    for (; *s; s++) {
+        if ((*s == key || *s == key + 32) && (s == blaster_env || s[-1] == ' ')) {
+            for (v = 0, s++; ; s++) {
+                u32 d = *s >= '0' && *s <= '9' ? (u32)(*s - '0') : (*s | 32) >= 'a' && (*s | 32) <= 'f' ? (u32)((*s | 32) - 'a' + 10) : 99;
+                if (d >= base) return v;
+                v = v * base + d;
+            }
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
+/* AUTOEXEC.BAT with W98SB's line for these settings, or without it (line 0).
+ * The new text goes to a file beside it, which then takes its name, and the
+ * file as it was before W98SB first changed it stays as AUTOEXEC.OLD in the
+ * helper's folder (not made at the removal, which deletes it).
+ * Returns 1: written, 0: it is right already, -1: it could not be done. */
+#define BL_MAX 65536
+static void reg_str(HKEY root, const char *key, const char *name, char *out, DWORD size);
+static int blaster_file(const char *line)
+{
+    static char in[BL_MAX], out[BL_MAX + 64], path[MAX_PATH], tmp[MAX_PATH], old[MAX_PATH + 16];
+    HANDLE f;
+    DWORD n = 0, w = 0, attr;
+    long m;
+    int len;
+    reg_str(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Setup", "BootDir", path, 8);
+    if (path[1] != ':') lstrcpyA(path, "C:\\");
+    path[2] = '\\'; path[3] = 0;
+    lstrcpyA(tmp, path);
+    lstrcatA(path, "AUTOEXEC.BAT");
+    lstrcatA(tmp, "AUTOEXEC.$W9");
+    attr = GetFileAttributesA(path);
+    if (attr != 0xFFFFFFFFu) {
+        f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) return -1;
+        if (GetFileSize(f, NULL) > BL_MAX || !ReadFile(f, in, BL_MAX, &n, NULL)) { CloseHandle(f); return -1; }
+        CloseHandle(f);
+    }
+    m = blaster_edit(in, (long)n, line, out, sizeof out);
+    if (m < 0) return -1;
+    if ((DWORD)m == n && !memcmp_n(in, out, (int)n)) return 0;
+    if (line && attr != 0xFFFFFFFFu) {
+        len = (int)GetModuleFileNameA(NULL, old, MAX_PATH);
+        while (len > 0 && old[len - 1] != '\\') len--;
+        lstrcpyA(old + len, "AUTOEXEC.OLD");
+        CopyFileA(path, old, TRUE);                 /* TRUE: an earlier one stays */
+    }
+    f = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    if (!WriteFile(f, out, (DWORD)m, &w, NULL) || w != (DWORD)m) { CloseHandle(f); DeleteFileA(tmp); return -1; }
+    FlushFileBuffers(f);
+    CloseHandle(f);
+    if (attr != 0xFFFFFFFFu) {
+        SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+        if (!DeleteFileA(path)) { DeleteFileA(tmp); return -1; }
+    }
+    if (!MoveFileA(tmp, path)) return -1;           /* the new text is still there, as AUTOEXEC.$W9 */
+    if (attr != 0xFFFFFFFFu) SetFileAttributesA(path, attr);
+    return 1;
+}
+
+static int blaster_sync(u32 port, u32 irq, u32 dma, u32 hdma, u32 mpu)
+{
+    char line[64];
+    wsprintfA(line, W98SB_BLASTER_FMT, port, irq, dma, hdma, mpu);
+    return blaster_file(line);
+}
+
+/* W98SBH /BLASTER: the line for [W98SB] in SYSTEM.INI as the VxD will read it at Windows' next start
+   (the same defaults; settings it would not load with are not written) */
+static u32 ini_hex(const char *key, const char *def)
+{
+    char v[16];
+    u32 x = 0, i;
+    GetPrivateProfileStringA("W98SB", key, def, v, sizeof v, "SYSTEM.INI");
+    for (i = 0; v[i]; i++) {
+        u32 d = v[i] >= '0' && v[i] <= '9' ? (u32)(v[i] - '0') : (v[i] | 32) >= 'a' && (v[i] | 32) <= 'f' ? (u32)((v[i] | 32) - 'a' + 10) : 99;
+        if (d > 15) break;
+        x = x * 16 + d;
+    }
+    return x;
+}
+
+static int blaster_from_ini(void)
+{
+    u32 irq = GetPrivateProfileIntA("W98SB", "Irq", 5, "SYSTEM.INI"), dma = GetPrivateProfileIntA("W98SB", "Dma", 1, "SYSTEM.INI");
+    u32 hdma = GetPrivateProfileIntA("W98SB", "HDma", 5, "SYSTEM.INI");
+    if (dma > 3 || hdma > 7 || irq > 15) return -1;
+    return blaster_sync(ini_hex("Port", "220"), irq, dma, hdma, ini_hex("Mpu", "330"));
+}
+
+static void blaster_check(void)
+{
+    blaster_env[0] = 0;
+    GetEnvironmentVariableA("BLASTER", blaster_env, sizeof blaster_env);
+    blaster_bad = blaster_num(blaster_env, 'A', 16) != shm->cfg_port || blaster_num(blaster_env, 'I', 10) != shm->cfg_irq ||
+                  blaster_num(blaster_env, 'D', 10) != shm->cfg_dma || blaster_num(blaster_env, 'H', 10) != shm->cfg_hdma ||
+                  blaster_num(blaster_env, 'P', 16) != shm->cfg_mpu;
+    blaster_wrote = blaster_sync(shm->cfg_port, shm->cfg_irq, shm->cfg_dma, shm->cfg_hdma, shm->cfg_mpu);
+}
+
 static void save_log(const char *dev)
 {
     HANDLE f;
@@ -760,6 +885,10 @@ static void save_log(const char *dev)
              "dma stalls %lu ticks %lu longest tick gap %lu ms\r\n", shm->cfg_port, shm->cfg_irq, shm->cfg_dma,
              shm->cfg_hdma, shm->cfg_mpu, shm->irq_mode, shm->stat_irqs, shm->stat_blocks, shm->stat_pcm_bytes,
              shm->stat_opl, shm->stat_midi, shm->stat_io, shm->stat_dma_stall, shm->stat_ticks, shm->stat_late_ms);
+        fput(f, "helper: BLASTER for DOS programs (the environment): \"%s\"%s%s\r\n", blaster_env,
+             blaster_bad ? ", which is not the card's" : "",
+             blaster_wrote > 0 ? "; AUTOEXEC.BAT written anew with the card's SET BLASTER line, for Windows' next start" :
+             blaster_wrote < 0 ? "; AUTOEXEC.BAT could not be written" : "");
         if (shm_bytes >= sizeof *shm && shm->diag.magic == W98SB_DIAG_MAGIC) {
             const struct w98sb_diag *d = &shm->diag;
             fput(f, "vxd: interrupts (ms <=1, <=3, <=6, <=12, <=24, <=48, more): block end to acknowledgement %lu %lu %lu %lu %lu %lu %lu; "
@@ -1535,7 +1664,7 @@ static const char *compat_text(const char *why)
 static void status_write(const char *driver)
 {
     char b[512], path[4];
-    const char *mix_why = ds_allow ? dsm_why : ds_why;
+    const char *mix_why = ds_allow ? dsm_why : ds_why, *driver_text = "Running";
     u32 q = (u32)g_target * 10, p = pcm_target * 1000u / RATE, dl = ds_lead_ms;
     HKEY k;
     /* the lead in use, when the driver has raised it by itself */
@@ -1549,7 +1678,12 @@ static void status_write(const char *driver)
         while (RegEnumValueA(k, 0, name, &n, NULL, NULL, NULL, NULL) == ERROR_SUCCESS && RegDeleteValueA(k, name) == ERROR_SUCCESS)
             n = sizeof name;
     }
-    st_set(k, 0, W98SB_ST_DRIVER, driver ? driver : "Running");
+    if (!driver && blaster_bad) {
+        wsprintfA(b, "Running, but BLASTER is not A%lX I%lu D%lu H%lu P%lX: restart Windows", shm->cfg_port, shm->cfg_irq,
+                  shm->cfg_dma, shm->cfg_hdma, shm->cfg_mpu);
+        driver_text = b;
+    }
+    st_set(k, 0, W98SB_ST_DRIVER, driver ? driver : driver_text);
     if (!driver) {
         path[0] = (ds_on && shm->direct.state == W98SB_DS_ON) || dig_last == 1 ? 'D' : dig_last == 2 || !ds_allow ? 'C' : '?';
         path[1] = dsm_on || mix_last == 1 ? 'D' : mix_last == 2 || !ds_allow || !dsm_ok ? 'C' : '?';
@@ -1687,7 +1821,9 @@ void __stdcall start(void)
     arg_next(&p);
     cfg_load(&target);
     while ((a = arg_next(&p)) != NULL) {
-        if (!lstrcmpiA(a, "/ZERO")) {
+        if (!lstrcmpiA(a, "/BLASTER")) ExitProcess(blaster_from_ini() < 0 ? 1 : 0);
+        else if (!lstrcmpiA(a, "/NOBLASTER")) ExitProcess(blaster_file(NULL) < 0 ? 1 : 0);
+        else if (!lstrcmpiA(a, "/ZERO")) {
             struct w98sb_shm *m = open_shm();
             if (!m) ExitProcess(3);
             m->prof.zero_req++;
@@ -1804,6 +1940,7 @@ void __stdcall start(void)
     rd = shm->wr;
     timer_switch();
     winfm_switch();
+    blaster_check();
     status_window();
     status_write(NULL);
 
