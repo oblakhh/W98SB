@@ -100,8 +100,7 @@ keep the short one (`/DL`). The driver can only pick up the sound for
 the time that has passed since it last ran. When a game keeps it
 waiting, that sound arrives late and in a lump, and each lump would
 leave a tiny gap. So the driver writes further ahead for such a game,
-up to `/DLMAX`, and comes back down slowly when
-things are calm. If even `/DLMAX` is not enough, that game's digital
+up to `/DLMAX`, and comes back down slowly when things are calm. If even `/DLMAX` is not enough, that game's digital
 sound takes the compatible path for a while.
 
 Tested with an Audigy 2 ZS and Creative's driver. How it works inside

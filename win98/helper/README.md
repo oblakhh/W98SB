@@ -20,10 +20,11 @@ four delays come as one preset from the registry, and it writes its
 status there for the page in Device Manager (`win98/devmgr/`, section
 13). When it starts it checks that `BLASTER` names the card and keeps
 its `SET BLASTER` line in `C:\AUTOEXEC.BAT` equal to the card's settings
-(`blaster.h`, `/BLASTER`, section 6). For the timer fix it passes the page's switch to the VxD and sets
-Windows' time of day right (section 15). The protocol is in
-[docs/design.md](../../docs/design.md) sections 4 and 7, the options in
-[docs/settings.md](../../docs/settings.md).
+(`blaster.h`, `/BLASTER`, section 6). It passes the page's switches for
+the timer fix and the OPL3 chip for Windows games to the VxD and, for
+the timer fix, sets Windows' time of day right (sections 15 and 16).
+The protocol is in [docs/design.md](../../docs/design.md) sections 4 and
+7, the options in [docs/settings.md](../../docs/settings.md).
 
 | File | What |
 | --- | --- |

@@ -38,16 +38,19 @@ tell you what it brings and what it was tested on.
 - **Joysticks** on the PC's game port keep working. W98SB leaves the
   game port (201h) alone, so a DOS box reaches it through Windows' own
   joystick support and the game port's Windows driver.
+- **FM sound for Windows games** that write to the sound card's FM chip
+  themselves, on PCs without such a chip. Off by default.
 - **Not emulated:** recording (programs that record get silence) and
   ADPCM.
 
-**Tested with** Duke Nukem 3D, Comanche 3, Doom, Doom II (FastDoom),
-Hexen, F-22 Lightning II, Wolfenstein 3D, Terminal Velocity, Commander
+**Tested with** Duke Nukem 3D, Blood, Comanche 3, Doom, Doom II
+(FastDoom), Hexen, F-22 Lightning II, Wolfenstein 3D, Terminal Velocity, Commander
 Keen 4, Warcraft II (demo), Epic Pinball, One Must Fall 2097, Jazz
-Jackrabbit, Tyrian, Adlib Tracker II and the demos of Sam & Max Hit the
-Road, King's Quest VI and Day of the Tentacle, on a real Windows 98 SE
-PC with a PCI sound card. A few of them need a setting or a patch
-first: the project's `docs/compat.md` has a line for each game.
+Jackrabbit, Tyrian, Adlib Tracker II, the demos of Sam &
+Max Hit the Road, King's Quest VI and Day of the Tentacle, and the
+Windows game Warpath, on a real Windows 98 SE PC with a PCI sound card.
+A few of them need a setting or a patch first: the project's
+`docs/compat.md` has a line for each game.
 
 **What you need:**
 
@@ -137,34 +140,31 @@ this variable to find the card (FastDoom does). If it is missing, they
 play no sound effects. To see it, type `SET` in a DOS box.
 
 It comes from the line `SET BLASTER=A220 I5 D1 H5 P330 T6` in
-`C:\AUTOEXEC.BAT`, as with a real card in the old days. The helper
-puts it there when you install W98SB, and you don't need to edit it:
-whenever Windows starts, the helper compares the line with the card's
-settings in `[W98SB]` and writes it anew if they differ. There is only
-ever one such line. `AUTOEXEC.BAT` has run by then, so the new
-`BLASTER` counts from the next start on. Until then the Settings page
-says in its Driver line that `BLASTER` is not the card's, for example
-"Running, but BLASTER is not A220 I7 D1 H5 P330: restart Windows". If
-you are in a hurry, change the line yourself together with `[W98SB]`,
-and one restart does it.
+`C:\AUTOEXEC.BAT`, as with a real card in the old days. You don't need
+to edit it: whenever Windows starts, the helper compares the line with
+the card's settings in `[W98SB]` and writes it anew if they differ.
+`AUTOEXEC.BAT` has run by then, so the new `BLASTER` counts from the
+next start on. Until then the Settings page says so in its Driver line,
+for example "Running, but BLASTER is not A220 I7 D1 H5 P330: restart
+Windows". If you are in a hurry, change the line yourself together with
+`[W98SB]`, and one restart does it.
 
 The helper touches only lines of exactly that form. A `SET BLASTER`
 line that looks different, as a real sound card's installer writes it,
-stays as it is, and W98SB's line goes after it, because DOS keeps the
-last one. The first time the helper changes `AUTOEXEC.BAT` it keeps
-the file as it was in `C:\W98SB\AUTOEXEC.OLD`.
+stays, and W98SB's line goes after it, because DOS keeps the last one.
+Before its first change the helper saves your `AUTOEXEC.BAT` as
+`C:\W98SB\AUTOEXEC.OLD`.
 
-If the Driver line stays after a restart, something else sets
-`BLASTER` after `AUTOEXEC.BAT` has run, for example a batch file you
-start games with.
+If the message stays after a restart, something else sets `BLASTER`
+later, for example a batch file you start games with.
 
 ### The helper
 
 `W98SBH.EXE` starts with Windows and has no window. Ctrl+Alt+Del lists
 it as `W98sbh`. What you would want to change about it is on the
-Settings page (see "Device Manager" below). It also has options for its start line, for
-example for a delay between the page's three choices. They are in
-`SETTINGS.TXT` too.
+Settings page (see "Device Manager" below). It also has options for its
+start line, for example for a delay between the page's three choices.
+They are in `SETTINGS.TXT`.
 
 ### Device Manager
 
@@ -185,6 +185,8 @@ Add/Remove Programs is what removes W98SB for good.
 The entry's Properties have a page called **Settings** (Control Panel >
 System > Device Manager > Sound, video and game controllers > Sound
 Blaster 16 Emulation (W98SB) > Properties > Settings).
+
+![The Settings page of W98SB in Device Manager](docs/img/settings.png)
 
 The upper half is the status. It tells you whether the driver and the
 helper run and which way digital sound and FM music go, each in a
@@ -253,8 +255,8 @@ game behaves differently with it than without. When ticking the box
 needs a restart of Windows, or the fix cannot work on your Windows
 (it is made for Windows 98 SE), the page says so beside the box.
 
-**Emulate OPL3 chip for Windows games** is off after the installation. A few
-16-bit Windows games, Warpath for one, write to the FM chip of a sound
+**Emulate OPL3 chip for Windows games** is off after the installation. A
+few 16-bit Windows games, Warpath for one, write to the FM chip of a sound
 card themselves instead of playing MIDI. On a PC without such a chip
 they stay silent. With the box ticked W98SB plays their FM sound, as
 it does for DOS games. Leave it off when your sound card has a real FM
@@ -270,8 +272,8 @@ already plays at full level then sounds overdriven, because a boost
 has to bend the loudest peaks (see "Too quiet or too loud").
 
 OK works at once. A running game goes silent for a moment, and its FM
-music goes on with the next notes. Options in the helper's
-start line win over the choices here (`SETTINGS.TXT`).
+music goes on with the next notes. Options in the helper's start line
+win over the choices here (`SETTINGS.TXT`).
 
 **Export log** writes a text file `W98SB-log.txt` to your desktop and
 tells you where it is. It holds the page's status, your settings and
@@ -402,9 +404,8 @@ Windows 98 has no use for more memory anyway.
 ## Known limits
 
 - There is one emulated card for all DOS boxes. It belongs to the DOS
-  box that last used it. Port accesses of Windows programs go to the
-  real hardware. The one exception is "Emulate OPL3 chip for Windows games" on
-  the Settings page.
+  box that last used it. Windows programs don't see it, except for its
+  FM chip when "Emulate OPL3 chip for Windows games" is ticked.
 - No recording (silence), no ADPCM (timed silence), no ASP/CSP, no
   MPU-401 interrupts.
 - On a sound card without DirectSound hardware buffers the sound comes
@@ -423,9 +424,6 @@ Windows 98 has no use for more memory anyway.
 - Installing over an earlier installation keeps the card's settings and
   your choices on the Settings page, but sets the helper's start line
   back to the installer's, so options you added there are gone.
-- A `SET BLASTER` line of exactly W98SB's form that something else
-  wrote counts as W98SB's: installing makes it W98SB's line, removal
-  takes it out.
 - The installer does not ask for the restart it needs.
 
 Things that are still unsolved are listed in the project's

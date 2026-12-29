@@ -50,9 +50,10 @@ The settings and what to do when a game stays silent are in `README.TXT`
    - adds "W98SB 0.8.0" to Add/Remove Programs,
    - puts the line `SET BLASTER=A220 I5 D1 H5 P330 T6` into
      `C:\AUTOEXEC.BAT`, for DOS programs (with your values, if
-     `[W98SB]` has others). The helper writes it, right at the end of
-     the installation. A line of an earlier installation is replaced,
-     so there is only ever one. The file as it was before is kept as
+     `[W98SB]` has others). The helper writes it, right at the end of a
+     first installation. In an update that can wait until Windows
+     restarts. A line of an earlier installation is replaced, so there
+     is only ever one. The file as it was before is kept as
      `C:\W98SB\AUTOEXEC.OLD`.
 3. If you want another IRQ than 5, change it now (see "Choosing the
    IRQ").
@@ -169,36 +170,32 @@ Add/Remove Programs, so to remove W98SB you undo the steps by hand.
 
 ## Updating
 
-To move to a newer version and keep your settings: stop the helper
-(`C:\W98SB\W98SBH.EXE /STOP`), copy the new `W98SB.VXD`, `W98SBH.EXE`
-and `W98SBUI.DLL` over the ones in `C:\W98SB`, and restart Windows. If
-the version you come from had no `W98SBUI.DLL`, install the INF instead:
-it is what gives the Device Manager entry its Settings page.
-
-Installing the new kit's `W98SB.INF` also works, and it gives you the
-Device Manager entry. The card's settings in `[W98SB]` and what you
-chose on the Settings page stay. The helper's Run value goes back to
-the installer's, so add your options again if you had any. If you had
+Unzip the new kit, right-click its `W98SB.INF` > **Install**, and
+restart Windows. The card's settings in `[W98SB]` and what you chose on
+the Settings page stay. The helper's Run value goes back to the
+installer's, so add your options again if you had any. If you had
 installed W98SB by hand with a `device=` line, that's fine too: W98SB
 still loads only once.
 
-**Coming from 0.7.0 or earlier?** Those versions added a `SET BLASTER`
-line to `C:\AUTOEXEC.BAT` at every installation, and set `[W98SB]` back
-to the defaults. The new installer keeps `[W98SB]` as it is and turns
-those lines into one that matches it. So an `Irq=7` you had stays, and
-`BLASTER` says `I7` without your help. Only lines of exactly the form
-`SET BLASTER=A220 I5 D1 H5 P330 T6` count as W98SB's, with any values.
-A `SET BLASTER` line that looks different (a real sound card's
-installer writes for example `T4`, or no `H`) is not touched. DOS keeps
-the last `SET BLASTER` line, so W98SB's line goes after such a line. If
-you have both a real Sound Blaster's DOS driver and W98SB, decide for
-one (`README.TXT`, "What you need").
+Without the INF: stop the helper (`C:\W98SB\W98SBH.EXE /STOP`), copy the
+new `W98SB.VXD`, `W98SBH.EXE` and `W98SBUI.DLL` over the ones in
+`C:\W98SB`, and restart Windows.
 
 **After an update from 0.7.0 or earlier everything is quieter than
 before.** Those versions always played with +12 dB. Now the volume
 boost is a choice on the Settings page, and it starts as Off. Choose
 +12 dB there to get the old loudness back (`README.TXT`, "Too quiet or
 too loud").
+
+Versions up to 0.7.0 also added a `SET BLASTER` line to
+`C:\AUTOEXEC.BAT` at every installation. W98SB now turns those lines
+into one that matches `[W98SB]`, so an `Irq=7` you had stays, and
+`BLASTER` says `I7`. It counts every line of exactly the form `SET
+BLASTER=A220 I5 D1 H5 P330 T6` as its own, with any values. A line that
+looks different (a real sound card's installer writes for example `T4`,
+or no `H`) is not touched, and W98SB's line goes after it, because DOS
+keeps the last one. If you have both a real Sound Blaster's DOS driver
+and W98SB, decide for one ("Before you start").
 
 ## Removing
 

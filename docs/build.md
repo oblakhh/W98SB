@@ -284,9 +284,9 @@ copy in `WINDOWS\INF`.
 | Section | Install | Removal |
 | --- | --- | --- |
 | files | `W98SB.VXD`, `W98SBH.EXE`, `W98SBUI.DLL` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of `W98SB.VXD`, `W98SBUI.DLL`, the INF, `W98SBH.LOG` and `AUTOEXEC.OLD`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the helper, which is running and which the removal still needs |
-| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, each at its default unless the key is there, `IrqMode` removed (W98SB 0.5.0 wrote it, nothing reads it now), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `Verbose`, `Prof` and `Clock`, the keys only earlier versions read (`IrqMode`, `EvFlags`, `EvBoost`, `PmWait`), and that device line |
+| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, each at its default unless the key is there, `IrqMode` removed (W98SB 0.5.0 wrote it, nothing reads it now), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `Verbose`, `Prof`, `Clock` and `WinFM`, the keys only earlier versions read (`IrqMode`, `EvFlags`, `EvBoost`, `PmWait`), and that device line |
 | registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`, `EnumPropPages` = `C:\W98SB\W98SBUI.DLL,EnumPropPages` for the Settings page), `Software\W98SB` with `Preset` = `2`, `Compatible` = `0`, `TimerFix` = `1`, `WinFM` = `0` and `VolumeBoost` = `0` (flag 2: an existing value stays), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them (`Software\W98SB` with the helper's status in it), and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
-| `AUTOEXEC.BAT` | no `UpdateAutoBat`. The `RunOnce` value `W98SBBlaster` = `C:\W98SB\W98SBH.EXE /BLASTER`, which setupx runs at once: one `SET BLASTER` line for `[W98SB]` (design.md section 6) | the `RunOnce` value `C:\W98SB\W98SBH.EXE /NOBLASTER`: W98SB's lines out, other `SET BLASTER` lines kept |
+| `AUTOEXEC.BAT` | no `UpdateAutoBat`. The `RunOnce` value `W98SBBlaster` = `C:\W98SB\W98SBH.EXE /BLASTER`, which setupx runs when the installation is done, or Windows at its next start (below): one `SET BLASTER` line for `[W98SB]` (design.md section 6) | the `RunOnce` value `C:\W98SB\W98SBH.EXE /NOBLASTER`: W98SB's lines out, other `SET BLASTER` lines kept |
 
 Why `C:\W98SB` and not `WINDOWS\SYSTEM`, where `StaticVxD=w98sb.vxd`
 would need no path? One folder holds the driver, the helper and its log,
@@ -339,12 +339,22 @@ Here is what setupx does with these entries, measured with
 - A program at install time: setupx executes the values of
   `HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce` (and of
   `RunOnce\Setup`) when `InstallHinfSection` has done the section's
-  entries, before any restart, and deletes them. That holds for flag
+  entries, before any restart, and deletes them. It starts them and
+  returns without waiting for them to end. That holds for flag
   128, for flag 132 and for a removal section run with flag 4. An
   `AddReg` entry there is the INF's way to run a program, after its
   `CopyFiles`. Values under `RunServicesOnce` and `RunOnceEx` are not
   run then. The removal's `DelFiles` comes before, so the removal
   leaves `W98SBH.EXE` to `WININIT.INI` alone.
+- An update over a running helper is the exception. The helper's file is
+  in use, so `CopyFiles` puts the new one beside it as `W98SBH.001` and
+  a line into `WININIT.INI`'s `[rename]` that swaps them at the next
+  start. The `RunOnce` value is then not run: it is still in the
+  registry five seconds after the installer has returned (the VM, with a
+  helper file that differs from the running one, and a real PC). It runs
+  when Windows starts again, and then `AUTOEXEC.BAT` has its one right
+  line (a real PC). Installed again over a running helper of the same
+  build, the value runs at once (the VM).
 - `CopyFiles` with flag 16 leaves a file that is there as it is and
   copies a missing one. Without it a file is overwritten, a newer one
   too.

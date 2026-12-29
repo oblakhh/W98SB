@@ -15,11 +15,14 @@ sections 11 and 12).
 ## Games
 
 Played by ear in Windows 98 SE DOS boxes on the real PC, the buffer
-size Balanced, General MIDI through the sound card's synthesizer.
+size Balanced, General MIDI through the sound card's synthesizer. The
+volume boost is a matter of taste: games sound fine without it, and
+most do at +12 dB too. A few overdrive there, Sam & Max for one.
 
 | Game | Sound | What it needs, and its limits |
 | --- | --- | --- |
 | Duke Nukem 3D 1.3D | effects, FM and General MIDI music | DPMI memory 65535 ("DOS/4GW and much memory" below). `SETUP.EXE`: Sound Blaster, the IRQ and DMA 1, 16-bit DMA 5, 16-bit stereo 44 kHz, music Sound Blaster (FM) or General MIDI at 330. |
+| Blood | effects and music | |
 | Comanche 3 | effects and music | |
 | Doom | effects and music | DPMI memory 65535 ("DOS/4GW and much memory" below). |
 | Doom II with FastDoom 1.3.0 | effects, Adlib and General MIDI music | `BLASTER` has to be set ("The BLASTER variable" below). Adlib music is very quiet at music volume 8. At 15 it sounds right. |
@@ -36,18 +39,19 @@ size Balanced, General MIDI through the sound card's synthesizer.
 | One Must Fall 2097 (shareware) | effects and music | The game itself runs too fast on a fast CPU. |
 | Sam & Max Hit the Road (demo) | effects, AdLib and General MIDI music | AdLib music sounds overdriven with the volume boost at +12 dB (README, "Too quiet or too loud"). |
 | Day of the Tentacle (the non-interactive demo) | digital sound and AdLib music | |
-| King's Quest VI (the non-interactive demo) | speech and AdLib music | The demo's setup: `audioDrv = AUDBLAST.DRV`, `soundDrv = ADL.DRV`. Now and then the demo starts without speech ("Hard cases"). |
+| King's Quest VI (the non-interactive demo) | speech and AdLib music | The demo's setup: `audioDrv = AUDBLAST.DRV`, `soundDrv = ADL.DRV`. |
 | Adlib Tracker II 2.3.58 (G3, DOS) | FM music | Finds the OPL3 and plays, also notes played by hand. |
 
 ## Windows programs that write to the FM chip
 
 A few 16-bit Windows games write to the FM chip's ports themselves.
-They play through W98SB when "Emulate OPL3 chip for Windows games" is ticked on
-the Settings page. It is off after the installation.
+They play through W98SB when "Emulate OPL3 chip for Windows games" is
+ticked on the Settings page. It is off after the installation. Played by
+ear on the same PC.
 
 | Program | Sound | What it needs, and its limits |
 | --- | --- | --- |
-| Warpath 1.0 (registered version, Windows 3.1) | FM sound effects | "Emulate OPL3 chip for Windows games" on the Settings page, and "FM Synth" ticked in the game's OPTIONS. Without it the FM effects are silent on a PC without an FM chip. The game's WAV effects ("WAV File") go through Windows' own sound output and were left off in the test. Played on the test PC. |
+| Warpath 1.0 (registered version, Windows 3.1) | FM sound effects | "FM Synth" ticked in the game's OPTIONS. Its WAV effects ("WAV File") go through Windows' own sound output, not through W98SB. |
 
 ## Notes for every game
 
@@ -95,9 +99,7 @@ use it: they play a block of a single byte and wait a very short time
 for its interrupt. King's Quest VI waits 2048 passes of a loop, which
 on a fast CPU is too short even for a real card. W98SB ends such a
 block a few instructions after the command that starts it, and both
-games find the card (section 9). About one start in ten of King's
-Quest VI's demo still plays no speech
-([open-points.md](open-points.md)).
+games find the card (section 9).
 
 **Jazz Jackrabbit and Tyrian** stop at their start with "Runtime error
 200". Their Borland Pascal run-time library measures the CPU's speed

@@ -39,7 +39,8 @@ bin build/win98/W98SBUI.DLL           W98SBUI.DLL
 txt install/W98SB.INF                 W98SB.INF
 # README.TXT: README.md down to its kit-end marker (the rest is for developers),
 # the development label in its version line
-sed '/^<!-- kit-end/,$d' README.md \
+# the picture's line and the empty line after it are not for a text file
+sed '/^<!-- kit-end/,$d' README.md | sed '/^!\[/,+1d' \
   | sed "1,12s/Version $VER\([^-0-9]\)/Version $LABEL\1/" | txt - README.TXT
 txt INSTALL.md                        INSTALL.TXT
 txt RELEASE-NOTES.md                  RELNOTES.TXT

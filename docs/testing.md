@@ -439,9 +439,10 @@ exits 0 when every check passes:
    BLASTER is not A220 I10 D1 H5 P330: restart Windows` and the
    starting helper writes W98SB's line anew with `I10`. The INF,
    installed once more after that (the fifth time), keeps the 10, and
-   `AUTOEXEC.BAT` still has one line of W98SB's and the sound card's. The VxD traps its 22 ports again, `Preset` is still
-   `3`, `Compatible` still `1`, `TimerFix` still `0`, `VolumeBoost`
-   still `12` and `WinFM` still `1`, which the VxD's log confirms.
+   `AUTOEXEC.BAT` still has one line of W98SB's and the sound card's.
+   The VxD traps its 22 ports again, `Preset` is still `3`,
+   `Compatible` still `1`, `TimerFix` still `0`, `VolumeBoost` still
+   `12` and `WinFM` still `1`, which the VxD's log confirms.
 6. A DOS box has `BLASTER=A220 I10 D1 H5 P330 T6` now, and the status
    says `Running`. Then the removal with the `UninstallString` as
    Add/Remove Programs runs it,
@@ -593,6 +594,12 @@ are described in [design.md](design.md) section 7.
 - setupx mishandles a `SYSTEM.INI` whose last line has no line end
   ([build.md](build.md) "The installer and the kit"). `w98vm.py` ends
   the file with a line end in every run.
+- A DOS file write during a transfer stalls SBTEST's main loop in the VM
+  for about 3 s, while its interrupt handler and the transfer keep time:
+  real-mode `SBTEST /A8` with redirected output counts 21 to 31
+  interrupts instead of 12. The DOS/4GW build and `/A16` do not show it.
+- With the helper recording (`/WAV`) `SBTEST32 /A16` starts its transfer
+  and does not return in 1 of 4 runs. Run it again.
 - During the Add New Hardware wizard's Plug and Play search the standard
   VGA screen shows garbage for about 40 s.
 - QEMU's `wav` audio back end with Windows' SB16 driver takes about 40 s

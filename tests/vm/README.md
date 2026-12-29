@@ -4,9 +4,8 @@ These are the batch files the Windows 98 test VM runs in a DOS box.
 `tools/qemu/vmtest.sh` stages one as `C:\SB\T.BAT` together with the
 built VxD, the helper and the DOS test programs
 ([docs/testing.md](../../docs/testing.md)). Each sets `BLASTER` where
-its program reads it, writes
-its results to `C:\SB\RES\` and ends with `C:\SB\RES\DONE`, which tells
-the runner it is done.
+its program reads it, writes its results to `C:\SB\RES\` and ends with
+`C:\SB\RES\DONE`, which tells the runner it is done.
 
 | File | Runs | Settings |
 | --- | --- | --- |

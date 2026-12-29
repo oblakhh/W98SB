@@ -14,12 +14,11 @@ VM's variants use the second.
 | `test_blaster.c` | the helper's edit of `AUTOEXEC.BAT` (`win98/helper/blaster.h`): an empty file, the line appended, the piled-up lines of earlier installers made one, a sound card's own line kept before and after W98SB's, CR LF and LF kept, a last line without a line end, an end-of-file mark, the removal, a second run changes nothing |
 | `test_oplload.c` | the FM registers a starting helper loads from the VxD's copy (`win98/helper/oplload.h`), with Nuked OPL3 as the helper builds it: the modes first, every register once, no key-on bit and no timer, held keys stay silent, and the next note has the level and pitch of a synthesizer that heard every write, on both register sets |
 | `irqhog/irqhog.c` | `IRQHOG.VXD`: a static VxD that virtualises an IRQ through VPICD before W98SB initialises (`SYSTEM.INI` `[IRQHOG]` `Irq=`, default 5, and `Share=1` allows sharing) and does not raise it: "the SB's IRQ belongs to another driver" in the test VM |
-
 | `winfm/winfm.c` | `WINFM.EXE`: a Windows program that looks for the FM chip at 388h the way programs do (the timer test) and plays one note for 1.5 s, all with port accesses from the System VM. It writes `winfm: status 00 then c0 then 00: PASS` to `C:\SB\RES\WINFM.TXT` where the emulated chip answers (`WinFM=1`, [docs/design.md](../../docs/design.md) section 16) and FAIL where nothing does |
 
 ## Build and run
 
-    make test        # builds the six tests with gcc and runs them: "all checks pass"
+    make test        # builds the eight tests with gcc and runs them: "all checks pass"
     make             # also builds build/win98/IRQHOG.VXD and WINFM.EXE
 
 `IRQHOG.VXD` in the test VM:

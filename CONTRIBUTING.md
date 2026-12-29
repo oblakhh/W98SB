@@ -90,8 +90,9 @@ We want the docs to read as if a person explained things to you.
 - **Present facts only.** Present tense, no development history, no
   dates, no session stories. A measured number says how it was measured.
   Generic text names no particular machine: "a real PC", "the VM".
-- **Open items live only in [docs/open-points.md](docs/open-points.md).**
-  When you close one, move its fact to the reference document and delete
+- **Open items live only in [docs/open-points.md](docs/open-points.md)**,
+  and only defects a user can meet, risks, and checks that are missing.
+  Ideas and rare cases without a known game stay out. When you close one, move its fact to the reference document and delete
   the item, in the same commit.
 - **Citations.** Code comments cite docs by path, section number and
   heading, so grep before you rename a file or a heading. The section

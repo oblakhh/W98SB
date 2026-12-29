@@ -9,36 +9,46 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
 
 ## W98SB 0.8.0 (not released yet)
 
+**After the update everything is quieter than before: the volume boost
+is now a choice, and it starts as Off.** Choose +12 dB on the Settings
+page to get the loudness of 0.7.0 back.
+
 ### What's new
 
-- **Quieter after the update: the volume boost is now a choice, and it
-  starts as Off.** Earlier versions made digital sound and FM music
-  12 dB louder in every game, and games with loud FM music sounded
-  overdriven (Sam & Max). Now every game plays as clean as it sends
-  its sound, and most games have volume settings of their own. If a
-  game stays too quiet, choose +6 dB or +12 dB at "Volume boost" on
-  the Settings page in Device Manager. **+12 dB is the loudness of
-  0.7.0.**
-- **Installing again keeps your card settings.** The installer no
-  longer sets `[W98SB]` in `SYSTEM.INI` back to the defaults: an IRQ 7
-  you chose stays IRQ 7. It also no longer adds a `SET BLASTER` line to
-  `C:\AUTOEXEC.BAT` each time. There is one line there, and W98SB
-  keeps it equal to the card's settings by itself: change `Irq` in
-  `[W98SB]`, and the line follows. The lines that earlier versions
-  piled up become that one line. A `SET BLASTER` line of a real sound
-  card's installer is not touched. If `BLASTER` is not the card's, the
-  Settings page says so.
-- **FM music survives a change on the Settings page.** After OK on the
-  Settings page a running game's FM music used to play with wrong
-  instruments until the next tune. Now it goes on with the right ones
-  after the short pause.
-- **FM sound for Windows games that drive the chip themselves.** A few
-  16-bit Windows games, Warpath for one, write to the FM chip of a
-  sound card directly instead of playing MIDI. On a PC without such a
-  chip they were silent. Tick "Emulate OPL3 chip for Windows games" on
-  the Settings page and W98SB plays their FM sound, as it does for DOS
-  games. The box is off after the installation, because on a PC with a
-  real FM chip it would take that chip's sound away.
+- **FM sound for Windows games.** A few 16-bit Windows games, Warpath
+  for one, write to a sound card's FM chip themselves instead of
+  playing MIDI. On a PC without such a chip they were silent. Tick
+  "Emulate OPL3 chip for Windows games" on the Settings page in Device
+  Manager, and W98SB plays their FM sound. It is off after the
+  installation, because it would take the sound away from a real FM
+  chip.
+- **A volume boost you can choose.** Earlier versions made digital sound
+  and FM music 12 dB louder in every game, and games with loud FM music
+  sounded overdriven. Now every game plays as clean as it sends its
+  sound. If one stays too quiet, choose +6 dB or +12 dB at "Volume
+  boost" on the Settings page.
+- **FM music survives a change on the Settings page.** After OK a
+  running game's music goes on with the right instruments. Before, they
+  were wrong until the next tune.
+- **Installing again keeps your card settings.** An `Irq=7` you chose in
+  `[W98SB]` stays, and `C:\AUTOEXEC.BAT` has one `SET BLASTER` line that
+  follows those settings by itself, in place of the lines earlier
+  versions piled up. A real sound card's own line is not touched. If
+  `BLASTER` does not match the card, the Settings page says so.
+
+### Updating
+
+Install the new kit's `W98SB.INF` over the old installation and restart
+Windows. Your settings stay. Only options you added to the helper's
+start entry yourself are gone and want adding again.
+
+### Tested on
+
+- A real Windows 98 SE PC with a Sound Blaster Audigy 2 ZS and
+  Creative's driver: Duke Nukem 3D, Blood, Comanche 3, Epic Pinball,
+  Jazz Jackrabbit, Sam & Max and Warpath, by ear.
+- A test VM (Windows 98 SE in QEMU): the test suite, the installer over
+  0.5.0 and 0.6.0, and the Settings page.
 
 ## W98SB 0.7.0 (2026-12-26)
 

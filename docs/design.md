@@ -35,6 +35,11 @@ Not in scope:
   own joystick support, [compat.md](compat.md) "Joysticks"),
 - pure DOS.
 
+Small things a real card does and this one does not, none of them needed
+by a game we know: the IRQ and DMA settings cannot be changed through
+mixer registers 80h and 81h, DSP command E2h takes its byte and writes
+nothing through DMA, and the DSP never reads as busy at 2xCh.
+
 **Why a VxD.** Only a VxD can own the ports, the DMA channels and the IRQ
 virtualisation of every DOS VM. Sound Blaster emulators for pure DOS need
 a memory manager that Windows 98 cannot start on, so sound in a DOS box
@@ -111,8 +116,9 @@ its ports (the *owner*). When another VM touches them, the running
 transfer stops and ownership moves. When the owner ends
 (`VM_Not_Executeable`), the state is released. I/O from the System VM
 goes to the real ports. The one exception is a switch that is off by
-default (the Settings page's "Emulate OPL3 chip for Windows games"): with it the System VM's accesses to the FM chip's ports
-388h-38Bh reach the emulated chip (section 16).
+default (the Settings page's "Emulate OPL3 chip for Windows games"):
+with it the System VM's accesses to the FM chip's ports 388h-38Bh reach
+the emulated chip (section 16).
 
 ## 3. Services used
 
@@ -378,7 +384,9 @@ and the current count (02h/03h for DMA 1, C4h/C6h for DMA 5). At
   Programs access these registers in low/high pairs. Resetting it by
   time is wrong: with a reset after 2 ms without an access, a VM switch
   between the low and the high byte returns the low byte twice, and
-  Duke Nukem 3D crashes.
+  Duke Nukem 3D crashes. A program that reads a single byte of an
+  address or count would get the bytes swapped until its next mask or
+  mode write. No such program is known.
 
 **The ring** (`win98/include/w98sb.h`) is 256 KB of shared memory with
 one writer, the VxD. A record has 8 bytes of header (type, flags,
@@ -613,11 +621,11 @@ with one function (`blaster_edit` in `win98/helper/blaster.h`, tested
 on the host by `test_blaster`):
 
 - `W98SBH /BLASTER` makes the line from `[W98SB]` in `SYSTEM.INI`, with
-  the VxD's defaults for missing keys, and ends. The installer runs it:
-  the INF writes it as a `RunOnce` value, which setupx executes when
-  the installation is done, before any restart (build.md).
-  `W98SBH /NOBLASTER` takes the line out, and the removal runs that the
-  same way.
+  the VxD's defaults for missing keys, and ends. The installer runs it
+  through a `RunOnce` value: when the installation is done, or at the
+  next start of Windows when a running helper of another build is
+  replaced ([build.md](build.md) "The INF"). `W98SBH /NOBLASTER` takes
+  the line out, and the removal runs that the same way.
 - A helper that starts makes the line from the settings the VxD
   reports. So a change of `Irq` in `SYSTEM.INI` reaches `AUTOEXEC.BAT`
   at Windows' next start without a new installation.
@@ -625,39 +633,36 @@ on the host by `test_blaster`):
 W98SB's line is one of exactly the form `SET BLASTER=A220 I5 D1 H5 P330
 T6`: the six fields in this order, any values, any case of letters. The
 installers of 0.5.0 to 0.7.0 appended such a line at every
-installation, and their documents told the user to change the values in
-it. The file ends up with one such line for the card, where the last
-of them was, and the others go. Every other `SET BLASTER` line (other
-fields, as a sound card's own installer writes it, a `REM` line, a
-line behind `IF`) is somebody else's and stays. DOS keeps the last
-`SET`, so when such a line follows W98SB's last one, or the file has
-none of W98SB's, the line goes to the file's end. A line of W98SB's
-form from another installer cannot be told from W98SB's own. It would
-lose to W98SB's line after it in any case, and a PC has one card at
-the BLASTER address. The rest of the file stays byte for byte: the
-line ends as they are (a new line gets the file's kind, CR LF in a new
-file), a last line without a line end gets one before an appended
-line, an end-of-file mark (1Ah) stays last. The file is written only
-when its text would differ. The new text goes to `AUTOEXEC.$W9` beside
-it, which then takes the file's name and attributes, and before the
-first change the file is copied to `AUTOEXEC.OLD` in the helper's
-folder, once (the removal deletes that copy). A missing `AUTOEXEC.BAT`
-is created, a file above 64 KB is left alone. The helper is a Windows
-program and does this while Windows runs, never from a batch file
+installation. The file ends up with one, where the last of them was.
+Every other `SET BLASTER` line (other fields, as a sound card's own
+installer writes it, a `REM` line, a line behind `IF`) is somebody
+else's and stays. DOS keeps the last `SET`, so when such a line follows
+W98SB's last one, or the file has none of W98SB's, the line goes to the
+file's end. A line of W98SB's form from another installer cannot be told
+from W98SB's own.
+
+The rest of the file stays byte for byte: the line ends as they are (a
+new line gets the file's kind, CR LF in a new file), a last line without
+a line end gets one before an appended line, an end-of-file mark (1Ah)
+stays last. The file is written only when its text would differ. The new
+text goes to `AUTOEXEC.$W9` beside it, which then takes the file's name
+and attributes, and before the first change the file is copied to
+`AUTOEXEC.OLD` in the helper's folder, once (the removal deletes that
+copy). A missing `AUTOEXEC.BAT` is created, a file above 64 KB is left
+alone. The helper does this while Windows runs, never from a batch file
 that `AUTOEXEC.BAT` calls, so DOS is not reading the file that is
-replaced. `AUTOEXEC.BAT` has run long before, so
-a new `BLASTER` counts from Windows' next start on. For the time
-between, and for a `BLASTER` set by something else, the helper compares
-the variable in its own environment with the card: a Win32 program
-started by Windows has the environment `AUTOEXEC.BAT` left, the one
-the DOS boxes get (in the VM the helper's log shows `BLASTER` as
-`AUTOEXEC.BAT` set it). When port, IRQ, DMA channels or MPU port differ
-it writes `Running, but BLASTER is not A220 I7 D1 H5 P330: restart
-Windows` as the status string `Driver`, which the Settings page shows,
-and its log has both (`helper: BLASTER for DOS programs ...`). So a
-wrong `BLASTER` is never silent, and it is right one restart after the
-card's settings changed. What would make it right at once is in
-[open-points.md](open-points.md).
+replaced.
+
+`AUTOEXEC.BAT` has run long before, so a new `BLASTER` counts from
+Windows' next start on. For the time between, and for a `BLASTER` set by
+something else, the helper compares the variable in its own environment
+with the card: a Win32 program started by Windows has the environment
+`AUTOEXEC.BAT` left, the one the DOS boxes get (seen in the VM). When
+port, IRQ, DMA channels or MPU port differ it writes `Running, but
+BLASTER is not A220 I7 D1 H5 P330: restart Windows` as the status string
+`Driver`, which the Settings page shows, and its log has both (`helper:
+BLASTER for DOS programs ...`). So a wrong `BLASTER` is never silent,
+and it is right one restart after the card's settings changed.
 
 The emulated card's settings stay in SYSTEM.INI because
 `Get_Profile_*` is the simple way to read them at `Device_Init`. The
@@ -698,7 +703,8 @@ address, its bytes, the rate, the lead in ms and the volume boost, out a
 (out the VxD's clock) and `W98SB_IOCTL_DS_PAIR` (in `struct
 w98sb_ds_pair`: that time and the two cursors).
 `W98SB_IOCTL_TIMERFIX` (in a `u32`) passes the timer fix's switch on
-(section 15): the helper sends it when it starts.
+(section 15), and `W98SB_IOCTL_WINFM` the switch for Windows programs at
+the FM chip (section 16). The helper sends both when it starts.
 
 `struct w98sb_shm` (`win98/include/w98sb.h` has the layout) begins with
 magic and version, `wr` (ring bytes written), `rd` and `helper` (the
@@ -765,8 +771,9 @@ Some options are commands that a second instance carries out and then
 ends: `W98SBH /STOP` sets the running helper's stop event, `/SAVELOG` a
 second named event at which it writes its log and plays on, `/EXPORT`
 writes the status and the log to the desktop (section 13), and `/ZERO`
-and `/DUMP file` reset and report the profiling counters. `/RESTART`
-stops the running helper and takes its place (section 13).
+and `/DUMP file` reset and report the profiling counters. `/BLASTER` and
+`/NOBLASTER` edit `AUTOEXEC.BAT` (section 6). `/RESTART` stops the
+running helper and takes its place (section 13).
 
 ## 8. Measured costs and timings
 
@@ -1061,10 +1068,9 @@ transfer at another one, the VxD sends those chunks to the ring. The
 helper sees digital sound arrive, calls `SetFrequency` on the buffer
 (or makes a new one where the driver cannot) and attaches again. The
 first few ms of a sound at a new rate, about one round of the helper's
-loop, therefore take the way through the ring: they play through the helper's mix
-(section 12, or waveOut), later
-than the VxD's sound and over what follows them, but nothing is left
-out. The same goes for the start of the first sound after DirectSound
+loop, therefore take the way through the ring: they play through the
+helper's mix (section 12, or waveOut), later than the VxD's sound and
+over what follows them, but nothing is left out. The same goes for the start of the first sound after DirectSound
 was closed, for as long as opening it takes. Games that mix their sound
 play one rate from start to end. A game that plays each sample at its
 own rate has this at each change. The helper accepts 4000 to 65536 Hz,
@@ -1343,8 +1349,9 @@ notes, a helper is started with `/RESTART`, and `FMTEST /K` strikes
 the two keys without writing the instruments: the new helper's
 recording has both notes at their pitch, its log says `FM registers
 taken over from the driver at the start: 18 set`, and the same keys on
-an empty chip are silent). Games through a restart on a real PC are
-not heard yet ([open-points.md](open-points.md)).
+an empty chip are silent). On a real PC the AdLib
+music of the Sam & Max demo, in a windowed DOS box, goes on as it
+should through a change on the Settings page.
 
 ## 13. The page in Device Manager
 
@@ -1412,9 +1419,9 @@ version)`, `(after a restart of Windows)`, `(could not be installed)`
 helper starts anew, and so does turning it on where the VxD has its
 hooks installed.
 
-**Emulate OPL3 chip for Windows games.** A third check box is the string `WinFM`
-(section 16, "The switch"): set only when the value is `1`. It takes
-effect when the helper starts anew, in both directions.
+**Emulate OPL3 chip for Windows games.** A third check box is the string
+`WinFM` (section 16, "The switch"): set only when the value is `1`. It
+takes effect when the helper starts anew, in both directions.
 
 **The volume boost.** The string `VolumeBoost` is the gain on digital
 sound and FM in dB: `6` or `12`, and anything else is none. The page
@@ -1456,9 +1463,10 @@ takes its messages in every round of its loop, and on that message it
 writes its strings to `HKEY_LOCAL_MACHINE\Software\W98SB\Status`, only
 those that have changed: `Driver` (`Running`, with a word about
 `BLASTER` when that is not the card's, section 6), `Digital`, `FM` and
-`Buffers` as the page shows them, `Path` (a letter each for digital sound and FM: `D`
-DirectSound, `C` the compatible path, `?` not known yet, and a `*`
-after them when an option on the command line overrides the preset),
+`Buffers` as the page shows them, `Path` (a letter each for digital
+sound and FM: `D` DirectSound, `C` the compatible path, `?` not known
+yet, and a `*` after them when an option on the command line overrides
+the preset),
 `Timer` (why the timer fix is not as its switch says), `Boost` (what
 `/V` on the command line sets in place of the volume boost), `Detail` (the
 exact reasons, for the export), `Log` (the path of its `/LOG` file) and
@@ -2003,6 +2011,9 @@ records come and closes it when none have come for the idle time
 looks at the ring only. The FM time stamps are the VxD's clock in both
 cases.
 
+**Tested on a real PC** by ear: Warpath's FM effects play as they should
+([compat.md](compat.md)).
+
 **Tested in the VM** with Warpath 1.0 (the registered version, which
 its author made free), "FM Synth" on and "WAV File" off in its
 options, a solo game, the helper recording (`/NODEV /WAV`). With
@@ -2012,7 +2023,7 @@ the game begins, a tone of 5 s near 195 Hz when a left click in the
 sector screen sends the ship off, and a burst of 1.7 to 3.2 s for each
 of three laser shots (right clicks), two of them around 2.2 kHz.
 Without the key the same session writes nothing to the ring and the
-recording is silent. The game was played no further than that.
+recording is silent.
 
 The SBTEST suite passes with the switch on, and FMTEST in a DOS box
 finds the chip at 388h, 220h and 228h and plays its two notes into the
