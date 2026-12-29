@@ -16,8 +16,8 @@ Sound Blaster 16. That holds for V86 programs and for DPMI clients such
 as DOS/4GW, which there run on Windows' own DPMI host. The game gets
 
 - a Sound Blaster 16: DSP 4.05 with 8- and 16-bit, single-cycle and
-  auto-initialise DMA playback, the SB16 mixer including the interrupt status
-  register 82h,
+  auto-initialise DMA playback, ADPCM playback (section 17), the SB16
+  mixer including the interrupt status register 82h,
 - OPL3 FM at 388h-38Bh (and the card's own 220h-223h, 228h-229h),
 - an MPU-401 in UART mode at 330h-331h,
 
@@ -29,7 +29,6 @@ plays them through the Windows sound system like any other application.
 Not in scope:
 
 - recording (the DSP's input commands are accepted and deliver silence),
-- ADPCM playback (timed silence with the block-end interrupt),
 - the ASP/CSP,
 - the game port at 201h (DOS programs reach a joystick through Windows'
   own joystick support, [compat.md](compat.md) "Joysticks"),
@@ -968,6 +967,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **Windows' clocks are corrected by what W98SB's own timer starts did, summed to the tick, and by nothing else.** | The sum matches what VTD's clock gains on a real PC to the millisecond. Correcting by the difference between VTD's clock and the time stamp counter would turn any error in the counter's measured rate into an error of Windows' clock, and on a real PC VTD keeps time by itself. |
 | **The time stamp counter is the card's clock only where the CPU says it keeps one rate** (`Clock=2` forces it). | A counter that follows the CPU's speed is a worse clock than VTD's. Checking such a counter against the real-time clock's seconds means writing that clock's index port while a DOS program may be between its own two port accesses. |
 | **Windows programs reach the emulated FM chip only through a switch that is off** (the Settings page's "Emulate OPL3 chip for Windows games"), only at 388h-38Bh, with index registers and timers of their own and the one synthesizer shared with the DOS boxes. | Windows' own FM drivers and a real OPL chip live at the same ports, so passing them through stays the default. The Sound Blaster's ports stay with the real card's Windows driver. Separate index registers and timers keep a Windows program and a DOS game out of each other's half-done writes and chip tests, and sharing the voices is what one chip does (section 16). |
+| **The ADPCM decoder is behind an interface** (`win98/core/adpcm.h`). | It keeps the decoding rules out of the core, so that a decoder can be exchanged without touching the DSP (section 17). |
 
 ## 11. The direct path
 
@@ -2039,3 +2039,78 @@ without it, in the VM, which has no FM chip. Its port accesses are
 trapped like a 16-bit program's. The core's part has a host test
 (`win98/tests/test_sbcore.c`). What is not tested is in
 [open-points.md](open-points.md).
+
+## 17. ADPCM playback
+
+Some early Sound Blaster programs keep their digital sound in the
+card's own compressed form, Creative's 8-bit ADPCM, and let the DSP
+unpack it. W98SB
+decodes it in the core and hands the helper plain 8-bit samples.
+
+**The commands** are the ones of Creative's Sound Blaster Series
+Hardware Programming Guide. The compressed data comes through the 8-bit
+DMA channel like any 8-bit sound.
+
+| Kind | Samples a byte | Single-cycle | Single-cycle with reference byte | Auto-init with reference byte |
+| --- | --- | --- | --- | --- |
+| 4 bits a sample | 2 | 74h | 75h | 7Dh |
+| 2.6 bits a sample | 3 | 76h | 77h | 7Fh |
+| 2 bits a sample | 4 | 16h | 17h | 1Fh |
+
+The single-cycle commands take the block's length in bytes minus one
+as two parameter bytes. The auto-init commands take none and use the
+length of command 48h. The sample rate is the one of 40h or 41h.
+
+**The reference byte.** With the commands that say so, the first DMA
+byte of the transfer is not a byte of codes. It is an 8-bit sample,
+the reference: the card plays it as it is, and decoding goes on from
+it. A block without a reference byte goes on from where the block
+before ended, which is how a program plays a long sound in several
+blocks: the first with 75h, the others with 74h. An auto-init transfer
+has its reference byte once, at its start. A reset of the DSP puts the
+decoder back to the middle (80h).
+
+**The timing** follows the samples, not the bytes, on the card's clock
+as for every transfer (section 4). A byte of codes lasts as long as
+the 2, 3 or 4 samples it holds, the reference byte as long as one
+sample. The core takes a byte from the DMA channel when the time of
+all its samples has passed (`xfer_run`), so the DMA count a program
+reads moves at the compressed rate, and the block-end interrupt comes
+when the time of the block's last sample is over: a block of 501 bytes
+with a reference byte in the 4-bit kind is 1001 samples, 91 ms at
+10989 Hz. Pause and continue (D0h, D4h), leaving auto-init (DAh), a
+masked DMA channel, the late poll and the short block of section 9 act
+as for plain 8-bit sound. The decoded samples leave the core as 8-bit
+unsigned mono at the transfer's rate, so the helper, its recording and
+the direct path (section 11) see nothing special.
+
+**The decoder is behind an interface**, `win98/core/adpcm.h`, and the
+core knows that header alone:
+
+| Function | What |
+| --- | --- |
+| `adpcm_reset(state)` | the decoder as after a reset of the DSP |
+| `adpcm_reference(state, sample)` | a reference byte came: decoding goes on from this sample |
+| `adpcm_decode(state, kind, byte, out)` | one DMA byte of the given kind into 2, 3 or 4 samples, returns their number |
+
+The state is a block of bytes whose inside belongs to the
+implementation. A copy of it is a second decoder, which is what the
+tests' encoder relies on. The header says nothing about how a code
+becomes a sample.
+
+**The decoder that is linked**, `win98/core/adpcm_silent.c`, turns every code
+into the middle (80h): the block has its length, its timing and its
+interrupt, and is silent.
+
+**Another decoder** takes one C file that implements the three
+functions, and `make ADPCM=<that file>` ([build.md](build.md) "The
+ADPCM decoder"). Nothing in `sbcore.c` changes. The host tests and
+SBTEST's ADPCM blocks follow by themselves, because they hold no
+decoding rule: their encoder finds each byte by trying all 256 values
+through the interface and keeping the one that comes nearest
+(`win98/tests/adpcm_enc.h`).
+
+Tested on the host: `test_sbcore` covers the lengths, the timing, the
+interrupts, the reference byte, blocks that go on, auto-init and
+pause. In the test VM `SBTEST /P4`, `/P26` and `/P2` check the
+interrupts from a DOS program.

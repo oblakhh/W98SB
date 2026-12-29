@@ -9,13 +9,15 @@
  *
  * Written for this project from the Sound Blaster Series Hardware
  * Programming Guide's register descriptions; VSBHDA and DOSBox were read
- * for behaviour, no code taken.
+ * for behaviour, no code taken. ADPCM is decoded behind adpcm.h by the
+ * implementation the build links (docs/design.md section 17, "ADPCM playback").
  *
  * C99 subset both GCC and Open Watcom compile (no VLAs, no compound
  * literals); single instance, not reentrant: the VxD calls it from the I/O
  * traps and from its time-out, which never interleave.
  */
 #include "sbcore.h"
+#include "adpcm.h"
 
 #define HZ          W98SB_TICK_HZ
 #define CHUNK       1024u
@@ -42,6 +44,10 @@ static struct {
     u8 brief;               /* a short single block whose end the environment announces (sbh_brief) */
     u8 flags;               /* W98SB_PCM_* */
     u8 bpf;                 /* bytes per frame */
+    u8 adpcm;               /* 0: PCM; ADPCM_*: the DMA bytes are Creative ADPCM codes */
+    u8 spb;                 /* samples a DMA byte holds: 1 for PCM, 2, 3 or 4 for ADPCM */
+    u8 ad_ref;              /* the next DMA byte is the reference byte */
+    u32 ad_credit;          /* samples whose time has passed and that did not fill a byte yet */
     u8 irq16;               /* which status bit the block end sets */
     u32 chan;
     u32 block_bytes, left;
@@ -67,6 +73,8 @@ static struct {
 } s;
 
 static u8 chunk[CHUNK];
+static u8 decoded[CHUNK];   /* a chunk of ADPCM bytes as 8-bit samples */
+static struct adpcm ad;     /* the ADPCM decoder's state (adpcm.h) */
 
 /* ------------------------------------------------------------ interrupt line */
 static void irq_update(int edge)
@@ -131,6 +139,23 @@ static void mixer_write(u8 v)
     }
 }
 
+/* ------------------------------------------------------------ ADPCM */
+#define ADPCM_REF   0x80    /* with the kind, for xfer_start: the transfer starts with a reference byte */
+
+/* n DMA bytes into samples: s.spb for each byte, one for the reference byte. Returns the samples. */
+static u32 adpcm_bytes(const u8 *src, u32 n, u8 *dst)
+{
+    u32 i = 0, m = 0;
+    if (n && s.ad_ref) {
+        s.ad_ref = 0;
+        adpcm_reference(&ad, src[0]);
+        dst[m++] = src[0];
+        i = 1;
+    }
+    for (; i < n; i++) m += adpcm_decode(&ad, s.adpcm, src[i], dst + m);
+    return m;
+}
+
 /* ------------------------------------------------------------ the transfer */
 static void xfer_stop(u32 now)
 {
@@ -140,8 +165,13 @@ static void xfer_stop(u32 now)
 
 static void xfer_bytes(u32 now, u32 bytes);
 
-static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silence)
+static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silence, u8 adpcm)
 {
+    /* ADPCM: a reference byte starts the decoder anew, a block without one goes on from the block before */
+    s.adpcm = (u8)(adpcm & 0x7F);
+    s.spb = (u8)(s.adpcm == ADPCM_4 ? 2 : s.adpcm == ADPCM_26 ? 3 : s.adpcm == ADPCM_2 ? 4 : 1);
+    s.ad_ref = (u8)((adpcm & ADPCM_REF) ? 1 : 0);
+    s.ad_credit = 0;
     s.flags = flags;
     s.bpf = (u8)(((flags & W98SB_PCM_16BIT) ? 2 : 1) * ((flags & W98SB_PCM_STEREO) ? 2 : 1));
     s.irq16 = (u8)((flags & W98SB_PCM_16BIT) ? 1 : 0);
@@ -162,13 +192,14 @@ static void xfer_start(u32 now, u8 flags, u8 autoinit, u32 block_bytes, u8 silen
     if (!silence) sbh_dma_prepare(s.chan);
     sbh_log("dsp: play %u Hz flags %x %s block %u bytes on DMA %u at tick %x", s.rate, flags,
             autoinit ? "auto-init" : "single", block_bytes, s.chan, now);
+    if (s.adpcm) sbh_log("dsp: ADPCM, %u samples a byte%s", s.spb, s.ad_ref ? ", reference byte" : "");
     sbh_wake();
     /* A single block shorter than 1 ms ends a few instructions after the
      * command (sbh_brief), or within it: programs that test the card with a
      * block of one byte wait for its interrupt in a counted loop, which a fast
      * CPU leaves long before the time-out runs (docs/design.md section 9,
      * "Findings that shaped the design"). */
-    if (!autoinit && (u64)(block_bytes / s.bpf) * 1000u < s.rate) {
+    if (!autoinit && (u64)(block_bytes / s.bpf) * s.spb * 1000u < s.rate) {
         if (sbh_brief()) s.brief = 1;
         else xfer_bytes(now, s.left);
     }
@@ -225,15 +256,17 @@ static void xfer_bytes(u32 now, u32 bytes)
     while (bytes && s.active) {
         n = bytes;
         if (n > s.left) n = s.left;
-        if (n > CHUNK) n = CHUNK;
+        if (n > CHUNK / s.spb) n = CHUNK / s.spb;
         if (s.silence) {
             got = n;
         } else {
             got = sbh_dma_read(s.chan, chunk, n);
             if (got) {
-                u32 rate = s.rate;
-                if (!sbh_pcm(s.flags, rate, now, chunk, got)) sbh_out(W98SB_REC_PCM, s.flags, now, &rate, 4, chunk, got);
-                sb_stats.pcm_bytes += got;
+                u32 rate = s.rate, m = got;
+                const u8 *pcm = chunk;
+                if (s.adpcm) { m = adpcm_bytes(chunk, got, decoded); pcm = decoded; }
+                if (!sbh_pcm(s.flags, rate, now, pcm, m)) sbh_out(W98SB_REC_PCM, s.flags, now, &rate, 4, pcm, m);
+                sb_stats.pcm_bytes += m;
             }
         }
         s.left -= got;
@@ -266,14 +299,14 @@ static u32 max_dt(void)
 {
     u32 lap = s.silence ? 0 : sbh_dma_lap(s.chan), lim = HZ / 1000u * SB_HOLE_MAX_MS, half;
     if (!lap || !s.rate || !s.bpf) return lim;
-    half = (u32)(((u64)lap * HZ) / ((u64)s.rate * s.bpf * 2u));
+    half = (u32)(((u64)lap * s.spb * HZ) / ((u64)s.rate * s.bpf * 2u));
     if (half < HZ / 1000u * SB_HOLE_MIN_MS) half = HZ / 1000u * SB_HOLE_MIN_MS;
     return half < lim ? half : lim;
 }
 
 static void xfer_run(u32 now)
 {
-    u32 dt, frames;
+    u32 dt, frames, bytes;
     u64 acc;
     if (!s.active || s.paused) { s.t_last = now; return; }
     dt = now - s.t_last;
@@ -285,7 +318,14 @@ static void xfer_run(u32 now)
     acc = (u64)dt * s.rate + s.frac;
     frames = (u32)(acc / HZ);
     s.frac = (u32)(acc % HZ);
-    xfer_bytes(now, frames * s.bpf);
+    if (!s.adpcm) { xfer_bytes(now, frames * s.bpf); return; }
+    /* ADPCM: a byte is taken when the time of all its samples has passed, the reference byte after one sample's */
+    frames += s.ad_credit;
+    bytes = 0;
+    if (s.ad_ref && frames) { bytes = 1; frames--; }
+    if (!s.ad_ref || bytes) { bytes += frames / s.spb; frames %= s.spb; }
+    s.ad_credit = frames;
+    xfer_bytes(now, bytes);
 }
 
 /* ------------------------------------------------------------ DSP */
@@ -307,6 +347,7 @@ static void dsp_reset(u32 now)
     s.block8 = 0x7FF;
     s.pend8 = s.pend16 = s.backlog = 0;
     s.t_end_n = 0;
+    adpcm_reset(&ad);
     irq_update(0);
     dsp_out(0xAA);
     sbh_out(W98SB_REC_RESET, 1, now, 0, 0, 0, 0);
@@ -324,6 +365,9 @@ static u8 dsp_params(u8 c)
     }
 }
 
+/* 1xh: 2 bit; 74h, 75h, 7Dh: 4 bit; 76h, 77h, 7Fh: 2.6 bit */
+static u8 adpcm_kind(u8 c) { return (u8)((c & 0xF0) == 0x10 ? ADPCM_2 : (c & 2) ? ADPCM_26 : ADPCM_4); }
+
 static void dsp_exec(u32 now)
 {
     static const char copyright[] = "COPYRIGHT (C) CREATIVE TECHNOLOGY LTD, 1992.";
@@ -338,7 +382,7 @@ static void dsp_exec(u32 now)
         if (mode & 0x20) fl |= W98SB_PCM_STEREO;
         if (mode & 0x10) fl |= W98SB_PCM_SIGNED;
         xfer_run(now);
-        xfer_start(now, fl, (u8)((c & 0x04) ? 1 : 0), len, 0);
+        xfer_start(now, fl, (u8)((c & 0x04) ? 1 : 0), len, 0, 0);
         return;
     }
     switch (c) {
@@ -347,19 +391,19 @@ static void dsp_exec(u32 now)
         break;
     case 0x14: case 0x91:                   /* 8-bit single cycle (91h: high speed, length from 48h) */
         xfer_run(now);
-        xfer_start(now, 0, 0, (c == 0x14 ? len : s.block8) + 1, 0);
+        xfer_start(now, 0, 0, (c == 0x14 ? len : s.block8) + 1, 0, 0);
         break;
     case 0x1C: case 0x90:                   /* 8-bit auto-init, length from 48h */
         xfer_run(now);
-        xfer_start(now, 0, 1, s.block8 + 1, 0);
+        xfer_start(now, 0, 1, s.block8 + 1, 0, 0);
         break;
-    case 0x16: case 0x17: case 0x74: case 0x75: case 0x76: case 0x77:   /* ADPCM single cycle: timed silence */
+    case 0x16: case 0x17: case 0x74: case 0x75: case 0x76: case 0x77:   /* ADPCM single cycle; odd: reference byte */
         xfer_run(now);
-        xfer_start(now, 0, 0, len + 1, 1);
+        xfer_start(now, 0, 0, len + 1, 0, (u8)(adpcm_kind(c) | ((c & 1) ? ADPCM_REF : 0)));
         break;
-    case 0x1F: case 0x7D: case 0x7F:        /* ADPCM auto-init: timed silence */
+    case 0x1F: case 0x7D: case 0x7F:        /* ADPCM auto-init with reference byte, length from 48h */
         xfer_run(now);
-        xfer_start(now, 0, 1, s.block8 + 1, 1);
+        xfer_start(now, 0, 1, s.block8 + 1, 0, (u8)(adpcm_kind(c) | ADPCM_REF));
         break;
     case 0x20: dsp_out(0x80); break;        /* direct ADC: silence */
     case 0x40: s.rate = 1000000u / (256u - s.par[0]); break;
@@ -367,7 +411,7 @@ static void dsp_exec(u32 now)
     case 0x48: s.block8 = len; break;
     case 0x80:                              /* silence for len + 1 samples, then the interrupt */
         xfer_run(now);
-        xfer_start(now, 0, 0, len + 1, 1);
+        xfer_start(now, 0, 0, len + 1, 1, 0);
         break;
     case 0xD0: case 0xD5:                   /* pause */
         xfer_run(now);
@@ -594,6 +638,7 @@ void sb_init(const struct sb_cfg *cfg, u8 *mixer)
     s.rate = 11025;
     s.block8 = 0x7FF;
     s.last_out = 0xAA;
+    adpcm_reset(&ad);
 }
 
 int sb_poll(u32 now)

@@ -24,8 +24,10 @@ version comes from `win98/include/version.h`.
 
 ## Build
 
-`make` compiles these files and `win98/core/`'s `sbcore.c`, `direct.c`
-and `timerfix.c` with Open Watcom's
+`make` compiles these files, `win98/core/`'s `sbcore.c`, `direct.c`
+and `timerfix.c` and the ADPCM decoder
+([docs/build.md](../../docs/build.md) "The ADPCM decoder")
+with Open Watcom's
 `wcc386`, links them with `wlink system win_vxd` and fixes the LE header
 with `tools/lefix.py`. The result is `build/win98/W98SB.VXD`. The
 reasons for the flags are in [docs/build.md](../../docs/build.md) "Flags

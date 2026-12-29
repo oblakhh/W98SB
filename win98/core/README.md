@@ -2,8 +2,9 @@
 
 This is the emulated Sound Blaster 16 as a DOS program sees it at its
 ports, in portable C: the DSP 4.05 (8- and 16-bit, single-cycle and auto-init
-playback, the SB and SB Pro commands, the timing of block ends and
-interrupts), the SB16 mixer with its interrupt status, the OPL3's register
+playback, the SB and SB Pro commands, ADPCM playback decoded to 8-bit
+samples (section 17), the timing of block ends and interrupts), the
+SB16 mixer with its interrupt status, the OPL3's register
 interface with the two timers (once for the DOS boxes and once for the
 System VM, section 16) and a copy of the registers as last written for
 a helper that starts later (section 12), the MPU-401 in UART mode. It knows nothing
@@ -18,6 +19,8 @@ cursor (section 11).
 | --- | --- |
 | `sbcore.h` | the interface: what the core calls (`sbh_*`) and what the environment calls (`sb_*`) |
 | `sbcore.c` | the core |
+| `adpcm.h` | the ADPCM decoder as the core uses it: a state and three functions, nothing about how a code becomes a sample ([docs/design.md](../../docs/design.md) section 17) |
+| `adpcm_silent.c` | the decoder that is linked: every code is silence |
 | `direct.h`, `direct.c` | the direct path: the play cursor extrapolated from the helper's cursor pairs, the samples converted and scaled to 16-bit stereo, silence behind the play cursor, the lead held against the two clocks' drift |
 | `timerfix.h`, `timerfix.c` | the timer fix's arithmetic ([docs/design.md](../../docs/design.md) section 15): the instruction that carries a control word for the timer, and what is taken out of Windows' clocks. The VxD and the helper use it, `win98/tests/test_timerfix.c` tests it |
 
@@ -27,3 +30,11 @@ Watcom) and the host tests `win98/tests/test_sbcore.c`,
 That is why the files stay in the C99 subset both compilers take
 ([docs/build.md](../../docs/build.md) "Flags and why"). `make test` runs
 the host tests.
+
+## The ADPCM decoder can be swapped
+
+`sbcore.c` knows `adpcm.h` and no decoder. The build links the one C
+file the Makefile's `ADPCM` names, by default `adpcm_silent.c`. With
+`make ADPCM=<your file>` another decoder takes its place, and neither
+the core nor the tests change
+([docs/build.md](../../docs/build.md) "The ADPCM decoder").

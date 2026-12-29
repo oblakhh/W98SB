@@ -12,6 +12,11 @@
  *   /A16  16-bit stereo 44100 Hz, auto-init DMA on the 16-bit channel
  *         (DSP 41h + B6h 30h), 2 s; counts IRQs (SB16 style, what Duke3D's
  *         sound library uses with a SB16 at 44 kHz)
+ *   /P4, /P26, /P2   one second of a 441 Hz triangle as Creative ADPCM with 4,
+ *         2.6 or 2 bits a sample, 11025 Hz mono, in two single-cycle blocks:
+ *         the first with the reference byte (DSP 75h, 77h, 17h), the second
+ *         without (74h, 76h, 16h), started when the first one's IRQ came. The
+ *         blocks are encoded at build time (adpcmgen.c)
  *
  * 16-bit real-mode DOS (SBTEST.EXE), or 32-bit protected mode under DOS/4GW
  * 1.97 (SBTEST32.EXE, needs DOS4GW.EXE beside it or on the PATH): the
@@ -21,7 +26,8 @@
  *
  * DSP reset (expects AAh), DSP version (E1h), a quiet ~460 Hz square wave,
  * the DMA count every ~110 ms. Exit 0: pass (single-cycle: the IRQ came;
- * auto-init: at least half the expected IRQs); 1: fail; 2: no DSP / setup.
+ * auto-init: at least half the expected IRQs; ADPCM: both IRQs came, the
+ * first not before 3/4 of the block's time); 1: fail; 2: no DSP / setup.
  */
 #include <stdio.h>
 #include "../ownotice.h"
@@ -33,6 +39,7 @@
 #include <malloc.h>
 
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned long u32;
+#include "adpcmtab.h"       /* the /P modes' ADPCM blocks, made by adpcmgen.c at build time (build.sh) */
 
 static u16 base = 0x220; static int irq = 5, dma = 1, hdma = 5;
 static volatile u16 irqs, insvc;
@@ -135,20 +142,27 @@ static u32 dma_address(int ch)
 int main(int argc, char **argv)
 {
     char *b = getenv("BLASTER"), *p;
-    int v1, v2, rc = 1, mode = 0, i;   /* 0 S8, 1 A8, 2 A16 */
-    u32 phys, t0, bytes, block, rate, expect;
+    int v1, v2, rc = 1, mode = 0, i;   /* 0 S8, 1 A8, 2 A16, 3 P4, 4 P26, 5 P2 */
+    int kind = 0, early = 0;            /* ADPCM: 4, 3 or 2; the first IRQ came too early */
+    u32 phys, t0, bytes, block, rate, expect, t_irq = 0, t_end = 0;
     u8 FARP *buf;
     u16 vec, lastc;
     u8 mask, mask1 = 0;
-    static const char *name[3] = { "S8 (8-bit single-cycle 11025 Hz mono)",
+    static const char *name[6] = { "S8 (8-bit single-cycle 11025 Hz mono)",
                                    "A8 (8-bit auto-init 22050 Hz mono)",
-                                   "A16 (16-bit auto-init 44100 Hz stereo)" };
+                                   "A16 (16-bit auto-init 44100 Hz stereo)",
+                                   "P4 (4-bit ADPCM single-cycle 11025 Hz mono)",
+                                   "P26 (2.6-bit ADPCM single-cycle 11025 Hz mono)",
+                                   "P2 (2-bit ADPCM single-cycle 11025 Hz mono)" };
 
     for (i = 1; i < argc; i++) {
         if (!stricmp(argv[i], "/S8")) mode = 0;
         else if (!stricmp(argv[i], "/A8")) mode = 1;
         else if (!stricmp(argv[i], "/A16")) mode = 2;
-        else { printf("usage: SBTEST [/S8|/A8|/A16]\n"); return 2; }
+        else if (!stricmp(argv[i], "/P4")) { mode = 3; kind = 4; }
+        else if (!stricmp(argv[i], "/P26")) { mode = 4; kind = 3; }
+        else if (!stricmp(argv[i], "/P2")) { mode = 5; kind = 2; }
+        else { printf("usage: SBTEST [/S8|/A8|/A16|/P4|/P26|/P2]\n"); return 2; }
     }
     if (b) for (p = b; *p; p++) {
         if (*p == 'A' || *p == 'a') base = (u16)strtoul(p + 1, NULL, 16);
@@ -199,8 +213,15 @@ int main(int argc, char **argv)
 
     if (mode == 0)      { rate = 11025; bytes = 11025; block = bytes; }
     else if (mode == 1) { rate = 22050; bytes = 8192; block = 4096; }
-    else                { rate = 44100; bytes = 16384; block = 8192; }
-    if (mode < 2) {
+    else if (mode == 2) { rate = 44100; bytes = 16384; block = 8192; }
+    else {              /* two blocks of half a second: the reference byte and block - 1 bytes, then block bytes */
+        const u8 *tab = kind == 4 ? adpcm_p4 : kind == 3 ? adpcm_p26 : adpcm_p2;
+        u16 k;
+        rate = 11025; block = kind == 4 ? adpcm_p4_block : kind == 3 ? adpcm_p26_block : adpcm_p2_block; bytes = 2 * block;
+        for (k = 0; k < (u16)bytes; k++) buf[k] = tab[k];
+    }
+    if (mode > 2) {
+    } else if (mode < 2) {
         u16 k, half = (u16)(rate / 920);
         for (k = 0; k < (u16)bytes; k++) buf[k] = ((k / half) & 1) ? 0xa0 : 0x60;
     } else {
@@ -208,7 +229,7 @@ int main(int argc, char **argv)
         for (k = 0; k < (u16)(bytes / 2); k++) s[k] = (((k / 2) / 48) & 1) ? 0x0c00 : -0x0c00;
     }
     /* expected IRQs: single-cycle 1; auto-init: bytes per second * 2 s / block */
-    expect = (mode == 0) ? 1 : (mode == 1 ? rate * 2 / block : rate * 4 * 2 / block);
+    expect = (mode == 0) ? 1 : mode > 2 ? 2 : (mode == 1 ? rate * 2 / block : rate * 4 * 2 / block);
 
     vec = (irq < 8) ? 8 + irq : 0x70 + irq - 8;
     picport = (irq < 8) ? 0x21 : 0xa1;
@@ -223,6 +244,12 @@ int main(int argc, char **argv)
         dsp_write(0x40); dsp_write((u8)(256 - 1000000UL / rate));
         t0 = ticks();
         dsp_write(0x14); dsp_write((u8)(bytes - 1)); dsp_write((u8)((bytes - 1) >> 8));
+    } else if (mode > 2) {
+        dma_setup(dma, phys, block, 0);
+        dsp_write(0x40); dsp_write((u8)(256 - 1000000UL / rate));
+        t0 = ticks();
+        dsp_write((u8)(kind == 2 ? 0x17 : kind == 3 ? 0x77 : 0x75));
+        dsp_write((u8)(block - 1)); dsp_write((u8)((block - 1) >> 8));
     } else if (mode == 1) {
         dma_setup(dma, phys, bytes, 1);
         dsp_write(0x40); dsp_write((u8)(256 - 1000000UL / rate));
@@ -238,8 +265,22 @@ int main(int argc, char **argv)
     }
     lastc = dma_count(mode == 2 ? hdma : dma);
     printf("sbtest: started, DMA count %04x addr %06lx, expecting %lu IRQ(s)%s\n", lastc,
-           dma_address(mode == 2 ? hdma : dma), expect, mode ? " in 2 s" : "");
-    while (ticks() - t0 < (mode ? 37u : 55u)) {   /* 2 s auto-init, up to 3 s single */
+           dma_address(mode == 2 ? hdma : dma), expect, mode == 1 || mode == 2 ? " in 2 s" : "");
+    while (mode > 2 && ticks() - t0 < 55u) {      /* ADPCM: the second block as soon as the first has ended */
+        u16 k;
+        for (k = 0; k < 11 && irqs < (t_irq ? 2 : 1); k++) delay(10);
+        if (irqs && !t_irq) {
+            t_irq = ticks() - t0;                 /* half a second: 9 ticks */
+            if (t_irq < 7) early = 1;
+            dma_setup(dma, phys + block, block, 0);
+            dsp_write((u8)(kind == 2 ? 0x16 : kind == 3 ? 0x76 : 0x74));
+            dsp_write((u8)(block - 1)); dsp_write((u8)((block - 1) >> 8));
+        }
+        printf("  %4lu ms: DMA count %04x  addr %06lx  irqs %u\n", (ticks() - t0) * 55, dma_count(dma),
+               dma_address(dma), irqs);
+        if (irqs >= 2) { t_end = ticks() - t0; break; }
+    }
+    while (mode < 3 && ticks() - t0 < (mode ? 37u : 55u)) {   /* 2 s auto-init, up to 3 s single */
         u16 c;
         delay(110);
         c = dma_count(mode == 2 ? hdma : dma);
@@ -255,6 +296,11 @@ int main(int argc, char **argv)
     outp(picport, mask);
     if (irq >= 8) outp(0x21, mask1);
     _dos_setvect(vec, oldvec);
+    if (mode > 2) {
+        printf("sbtest: the first block of %lu bytes (%lu ms) ended after %lu ms, the second after %lu ms\n", block,
+               (1 + (block - 1) * (kind == 4 ? 2 : kind == 3 ? 3 : 4)) * 1000UL / 11111UL, t_irq * 55, t_end * 55);
+        rc = (irqs == 2 && !early) ? 0 : 1;
+    } else
     if (mode == 0) rc = irqs ? 0 : 1;
     else rc = ((u32)irqs * 2u >= expect) ? 0 : 1;
     printf(rc == 0 ? "sbtest: PASS, %u IRQ(s) on IRQ %d (expected %lu)\n"

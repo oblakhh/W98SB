@@ -35,13 +35,13 @@ build container" below).
 
 | Output of `make` | What | Built with |
 | --- | --- | --- |
-| `build/win98/W98SB.VXD` | the driver: `win98/vxd/` and `win98/core/` (`sbcore.c`, `direct.c`, `timerfix.c`) | `wcc386`, `wlink system win_vxd`, `tools/lefix.py` |
+| `build/win98/W98SB.VXD` | the driver: `win98/vxd/` and `win98/core/` (`sbcore.c`, `direct.c`, `timerfix.c`, and the ADPCM decoder, "The ADPCM decoder" below) | `wcc386`, `wlink system win_vxd`, `tools/lefix.py` |
 | `build/win98/W98SBH.EXE` | the helper, with Nuked OPL3 and `win98/core/timerfix.c` linked in | MinGW, no C run-time |
 | `build/win98/W98SBUI.DLL` | the Settings page in Device Manager, a 16-bit DLL: `win98/devmgr/` | `wcc`, `wrc`, `wlink system windows_dll` |
 | `build/win98/W98RUN.EXE` | the test VM's runner | MinGW, no C run-time |
 | `build/win98/IRQHOG.VXD` | a test double that owns an IRQ | as `W98SB.VXD` |
 | `build/win98/WINFM.EXE` | a Windows program at the FM chip's ports, the test of `WinFM=1` | MinGW, no C run-time |
-| `build/dos/sbtest/` | `SBTEST.EXE`, `SBTEST32.EXE` with `DOS4GW.EXE` | `tools/dos/sbtest/build.sh` (Open Watcom) |
+| `build/dos/sbtest/` | `SBTEST.EXE`, `SBTEST32.EXE` with `DOS4GW.EXE` | `tools/dos/sbtest/build.sh` (Open Watcom, and the host's gcc for the ADPCM blocks) |
 | `build/dos/fmtest/FMTEST.EXE` | the OPL and MPU-401 test | `tools/dos/fmtest/build.sh` (Open Watcom) |
 | `build/dos/ticktest/TICKTEST.EXE` | the clock test's DOS program | `tools/dos/ticktest/build.sh` (Open Watcom) |
 
@@ -49,7 +49,7 @@ For a given Open Watcom and MinGW build the output is reproducible.
 
 `make test` builds and runs the seven host tests with the host's gcc (no
 Windows, no VM): `win98/tests/test_sbcore.c` against
-`win98/core/sbcore.c`, `test_latency.c` against
+`win98/core/sbcore.c` and the ADPCM decoder, `test_latency.c` against
 `win98/helper/latency.h`, `test_direct.c` against `win98/core/direct.c`,
 `test_dsmix.c` against `win98/helper/dsmix.h`, `test_timerfix.c`
 against `win98/core/timerfix.c`, `test_oplload.c` against
@@ -66,6 +66,29 @@ followed by `$W98SB_BUILD` when that is set (development builds,
 
 `make clean` removes `build/win98/`, the DOS programs and the kit. The
 test VM's images and `tmp/` stay.
+
+## The ADPCM decoder
+
+The core decodes ADPCM through `win98/core/adpcm.h`
+([design.md](design.md) section 17), and the build links exactly one
+implementation of that header: the C file the Makefile's variable
+`ADPCM` names. The default is `win98/core/adpcm_silent.c`, which plays
+every block as silence of the right length.
+
+    make                                   # the silent one
+    make ADPCM=win98/core/adpcm_mine.c     # another one
+
+Three things link that file: `W98SB.VXD` (as `adpcm.obj`), the host
+test `test_sbcore`, and `adpcmgen`, the host program
+that encodes the ADPCM blocks of `SBTEST /P4`, `/P26` and `/P2`
+(`tools/dos/sbtest/`). `make test` and `make kit` take the same
+variable, so give it to each of them.
+
+The file implements the three functions of `adpcm.h`, with a state that
+fits into `struct adpcm`, in the C99 subset of `win98/core/` and without
+the C library, floating point or memory allocation, because the VxD runs
+it in ring 0. Run `make clean` first. The tests hold no decoding rule,
+so they tell you whether the core counts right with it.
 
 ## Flags and why
 

@@ -13,6 +13,7 @@ its program reads it, writes its results to `C:\SB\RES\` and ends with
 | `sbtest240.bat` | the same beside Windows' own SB16 driver (`golden-snd.img`) | 240h, IRQ 7, DMA 3, 7 |
 | `dsp.bat` | `SBTEST /S8` alone: DSP reset and version | 220h |
 | `dma.bat` | `SBTEST /A8` and `/A16`: the DMA address and count as a program reads them | 220h |
+| `adpcm.bat` | `SBTEST /P4`, `/P26`, `/P2` and `SBTEST32 /P4`: a tone as ADPCM in each of the three kinds | 220h, IRQ 5, DMA 1 |
 | `fmtest.bat` | `FMTEST` at 388h, 220h and 228h, and the MPU-401 | 220h |
 | `fmkeep.bat` | `FMTEST`, a new helper with `/RESTART`, then `FMTEST /K`: the notes after the restart without their instruments written again (needs `EXTRA=build/dos/fmtest/FMTEST.EXE` and `HELPER=` with `/NODEV /WAV C:\SB\RES\MIX.WAV`) | 220h |
 | `at2.bat` | `FMTEST /R`, Adlib Tracker II's OPL detection, at 388h and 220h (needs `EXTRA=build/dos/fmtest/FMTEST.EXE`) | 220h |

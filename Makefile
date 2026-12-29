@@ -23,7 +23,13 @@ MINGW  ?= i686-w64-mingw32-gcc
 MCFLAGS := -O2 -march=i686 -mno-sse -mfpmath=387 -fno-asynchronous-unwind-tables -Wall -Wextra -Iwin98/include
 MLDFLAGS := -nostartfiles -nodefaultlibs -Wl,-e,_start@0 -Wl,--disable-dynamicbase,--disable-nxcompat,--no-insert-timestamp -s
 
-VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj $(VOUT)/direct.obj $(VOUT)/timerfix.obj
+# The ADPCM decoder behind win98/core/adpcm.h: the one C file that implements
+# it (docs/build.md "The ADPCM decoder"). The VxD, the core's host tests and
+# SBTEST's block generator link this file and no other decoder.
+ADPCM  ?= win98/core/adpcm_silent.c
+ADPCM_DEPS := $(wildcard $(dir $(ADPCM))*.c $(dir $(ADPCM))*.h)
+
+VOBJS  := $(VOUT)/main.obj $(VOUT)/vmm.obj $(VOUT)/log.obj $(VOUT)/sbcore.obj $(VOUT)/adpcm.obj $(VOUT)/direct.obj $(VOUT)/timerfix.obj
 VHDRS  := $(wildcard win98/vxd/*.h win98/core/*.h win98/include/*.h)
 
 all: $(OUT)/W98SB.VXD $(OUT)/IRQHOG.VXD $(OUT)/W98RUN.EXE $(OUT)/WINFM.EXE $(OUT)/W98SBH.EXE $(OUT)/W98SBUI.DLL dos
@@ -34,6 +40,10 @@ $(VOUT)/%.obj: win98/vxd/%.c $(VHDRS)
 $(VOUT)/sbcore.obj $(VOUT)/direct.obj $(VOUT)/timerfix.obj: $(VOUT)/%.obj: win98/core/%.c $(VHDRS)
 	@mkdir -p $(VOUT)
 	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $<
+
+$(VOUT)/adpcm.obj: $(ADPCM) $(ADPCM_DEPS) $(VHDRS) Makefile
+	@mkdir -p $(VOUT)
+	$(WENV) wcc386 $(VCFLAGS) -fo=$@ $(ADPCM)
 
 $(VOUT)/w98sb.lnk: Makefile
 	@mkdir -p $(VOUT)
@@ -102,13 +112,13 @@ $(OUT)/W98SBUI.DLL: win98/devmgr/w98sbui.c win98/devmgr/w98sbui.rc win98/devmgr/
 	$(UWENV) wrc -q -bt=windows $(UOUT)/w98sbui.res $@
 
 dos:
-	WATCOM=$(WATCOM) tools/dos/sbtest/build.sh > /dev/null
+	WATCOM=$(WATCOM) ADPCM=$(ADPCM) tools/dos/sbtest/build.sh > /dev/null
 	WATCOM=$(WATCOM) tools/dos/fmtest/build.sh > /dev/null
 	WATCOM=$(WATCOM) tools/dos/ticktest/build.sh > /dev/null
 
 test:
 	@mkdir -p $(OUT)
-	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_sbcore.c win98/core/sbcore.c -o $(OUT)/test_sbcore
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_sbcore.c win98/core/sbcore.c $(ADPCM) -o $(OUT)/test_sbcore
 	$(OUT)/test_sbcore
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_latency.c -o $(OUT)/test_latency
 	$(OUT)/test_latency

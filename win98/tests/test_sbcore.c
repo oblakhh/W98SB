@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "sbcore.h"
+#include "adpcm_enc.h"       /* ADPCM test data, made by trying through the decoder the build links */
 
 static u8 mixer[256];
 static u8 dmabuf[65536];
@@ -55,6 +56,15 @@ int sbh_brief(void) { briefs++; return brief_defer; }
 void sbh_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); puts(""); }
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+
+/* a tone of amp around 128, per samples a period (integer arithmetic: a parabola for each half) */
+static u8 tone(u32 i, u32 per, int amp)
+{
+    int x = (int)(i % per), h = (int)per / 2, y;
+    if (x < h) y = 4 * x * (h - x);
+    else { x -= h; y = -4 * x * (h - x); }
+    return (u8)(128 + y * amp / (h * h));
+}
 
 static u32 now;
 static void ms(u32 n) { u32 i; for (i = 0; i < n; i++) { now += W98SB_TICK_HZ / 1000; sb_poll(now); } }
@@ -371,6 +381,129 @@ int main(void)
         CHECK(sb_stats.held == h0 + 1 && sb_stats.pcm_bytes - b0 >= 545 && sb_stats.pcm_bytes - b0 <= 555);
         while (irq_line) sb_read(0x0E, now);
         reset(); sb_read(0x0A, now); dma_auto = 0;
+    }
+
+    /* ADPCM (docs/design.md section 17): a tone in each kind through the card. The test's encoder
+       finds the bytes by trying them through the decoder interface (adpcm_enc.h), so the checks
+       hold for whichever decoder is linked: the card passes the reference byte to the decoder and
+       plays it as the first sample, gives every byte to the decoder once and in order, and raises
+       the interrupt when the last sample's time is over. */
+    {
+        static u8 pcm[4096], model[4096], enc[4096];
+        static const struct { u8 kind, cmd; u32 per; int amp; } t[] = {
+            { ADPCM_4, 0x75, 40, 100 },                     /* 275 Hz at 10989 Hz */
+            { ADPCM_26, 0x77, 60, 80 },
+            { ADPCM_2, 0x17, 100, 60 },
+        };
+        struct adpcm st;
+        u32 k, n, bytes;
+        reset(); sb_read(0x0A, now);
+        dma_auto = 0; dma_masked = 0;
+        dsp(0xD1); dsp(0x40); dsp(165);                     /* 10989 Hz */
+        for (k = 0; k < 3; k++) {
+            u32 per = adpcm_enc_spb(t[k].kind);
+            bytes = 1 + 3000 / per;
+            n = 1 + (bytes - 1) * per;
+            for (i = 0; i < n; i++) pcm[i] = tone(i, t[k].per, t[k].amp);
+            adpcm_reset(&st);
+            CHECK(adpcm_enc_ref(&st, t[k].kind, pcm, bytes, enc, model) == n);
+            memcpy(dmabuf, enc, bytes);
+            dma_pos = 0; dma_count = bytes; cap = 1; cap_n = 0; irq_edges = 0; pcm_flags = 0xFF;
+            dsp(t[k].cmd); dsp((u8)(bytes - 1)); dsp((u8)((bytes - 1) >> 8));
+            /* n samples at 10989 Hz: the interrupt when the last sample's time is over, not 2 ms before */
+            ms(n * 1000 / 10989 - 1);
+            CHECK(irq_edges == 0 && cap_n < n);
+            ms(3);
+            CHECK(irq_edges == 1 && cap_n == n && dma_count == 0);
+            CHECK(pcm_flags == 0 && pcm_rate == 10989);     /* what leaves the card is 8-bit unsigned mono */
+            CHECK(sb_poll(now) == 0);
+            sb_read(0x0E, now);
+            cap = 0;
+            CHECK(capbuf[0] == enc[0] && !memcmp(capbuf, model, n));
+        }
+    }
+
+    /* ADPCM blocks: the first with the reference byte, the next without go on from the decoder's
+       state; pause and continue; a channel that gives nothing; a block of one byte */
+    {
+        static u8 pcm[2048], model[2048], enc[2048];
+        struct adpcm st;
+        u32 b0;
+        for (i = 0; i < 2001; i++) pcm[i] = tone(i, 50, 90);
+        adpcm_reset(&st);
+        CHECK(adpcm_enc_ref(&st, ADPCM_4, pcm, 501, enc, model) == 1001);                   /* the first block */
+        CHECK(adpcm_enc_bytes(&st, ADPCM_4, pcm + 1001, 500, enc + 501, model + 1001) == 1000);   /* the second goes on */
+        memcpy(dmabuf, enc, 1001);
+        cap = 1; cap_n = 0; irq_edges = 0;
+        dma_pos = 0; dma_count = 501;
+        dsp(0x75); dsp(0xF4); dsp(0x01);                    /* 501 bytes: 1001 samples, 91.1 ms */
+        ms(40);
+        b0 = cap_n;
+        CHECK(b0 > 420 && b0 < 450 && (b0 & 1));            /* the reference and whole bytes of two */
+        dsp(0xD0);                                          /* pause: the card stands still */
+        ms(100);
+        CHECK(cap_n == b0 && irq_edges == 0 && sb_poll(now) == 0);
+        dsp(0xD4);
+        ms(49); CHECK(irq_edges == 0);
+        ms(4); CHECK(irq_edges == 1 && cap_n == 1001 && dma_count == 0);
+        sb_read(0x0E, now);
+        dma_count = 500;                                    /* the next block, as from the interrupt handler */
+        dsp(0x74); dsp(0xF3); dsp(0x01);                    /* 500 bytes: 1000 samples, 91.0 ms */
+        dma_masked = 1; ms(20); CHECK(cap_n == 1001);       /* a masked channel: the DSP waits */
+        dma_masked = 0;
+        ms(89); CHECK(irq_edges == 1);
+        ms(3); CHECK(irq_edges == 2 && cap_n == 2001);
+        sb_read(0x0E, now);
+        CHECK(!memcmp(capbuf, model, 2001));
+        /* one byte with the reference command is the reference alone: one sample, the interrupt at once */
+        cap_n = 0; irq_edges = 0; dma_count = 1; dma_pos = 0;
+        dsp(0x75); dsp(0); dsp(0);
+        CHECK(irq_edges == 1 && cap_n == 1 && capbuf[0] == enc[0] && dma_count == 0);
+        sb_read(0x0E, now);
+        /* a reset of the DSP resets the decoder: a block without reference byte then gives what a
+           fresh decoder gives */
+        reset(); sb_read(0x0A, now);
+        dsp(0xD1); dsp(0x40); dsp(165);
+        adpcm_reset(&st);
+        for (i = 0, j = 0; i < 100; i++) j += adpcm_decode(&st, ADPCM_26, enc[i], model + j);
+        cap_n = 0; irq_edges = 0; dma_count = 100; dma_pos = 0;
+        dsp(0x76); dsp(99); dsp(0);
+        ms(30);
+        CHECK(irq_edges == 1 && cap_n == 300 && j == 300 && !memcmp(capbuf, model, 300));
+        sb_read(0x0E, now);
+        cap = 0;
+    }
+
+    /* ADPCM auto-init: 7Dh, 7Fh, 1Fh with blocks of 200 bytes from a looping buffer of 400. The
+       first block is the reference and 199 bytes, each later one 200 bytes. The card stays on the
+       clock: after one second 10989 samples, and an interrupt for every block that ended. */
+    {
+        static const struct { u8 cmd; u32 per; } t[] = { { 0x7D, 2 }, { 0x7F, 3 }, { 0x1F, 4 } };
+        u32 k, b0, want;
+        for (k = 0; k < 3; k++) {
+            reset(); sb_read(0x0A, now);
+            memset(dmabuf, 0, 400);
+            dma_pos = 0; dma_count = dma_base_count = 400; dma_auto = 1; dma_masked = 0;
+            irq_edges = 0; e = 0;
+            dsp(0xD1); dsp(0x40); dsp(165);
+            dsp(0x48); dsp(199); dsp(0);
+            b0 = sb_stats.pcm_bytes;
+            dsp(t[k].cmd);
+            for (i = 0; i < 1000; i++) {
+                ms(1);
+                if (irq_line) { e++; sb_read(0x0E, now); }
+            }
+            want = (10989 - (1 + 199 * t[k].per)) / (200 * t[k].per) + 1;
+            CHECK(e == want && (u32)irq_edges == want);
+            CHECK(sb_stats.pcm_bytes - b0 > 10989 - 6 && sb_stats.pcm_bytes - b0 <= 10989);
+            CHECK(pcm_flags == 0 && pcm_rate == 10989);
+            dsp(0xDA);                                      /* leave auto-init: one more block end, then it stops */
+            ms(80);
+            CHECK((u32)irq_edges == want + 1 && sb_poll(now) == 0);
+            sb_read(0x0E, now);
+            dma_auto = 0;
+        }
+        reset(); sb_read(0x0A, now);
     }
 
     printf("test_sbcore: %s\n", fails ? "FAILED" : "all checks pass");
