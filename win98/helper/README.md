@@ -29,6 +29,7 @@ The protocol is in [docs/design.md](../../docs/design.md) sections 4 and
 | File | What |
 | --- | --- |
 | `w98sbh.c` | the helper |
+| `waveq.h` | finds gaps in what the card plays and decides when the waveOut queue grows, checked on the host by `win98/tests/test_waveq.c` |
 | `latency.h` | the delay control: the decision once per 250 ms, the same for digital sound and FM, checked on the host by `win98/tests/test_latency.c` |
 | `dsmix.h` | the mix in a DirectSound buffer: what to render and where each round, silence behind the play cursor, the FM cursor against the VxD's clock, checked on the host by `win98/tests/test_dsmix.c` |
 | `sysini.h` | the `[W98SB]` section in the text of `SYSTEM.INI`: added, completed or taken out, a line that an earlier installer moved into it put back, other lines untouched, checked on the host by `win98/tests/test_sysini.c` |

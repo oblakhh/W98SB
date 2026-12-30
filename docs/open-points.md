@@ -60,8 +60,10 @@ row in [design.md](design.md) section 10 as well.
   and the write cursor, and then the time-outs that come 5 to 10 ms
   late crackle until `/DL 10` is set. A driver may copy the buffer to
   the card in `Unlock`, and then nothing the VxD writes is heard. On
-  the compatible path, drivers that play from a large DMA buffer need
-  a longer queue (`/Q`). Reports from other PCs would settle it, each
+  the compatible path the queue grows by itself where a driver needs more
+  ([design.md](design.md) section 4), which one real PC with a WDM
+  driver has shown (Intel HD Audio).
+  Reports from other PCs would settle it, each
   with the exported log and what was heard, written into
   [compat.md](compat.md).
 - **The DirectSound buffer's memory once the helper or the buffer is

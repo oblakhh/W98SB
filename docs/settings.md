@@ -24,8 +24,8 @@ The everyday options:
 | Option | Effect |
 | --- | --- |
 | `/V dB` | Volume boost on digital sound and FM in dB, -24 to 24, for example `/V 9` or `/V -6` (quieter). Loud peaks are bent softly instead of clipped. MIDI is not affected. Without `/V` the choice "Volume boost" on the Settings page counts (Off after the installation). |
-| `/Q ms` | Compatible path: how much sound is kept queued for Windows (60 with the choice Balanced). Less means less delay. A driver that plays in bursts needs more (`/Q 100`, `/Q 200`). |
-| `/P ms` | Compatible path: how much digital sound the helper keeps in reserve (30 with Balanced, 5 to 300). Less means less delay, but on a busy PC you may hear a short gap now and then. |
+| `/Q ms` | Compatible path: how much sound is kept queued for Windows (60 with the choice Balanced). Less means less delay. Without `/Q` the helper starts with the choice's value and raises it by itself, up to 200, when the sound card's driver needs more and the sound has gaps. When the game's DOS box closes it goes back. With `/Q` it stays as you set it. |
+| `/P ms` | Compatible path: how much digital sound the helper keeps in reserve (30 with Balanced, 5 to 300). Less means less delay, but on a busy PC you may hear a short gap now and then. It grows together with `/Q`, unless you set it. |
 | `/M ms` | MIDI bytes are sent this long after the game wrote them (default 40, at most 500). The music's rhythm then stays even when the helper is held up briefly. |
 | `/IDLE ms` | Close the sound device when no DOS program has played anything for this long (default 3000). MIDI and DirectSound close after ten times as long. `/IDLE 0` keeps them open all the time. |
 | `/NODS` | Do not use DirectSound at all. Everything then plays on the compatible path. The check box "Always use compatible path" on the Settings page does the same. |

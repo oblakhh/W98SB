@@ -375,9 +375,11 @@ page's choice.
 
 ### Choppy sound or bursts
 
-Choose Relaxed on the Settings page in Device Manager. If the sound
-still comes in bursts, the helper's queue can be made longer than that
-(`SETTINGS.TXT`, `/Q`).
+Some sound card drivers, WDM drivers for one, need more sound waiting
+than others. W98SB notices that and buffers more by itself, so a game's
+first seconds may have gaps that then stop. If they come back each time
+you play, or do not stop, choose Relaxed on the Settings page in Device
+Manager.
 
 ### The sound comes late
 

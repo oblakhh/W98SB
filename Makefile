@@ -85,7 +85,7 @@ $(OUT)/opl3.o: win98/helper/nuked/opl3.c win98/helper/nuked/opl3.h win98/helper/
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) -O3 $(OPLFLAGS) -c $< -o $@
 
-$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h win98/helper/dsmix.h win98/helper/oplload.h win98/helper/blaster.h win98/helper/sysini.h win98/core/timerfix.c win98/core/timerfix.h $(OUT)/opl3.o win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/w98sbcfg.h win98/include/version.h
+$(OUT)/W98SBH.EXE: win98/helper/w98sbh.c win98/helper/latency.h win98/helper/waveq.h win98/helper/dsmix.h win98/helper/oplload.h win98/helper/blaster.h win98/helper/sysini.h win98/core/timerfix.c win98/core/timerfix.h $(OUT)/opl3.o win98/helper/nuked/opl3.h win98/include/w98sb.h win98/include/w98sbcfg.h win98/include/version.h
 	@mkdir -p $(OUT)
 	$(MINGW) $(MCFLAGS) $(OPLFLAGS) -Iwin98/helper -Iwin98/core win98/helper/w98sbh.c win98/core/timerfix.c $(OUT)/opl3.o $(MLDFLAGS) \
 	    -Wl,--subsystem,windows -lkernel32 -luser32 -ladvapi32 -lwinmm -lgcc -o $@
@@ -124,6 +124,8 @@ test:
 	$(OUT)/test_adpcm
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_latency.c -o $(OUT)/test_latency
 	$(OUT)/test_latency
+	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_waveq.c -o $(OUT)/test_waveq
+	$(OUT)/test_waveq
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/core win98/tests/test_direct.c win98/core/direct.c -o $(OUT)/test_direct
 	$(OUT)/test_direct
 	gcc -O1 -g -Wall -Wextra -Iwin98/include -Iwin98/helper win98/tests/test_dsmix.c -o $(OUT)/test_dsmix

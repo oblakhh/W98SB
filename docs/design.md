@@ -471,6 +471,40 @@ ahead to the newest data. Neither side locks or waits.
   FM cursor jumps. Digital sound and FM follow the same rule with the
   same numbers, so neither moves against the other. The helper's `/LOG`
   shows both delays.
+- **The queue grows by itself** (`win98/helper/waveq.h`). How much a
+  driver needs queued differs, and the helper cannot ask. Windows'
+  mixer for WDM drivers takes blocks early and hands them back late, so
+  the card can run out of sound although the helper always comes in time
+  and never finds the whole queue played. A gap shows in the time: a
+  card that plays without a break finishes 10 ms of blocks in 10 ms. So
+  the helper compares the blocks finished with a clock (the CPU's
+  counter where the VxD trusts it, else `timeGetTime`). The lag between
+  them swings, but its smallest value per 250 ms stays the same, and a
+  gap raises it for good. A growth of 7 ms or more that two windows show
+  is a gap. After two windows with gaps within 4 s the queue grows by
+  20 ms, up to 200 ms, and the digital sound's reserve before the mix by
+  10 ms, because such drivers also take sound in lots. Gaps of a round
+  that came later than the queue lasts do not count: a longer queue is
+  not the cure for a rare hold-off. When the DOS box that uses the card
+  closes (the VxD counts these in `vm_ends`), the queue and the reserve
+  go back to their first length, because the next game may do with less:
+  with the same driver Doom stays at 80 ms where Duke Nukem 3D goes to
+  140 ms. From then until the next game's first sound the helper does not
+  look for gaps: it still plays silence for a few seconds, whose gaps
+  nobody hears and which would make the queue grow again. Games started one after the other from one DOS prompt share the
+  grown queue. `/Q` keeps it fixed. A single gap of one block after 20
+  calm seconds looks like the drift of the two clocks and is not
+  counted. The helper's log has the gaps and the growth in the line
+  `helper: waveOut's gaps by the clock`, and the page shows the grown
+  figure. In the test VM, 50 s of Duke Nukem 3D with Balanced: through a
+  WDM driver on QEMU's HD Audio the recording has 644 short silences
+  with the queue kept at 60 ms and 4 to 7 with the growing one, which
+  ends at 120 ms. Windows' own SB16 driver, which plays in bursts, is
+  silent for 18 of 52 s with 60 ms, for 1.5 s with the growing queue
+  (200 ms at the end) and for 1.2 s with `/Q 200`. On a real PC with
+  Intel HD Audio and a WDM driver, 380 s of Duke Nukem 3D have gaps in 4
+  windows once the queue has grown to 120 ms, and 545 s of Doom in 2 with
+  80 ms.
 - The two clocks drift (the emulated card's clock for the SB, the sound
   card's crystal for the output). A sound card slower than the emulated
   card's clock fills the FIFO slowly, and the 2 % drain takes it out. A
@@ -707,8 +741,8 @@ The VxD and the helper come from the same kit and are replaced
 together. A helper that finds another interface version says so in its
 log (`W98SB.VXD is of another version than W98SBH.EXE`) and ends, and
 the Settings page then says `Not loaded (W98SBH.EXE is of another
-version)`. The version is 4 since the shared memory ends with the FM
-chip's registers (`opl_reg`, section 12). The helper takes the fields
+version)`. The version is 5 since the shared memory ends with the count
+of closed DOS boxes (`vm_ends`, section 4). The helper takes the fields
 at the memory's end only when the size the VxD names reaches that far,
 and that size is the whole structure's, so a longer structure needs a
 new version.
@@ -962,7 +996,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **MIT license** for the repository's own code and documents. | The project is meant to be used and changed freely. Nuked OPL3 and SoX's ADPCM codec keep their LGPL. |
 | **VPICD's shared virtual IRQ, and nothing else**: when the IRQ is taken by a driver that does not share it, the game gets no interrupt and the log says so. | It is VPICD's own path and plays every game tried on a real PC, also on a PCI sound card's shared IRQ. Delivering the interrupt without VPICD beside such a driver was tried and is not in the code: games that read the in-service register ignore it, and DOS/4GW games crackle or crash (section 5). A free IRQ is an easier fix for the user than a half-working emulation. |
 | **The helper keeps its delay where it belongs**: digital sound 30 ms before the mix, FM 20 ms after its time stamp, an excess drained 2 % faster up to 70 ms and skipped beyond, the same rule for both. | Without it a pause of the helper leaves its backlog for the rest of the session: 200 to 500 ms between picture and sound in Duke Nukem 3D on a real PC. A skipped burst is better than sound that comes late, and the same rule keeps digital sound and FM together (section 4). |
-| **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. Drivers with a large DMA buffer need `/Q 200`. |
+| **The helper's queue defaults to 60 ms** (`/Q`). | No bursts with a PCI sound card's driver, and less delay than 100 ms. A driver that needs more gets it: the queue grows by itself up to 200 ms (section 4). |
 | **The helper closes its sound devices when idle** (`/IDLE`, 3 s, MIDI 30 s). | With the stream always open, a hung Windows leaves the card looping its last buffer as noise for hours (section 4). |
 | **The IRQ is claimed when a DOS program first uses the card**, not at `Device_Init`. | Claimed early, it makes a sound card driver on the same IRQ fail. Claimed late, the real card keeps its IRQ, and W98SB shares it or, when the driver does not share, leaves it and asks for another IRQ (section 5). |
 | **An OPL timer also runs out after its share of status reads** (2.5 us each, `OPL_READ_TICKS`), not only after its real time. | Programs time the wait with status reads and the VGA's retrace, which VMs and windowed DOS boxes fake. The report that Adlib Tracker II did not find the OPL came from a user's VMware. On a real PC the real time still decides. |

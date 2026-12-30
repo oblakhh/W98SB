@@ -69,6 +69,7 @@
 #include "w98sbcfg.h"
 #include "nuked/opl3.h"
 #include "latency.h"
+#include "waveq.h"
 #include "dsmix.h"
 #include "oplload.h"
 #include "blaster.h"
@@ -81,6 +82,7 @@ typedef long long s64;
 #define BLOCK       441             /* frames per waveOut block: 10 ms */
 #define NBUF        64
 #define TARGET      6               /* blocks kept queued in waveOut by default (60 ms); /Q ms changes it */
+#define TARGET_MAX  20              /* the queue grows by itself up to this (waveq.h), unless /Q sets it */
 #define FIFO        32768           /* PCM frames, a power of two (743 ms) */
 #define PCM_MS      30              /* digital sound waiting before the mix; /P ms changes it */
 #define IDLE_MS     3000            /* waveOut closes after this long with nothing to play; /IDLE ms */
@@ -110,6 +112,14 @@ static HANDLE wavf = INVALID_HANDLE_VALUE;
 static u32 wav_bytes;
 static const char *log_path;
 static int g_target = TARGET;
+static struct waveq wq;                 /* does the card play all the time? (waveq.h) */
+static u64 wq_t0;                       /* the clock when the queue was first filled */
+static u32 wq_blocks;                   /* blocks given to waveOut since then; 0: not started */
+static u32 wq_n, wq_ms, wq_held_n, wq_grown, wq_back_n;
+static int wq_base, wq_most;             /* the queue as it starts and the longest it was, in blocks */
+static u32 wq_pcm_base;                 /* pcm_target as it starts */
+static u32 vm_ends;                     /* shm->vm_ends as last seen */
+static int wq_rest;                     /* the game's DOS box closed and no other has played yet */
 
 /* statistics */
 static u32 n_pcm_rec, n_pcm_frames, n_opl, n_midi, n_lapped, n_underrun, n_dropped, n_blocks, n_midi_msgs, n_resync;
@@ -173,6 +183,7 @@ static u32 dsm_tie[5], dsm_gapms[6];
 static s16 fifo[FIFO][2];
 static u32 fifo_rd, fifo_n;
 static int playing;
+static u32 pcm_hold;                    /* so many blocks do not start the digital sound (the queue grows) */
 static u32 pcm_target = MS_FRAMES(PCM_MS);  /* frames: the FIFO's level after a block */
 static u32 pcm_frac;                        /* 16.16 between fifo[fifo_rd] and the next */
 static int pcm_drain;                       /* read 2 % faster until the level is back */
@@ -628,7 +639,8 @@ static void render(s16 *out, u32 n)
     fl = vol(0x34) * ml >> 15; fr = vol(0x35) * mr >> 15;
     memset(fm, 0, n * 4);
     opl_render(fm, n);
-    if (!playing && fifo_n >= pcm_target) playing = 1;
+    if (pcm_hold) pcm_hold--;
+    else if (!playing && fifo_n >= pcm_target) playing = 1;
     for (i = 0; i < n; i++) {
         a = fm[i * 2] * fl >> 14;               /* the synthesizer's level is low: + 6 dB */
         b = fm[i * 2 + 1] * fr >> 14;
@@ -969,8 +981,12 @@ static void save_log(const char *dev)
              pcm_lvl[0], pcm_lvl[1], pcm_lvl[2], pcm_lvl[3], pcm_lvl[4], pcm_lvl[5],
              pcm_lvl_n ? (u32)(pcm_lvl_sum / pcm_lvl_n) : 0, pcm_lvl_max, pcm_drain_frames * 10u / (RATE / 100u),
              pcm_jumps, pcm_jump_frames * 10u / (RATE / 100u));
-        fput(f, "helper: the card ran dry %lu times, %lu ms in all (the helper did not get to run in time)\r\n",
+        fput(f, "helper: the whole queue had played %lu times when the helper came, %lu ms in all (it did not get to run in time)\r\n",
              n_dry, n_dry_ms);
+        fput(f, "helper: waveOut's gaps by the clock: in %lu windows of %lu ms, %lu ms in all, in %lu of them the helper came "
+             "too late; the queue grew by itself %lu times, from %lu to %lu ms at most, and went back %lu times%s\r\n", wq_n, (u32)(WQ_WIN_US / 1000), wq_ms,
+             wq_held_n, wq_grown, (u32)wq_base * 10, (u32)wq_most * 10, wq_back_n,
+             cfg_over & 1 ? " (/Q: it stays as set)" : "");
         fput(f, "helper: fm later than %lu ms after its time stamps, per %lu ms: <=10 ms %lu, <=20 %lu, <=40 %lu, "
              "<=80 %lu, <=160 %lu, more %lu; most %lu ms; caught up %lu ms gradually, skipped %lu times, %lu ms\r\n",
              (u32)((u64)OPL_LAT * 1000 / W98SB_TICK_HZ), (u32)LAT_WIN_MS, fm_lag[0], fm_lag[1], fm_lag[2], fm_lag[3],
@@ -1201,6 +1217,7 @@ static void wave_open(WAVEFORMATEX *wfx)
         hdr[i].dwFlags |= WHDR_DONE;
     }
     n_wave_open++;
+    wq_blocks = 0;
 }
 
 /* every block the driver had has been played */
@@ -1951,7 +1968,8 @@ void __stdcall start(void)
             idle_ms = m;
         }
     }
-    g_target = target;
+    g_target = wq_base = wq_most = target;
+    wq_pcm_base = pcm_target;
     stop = CreateEventA(NULL, TRUE, FALSE, "W98SBH_STOP");
     if (GetLastError() == ERROR_ALREADY_EXISTS) ExitProcess(2);     /* one instance */
     ev[0] = stop;
@@ -1975,6 +1993,7 @@ void __stdcall start(void)
     shm_bytes = info.shm_bytes;
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
+    vm_ends = shm->vm_ends;
     timer_switch();
     winfm_switch();
     blaster_check();
@@ -2009,7 +2028,8 @@ void __stdcall start(void)
     vq_t = last = timeGetTime();
     while ((r = WaitForMultipleObjects(nev, ev, FALSE, wait)) != WAIT_OBJECT_0) {
         u32 before = n_pcm_rec, before_opl = n_opl, before_midi = n_midi, gap;
-        int active, feed;
+        int active, feed, grow, late;
+        u32 us_lost;
         if (r == WAIT_OBJECT_0 + 1) save_log(devname);   /* /SAVELOG: the log now, the sound plays on */
         work_t0 = tsc();
         now = timeGetTime();
@@ -2085,18 +2105,62 @@ void __stdcall start(void)
             gaps[gap <= 10 ? 0 : gap <= 20 ? 1 : gap <= 40 ? 2 : gap <= 80 ? 3 : gap <= 160 ? 4 : 5]++;
         }
         if (active) mix_last = dsm_on ? 1 : hwo ? 2 : mix_last;
+        if (hwo && !feed) wq_blocks = 0;        /* the queue runs out on purpose */
+        if (vm_ends != shm->vm_ends) {          /* the game's DOS box closed: the next game may do with a shorter queue */
+            vm_ends = shm->vm_ends;
+            wq_rest = 1;
+            if (target > wq_base) {
+                g_target = target = wq_base;
+                pcm_target = wq_pcm_base;
+                wq_back_n++;
+            }
+        } else if (wq_rest && (n_pcm_rec != before || n_opl != before_opl)) {
+            wq_rest = 0;                        /* the next game plays: measure anew */
+            wq_blocks = 0;
+        }
         if (dsm_on) {
             vq = 0;
             dsm_round(now);
         } else if (hwo && feed) {
             queued = 0;
             for (i = 0; i < NBUF; i++) if (!(hdr[i].dwFlags & WHDR_DONE)) queued++;
+            {   /* the card's time against the CPU's clock, or against Windows' where the CPU has none to rely on */
+                int by_tsc = shm_bytes >= sizeof *shm && shm->clk.khz;
+                u64 t = by_tsc ? tsc() : timeGetTime();
+                u32 us;
+                if (!wq_blocks) { wq_t0 = t; waveq_start(&wq, 0); }
+                us = by_tsc ? (u32)((t - wq_t0) * 1000u / shm->clk.khz) : ((u32)t - (u32)wq_t0) * 1000u;
+                late = gap >= (u32)target * 10u;        /* a gap then is the helper's, not the queue's */
+                /* after a game only silence plays until the device closes, and its gaps call for nothing */
+                us_lost = grow = 0;
+                if (!wq_rest) us_lost = waveq_see(&wq, us, (s32)(us - (wq_blocks - (u32)queued) * 10000u), wq_blocks && late, &grow);
+                if (us_lost) {
+                    wq_n++;
+                    wq_ms += (us_lost + 500u) / 1000u;
+                    if (wq.held) wq_held_n++;
+                }
+                if (grow && !(cfg_over & 1) && target < TARGET_MAX) {
+                    wq_grown++;
+                    target += WQ_STEP;
+                    if (target > TARGET_MAX) target = TARGET_MAX;
+                    g_target = target;
+                    if (target > wq_most) wq_most = target;
+                    if (!(cfg_over & 2)) {      /* a driver that takes sound in lots needs more of it waiting, too */
+                        pcm_target += MS_FRAMES(WQ_STEP * 10 / 2);
+                        if (fifo_n < pcm_target + (u32)(target - queued) * BLOCK) {
+                            playing = 0;        /* the longer queue is not filled from what waits */
+                            pcm_hold = WQ_STEP;
+                        }
+                    }
+                }
+            }
             for (i = 0; i < NBUF && queued < target; i++) {
                 if (!(hdr[i].dwFlags & WHDR_DONE)) continue;
                 render(buf[i], BLOCK);
                 hdr[i].dwFlags &= ~WHDR_DONE;
                 waveOutWrite(hwo, &hdr[i], sizeof hdr[i]);
                 queued++;
+                wq_blocks++;
             }
             fed = queued;
         } else {                                /* no device: the clock plays the queue as a card would */

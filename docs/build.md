@@ -47,11 +47,12 @@ build container" below).
 
 For a given Open Watcom and MinGW build the output is reproducible.
 
-`make test` builds and runs the nine host tests with the host's gcc (no
+`make test` builds and runs the ten host tests with the host's gcc (no
 Windows, no VM): `win98/tests/test_sbcore.c` against
 `win98/core/sbcore.c` and the ADPCM decoder, `test_adpcm.c` against the
 ADPCM decoder alone, `test_latency.c` against
-`win98/helper/latency.h`, `test_direct.c` against `win98/core/direct.c`,
+`win98/helper/latency.h`, `test_waveq.c` against `win98/helper/waveq.h`,
+`test_direct.c` against `win98/core/direct.c`,
 `test_dsmix.c` against `win98/helper/dsmix.h`, `test_timerfix.c`
 against `win98/core/timerfix.c`, `test_oplload.c` against
 `win98/helper/oplload.h` with Nuked OPL3 and `test_blaster.c` against

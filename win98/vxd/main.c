@@ -1554,7 +1554,7 @@ u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi, u32 edx)
         }
         return 0;
     case VM_NOT_EXECUTEABLE:
-        if (g.ready && vm == g.owner) { sbh_log("owner: VM %x ends", vm); owner_release(now_ticks()); }
+        if (g.ready && vm == g.owner) { sbh_log("owner: VM %x ends", vm); owner_release(now_ticks()); g_shm->vm_ends++; }
         return 0;
     case SYSTEM_EXIT:
         if (g_shm) ds_detach(W98SB_DS_WHY_EXIT, 0);

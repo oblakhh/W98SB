@@ -23,12 +23,12 @@ test, and on a real PC `SBHTEST.BAT` and a game.
 
 ## `make test`
 
-`make test` builds nine host tests with gcc, runs them and then runs
+`make test` builds ten host tests with gcc, runs them and then runs
 `tools/check_version.py` ([build.md](build.md) "The version"). They
 need no Windows and no VM: the SB core with a fake clock and a fake DMA
 channel (`test_sbcore`), the ADPCM decoder the build links
-(`test_adpcm`), the helper's delay control (`test_latency`),
-the direct path's writer and its automatic lead against a model of a
+(`test_adpcm`), the helper's delay control (`test_latency`) and growing queue
+(`test_waveq`), the direct path's writer and its automatic lead against a model of a
 sound card (`test_direct`), the helper's mix in a DirectSound buffer
 (`test_dsmix`), the timer fix's decoding and sums (`test_timerfix`),
 the FM registers a starting helper loads, with Nuked OPL3
@@ -143,8 +143,8 @@ square wave at 450 to 500 Hz (wavtone's estimate), 1 to 2.5 s each.
 shortens a stretch. Recording slows the DOS box (the file writes), so
 these runs are not timing evidence. On `golden-snd.img` with `--sound
 sb16` QEMU records what Windows played (`OUT/out.wav`). Windows' SB16
-driver there needs the helper's `/Q 200` (with less it plays in
-bursts). `wavstat.py` shows where a recording has sound.
+driver there plays in bursts until the helper's queue has grown, so
+start it with `/Q 200` when the first seconds matter. `wavstat.py` shows where a recording has sound.
 
 ## The direct path in the test VM
 
@@ -633,6 +633,10 @@ are described in [design.md](design.md) section 7.
   in `OUT/out.wav`. With the one driver tested, W98SB takes the
   compatible path (`DirectSound gives no hardware buffer with global
   focus`).
+- After the VM was held up, QEMU's HD Audio plays 1.2 to 1.4 times too
+  fast for up to some seconds. That empties what the helper holds in
+  reserve, and its log counts `underruns` although nothing is wrong. A
+  busy host makes it more frequent. Compare several runs.
 - `w98vm.py --pci BDF` hands a host PCI device to the guest. A device
   that cannot mask its interrupt needs a host interrupt line of its own.
   On a shared line QEMU ends at once, `OUT/qemu.log` says `Failed to set
