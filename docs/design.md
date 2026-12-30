@@ -491,9 +491,9 @@ ahead to the newest data. Neither side locks or waits.
   with the same driver Doom stays at 80 ms where Duke Nukem 3D goes to
   140 ms. From then until the next game's first sound the helper does not
   look for gaps: it still plays silence for a few seconds, whose gaps
-  nobody hears and which would make the queue grow again. Games started one after the other from one DOS prompt share the
-  grown queue. `/Q` keeps it fixed. A single gap of one block after 20
-  calm seconds looks like the drift of the two clocks and is not
+  nobody hears and which would make the queue grow again. Games started
+  one after the other from one DOS prompt share the grown queue. `/Q`
+  keeps it fixed. A single gap of one block after 20 calm seconds looks like the drift of the two clocks and is not
   counted. The helper's log has the gaps and the growth in the line
   `helper: waveOut's gaps by the clock`, and the page shows the grown
   figure. In the test VM, 50 s of Duke Nukem 3D with Balanced: through a

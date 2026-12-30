@@ -8,7 +8,7 @@ instead.** Start the game from the desktop, and its digital sound, OPL3
 FM music and General MIDI come out of whatever sound card Windows has a
 driver for.
 
-Version 0.8.1. The [release notes](RELEASE-NOTES.md)
+Version 0.9.0. The [release notes](RELEASE-NOTES.md)
 tell you what it brings and what it was tested on.
 
 ## At a glance
@@ -65,7 +65,7 @@ A few of them need a setting or a patch first: the project's
 
 ## Quick start
 
-1. Unzip `w98sb-0.8.1.zip`, for example to `C:\`. You get one folder,
+1. Unzip `w98sb-0.9.0.zip`, for example to `C:\`. You get one folder,
    `W98SBKIT`.
 2. Right-click `W98SB.INF` in that folder and choose **Install**. It is
    done within a second and shows no dialog. It copies W98SB's
@@ -379,7 +379,8 @@ Some sound card drivers, WDM drivers for one, need more sound waiting
 than others. W98SB notices that and buffers more by itself, so a game's
 first seconds may have gaps that then stop. If they come back each time
 you play, or do not stop, choose Relaxed on the Settings page in Device
-Manager.
+Manager. When you close the game's window, the buffer goes back to its
+short length for the next game.
 
 ### The sound comes late
 
@@ -503,7 +504,7 @@ You build on Linux with GNU make, gcc, python3, Open Watcom V2 (in
 
     make            # W98SB.VXD, W98SBH.EXE, W98SBUI.DLL, the VM runner, the DOS test programs
     make test       # the SB core's host tests and the version check
-    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.8.1.zip
+    make kit        # the kit: build/kit/W98SBKIT/ and build/w98sb-0.9.0.zip
     make clean
 
 If you would rather not install the toolchain, `tools/docker-build.sh`

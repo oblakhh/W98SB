@@ -7,6 +7,46 @@ Below you find what each release brings, newest first. In the kit this
 file is `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`).
 The settings and troubleshooting are in `README.TXT` (`README.md`).
 
+## W98SB 0.9.0 (unreleased)
+
+Less choppy sound with WDM sound card drivers, such as those for onboard
+HD Audio.
+
+### What's new
+
+- **W98SB finds the buffer size your sound card's driver needs.** Some
+  drivers, WDM drivers above all, need more sound waiting than others.
+  With Balanced they left short gaps all through a game. Now W98SB
+  notices the gaps and buffers a little more, so that hardly any are
+  left. You may hear a few at the start of a game.
+- **Each game starts with the short delay again.** One game may need more
+  than another. When you close a game's window, the buffer goes back to
+  its short length.
+- **The log shows gaps** that earlier versions could not see. If your
+  sound is choppy, export the log on the Settings page and send it along.
+
+### Good to know
+
+- With such a driver the sound comes later than on a card with DirectSound
+  hardware buffers. On our test PC Doom has about 0.12 seconds of digital
+  sound waiting, and Duke Nukem 3D up to about 0.2.
+- Cards that play through DirectSound hardware buffers sound as before.
+- If you set `/Q` yourself, the buffer keeps that size.
+
+### Updating
+
+Install the new kit's `W98SB.INF` over the old installation and restart
+Windows. Your settings stay. If you still have 0.8.0 or earlier, this also
+puts back a line of `SYSTEM.INI` that those installers may have moved
+(`INSTALL.TXT`, "If you had 0.8.0 or earlier").
+
+### Tested on
+
+- A real Windows 98 SE PC with onboard Intel HD Audio and the WDM driver
+  WDMHDA 0.27: Duke Nukem 3D and Doom, by ear and with the log.
+- A test VM (Windows 98 SE in QEMU): the test suite, the installer, and
+  Duke Nukem 3D with the same driver.
+
 ## W98SB 0.8.1 (2026-12-30)
 
 A small release that fixes the installer. The sound is the same as in
