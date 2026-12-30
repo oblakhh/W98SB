@@ -47,7 +47,7 @@ build container" below).
 
 For a given Open Watcom and MinGW build the output is reproducible.
 
-`make test` builds and runs the eight host tests with the host's gcc (no
+`make test` builds and runs the nine host tests with the host's gcc (no
 Windows, no VM): `win98/tests/test_sbcore.c` against
 `win98/core/sbcore.c` and the ADPCM decoder, `test_adpcm.c` against the
 ADPCM decoder alone, `test_latency.c` against
@@ -183,7 +183,7 @@ The flags are in the `Makefile`. Here are the reasons.
 
 The release version is kept in one place, `win98/include/version.h`:
 `W98SB_VERSION_MAJOR`, `_MINOR`, `_PATCH` and `W98SB_VERSION_STR`
-("0.8.0"). The VxD's DDB takes the major and minor version from it, the
+("0.8.1"). The VxD's DDB takes the major and minor version from it, the
 VxD's first log line and the helper's log name the string, and `kit.sh`
 and the release workflow read it. The interface version of the shared
 memory between the VxD and the helper, `W98SB_VERSION` in
@@ -345,10 +345,10 @@ copy in `WINDOWS\INF`.
 
 | Section | Install | Removal |
 | --- | --- | --- |
-| files | `W98SB.VXD`, `W98SBH.EXE`, `W98SBUI.DLL` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of `W98SB.VXD`, `W98SBUI.DLL`, the INF, `W98SBH.LOG` and `AUTOEXEC.OLD`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the helper, which is running and which the removal still needs |
-| `SYSTEM.INI` | `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, each at its default unless the key is there, `IrqMode` removed (W98SB 0.5.0 wrote it, nothing reads it now), and 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only) | the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `Verbose`, `Prof`, `Clock` and `WinFM`, the keys only earlier versions read (`IrqMode`, `EvFlags`, `EvBoost`, `PmWait`), and that device line |
+| files | `W98SB.VXD`, `W98SBH.EXE`, `W98SBUI.DLL` to `C:\W98SB` (LDID 30, the boot drive's root, plus `W98SB`), the INF to `WINDOWS\INF` (LDID 17) | `DelFiles` of `W98SB.VXD`, `W98SBUI.DLL`, the INF, `W98SBH.LOG`, `AUTOEXEC.OLD` and `SYSTEM.OLD`, and `NUL=C:\W98SB\W98SBH.EXE` in `WININIT.INI`'s `[rename]` for the helper, which is running and which the removal still needs |
+| `SYSTEM.INI` | 0.5.0's `device=C:\W98SB\W98SB.VXD` removed (exact match only). `W98SBH /BLASTER` (next row but one) writes `[W98SB]` with `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, each at its default unless the key is there, and removes `IrqMode` (W98SB 0.5.0 wrote it, nothing reads it now) | that device line. `W98SBH /NOBLASTER` takes out the `[W98SB]` keys `Port`, `Irq`, `Dma`, `HDma`, `Mpu`, `Verbose`, `Prof`, `Clock` and `WinFM`, the keys only earlier versions read (`IrqMode`, `EvFlags`, `EvBoost`, `PmWait`), and the section when nothing else is in it |
 | registry | `Services\VxD\W98SB` (`StaticVxD` = `C:\W98SB\W98SB.VXD`, `Start` = 00, `Enum` = `Root\W98SB\0000`), the Device Manager entry `Enum\Root\W98SB\0000` (class `MEDIA`, hardware ID `W98SB_SB16`, no `LogConfig`) with its driver key `Services\Class\MEDIA\W98SB` (`DevLoader` = `*CONFIGMG`, `EnumPropPages` = `C:\W98SB\W98SBUI.DLL,EnumPropPages` for the Settings page), `Software\W98SB` with `Preset` = `2`, `Compatible` = `0`, `TimerFix` = `1`, `WinFM` = `0` and `VolumeBoost` = `0` (flag 2: an existing value stays), the `Run` value `W98SBH`, the `Uninstall\W98SB` key (`DisplayName`, `UninstallString`) | all of them (`Software\W98SB` with the helper's status in it), and `Config\0001\Enum\ROOT\W98SB` (Device Manager's Disable) |
-| `AUTOEXEC.BAT` | no `UpdateAutoBat`. The `RunOnce` value `W98SBBlaster` = `C:\W98SB\W98SBH.EXE /BLASTER`, which setupx runs when the installation is done, or Windows at its next start (below): one `SET BLASTER` line for `[W98SB]` (design.md section 6) | the `RunOnce` value `C:\W98SB\W98SBH.EXE /NOBLASTER`: W98SB's lines out, other `SET BLASTER` lines kept |
+| `AUTOEXEC.BAT` | no `UpdateAutoBat`. The `RunOnce` value `W98SBBlaster` = `C:\W98SB\W98SBH.EXE /BLASTER`, which setupx runs when the installation is done, or Windows at its next start (below): the `[W98SB]` section and one `SET BLASTER` line for it (design.md section 6) | the `RunOnce` value `C:\W98SB\W98SBH.EXE /NOBLASTER`: W98SB's section and lines out, other `SET BLASTER` lines kept |
 
 Why `C:\W98SB` and not `WINDOWS\SYSTEM`, where `StaticVxD=w98sb.vxd`
 would need no path? One folder holds the driver, the helper and its log,
@@ -362,24 +362,16 @@ where Windows 98 lists its own static VxDs, and the INF's `AddReg` and
 Here is what setupx does with these entries, measured with
 `insttest.sh` in the test VM:
 
-- `UpdateInis` has no entry that adds a key only when it is missing: a
-  plain add and an add with flag 2 overwrite an existing value, and
-  flag 3 adds a second line. But flag 2 with an old and a new entry
-  renames a key and keeps its value: `"Old=*","New=5",2` turns
-  `Old=7` into `New=7` (the `5` is not used), removes a line `New=...`
-  that was there before, and does nothing without a line `Old=...`.
-  That makes "add when missing" out of three entries per key, which
-  the INF uses: `,"IrqNew=5"` puts the default in under another name,
-  `"Irq=*","IrqNew=5",2` gives that name to an existing `Irq` with its
-  value, and `"IrqNew=*","Irq=5",2` gives the name back. A missing
-  `Irq` ends as `Irq=5`, `Irq=7` stays `Irq=7`, and installing twice
-  leaves one line. The lines move to the section's end. With the same
-  key as old and new (`"Irq=*","Irq=5",2`) an existing value is kept
-  and a missing one is not added. The old device line is deleted only
-  on an exact match (flag 1, because flag 0 would delete every
-  `device=` line). A `SYSTEM.INI` whose last line has no line end gets
-  that line moved into the section setupx appends (`w98vm.py` ends the
-  file with a line end).
+- `UpdateInis` puts a new section before the file's last line when that
+  line has no line end. The line then belongs to the new section. Windows
+  itself leaves `SYSTEM.INI` like that (the last line of
+  `[TTFontDimenCache]`), and when the last line is a `device=` line of
+  `[386Enh]`, its driver no longer loads. The INFs of 0.5.0 to 0.8.0 did
+  this with `[W98SB]`. So the INF adds nothing to `SYSTEM.INI`, and the
+  helper writes the section (design.md section 6, "SYSTEM.INI"). Deleting
+  a line of `[386Enh]` leaves such a file as it is. The INF does that for
+  0.5.0's device line, on an exact match (flag 1, because flag 0 would
+  delete every `device=` line).
 - `UpdateAutoBat`: `CmdAdd` appends its line every time, also when
   the same line is there. `CmdDelete=NAME` deletes every line whose
   command is the program NAME, with or without a path, an extension

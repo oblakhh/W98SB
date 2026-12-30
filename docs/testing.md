@@ -23,7 +23,7 @@ test, and on a real PC `SBHTEST.BAT` and a game.
 
 ## `make test`
 
-`make test` builds eight host tests with gcc, runs them and then runs
+`make test` builds nine host tests with gcc, runs them and then runs
 `tools/check_version.py` ([build.md](build.md) "The version"). They
 need no Windows and no VM: the SB core with a fake clock and a fake DMA
 channel (`test_sbcore`), the ADPCM decoder the build links
@@ -33,7 +33,7 @@ sound card (`test_direct`), the helper's mix in a DirectSound buffer
 (`test_dsmix`), the timer fix's decoding and sums (`test_timerfix`),
 the FM registers a starting helper loads, with Nuked OPL3
 (`test_oplload`) and the helper's edit of `AUTOEXEC.BAT`
-(`test_blaster`).
+(`test_blaster`), and of `SYSTEM.INI` (`test_sysini`).
 Each prints its name and `all checks pass`. What each one covers is in
 [win98/tests/README.md](../win98/tests/README.md).
 
@@ -90,6 +90,7 @@ A run (`w98vm.py run OUT ...`) does this:
    `C:\SB` with mtools (`--stage DIR`).
 2. It adds `device=C:\SB\<name>` lines (`--vxd`) and `SYSTEM.INI` entries
    (`--ini SEC:KEY=VALUE`) and ends `SYSTEM.INI` with a line end.
+   `--ini-tail TEXT` then adds text without one.
 3. It boots and waits. In the guest, `W98RUN.EXE` executes
    `C:\SB\RUN.TXT` line by line and shuts Windows down
    ([win98/w98run/README.md](../win98/w98run/README.md)).
@@ -414,10 +415,11 @@ exits 0 when every check passes:
    DefaultInstall 128 C:\SB\W98SB.INF` (128 means no restart), then once
    with right-click > Install's flag 132. Before all that a line `SET
    BLASTER=A220 I5 D1 T4` is appended to `AUTOEXEC.BAT`, as a sound
-   card's own installer may write it. Checks: the three files in
+   card's own installer may write it, and `SYSTEM.INI` ends with a line
+   without a line end, which the old INFs move into `[W98SB]`. Checks: the three files in
    `C:\W98SB` equal the kit's, the INF in `C:\WINDOWS\INF`, no W98SB
    device line left, `StaticVxD` in the registry, each `[W98SB]` key
-   once. After this INF's first installation
+   once and no other section's line in it, `C:\W98SB\SYSTEM.OLD` there. After this INF's first installation
    `AUTOEXEC.BAT` has one `SET BLASTER` line of W98SB's in place of the
    two old versions' two, so setupx ran `W98SBH /BLASTER` from the
    `RunOnce` value without a restart. It still has one after all three,
@@ -617,8 +619,8 @@ are described in [design.md](design.md) section 7.
   the old offset and runs whatever is there. So a batch file called from
   `AUTOEXEC.BAT` cannot safely replace `AUTOEXEC.BAT`.
 - setupx mishandles a `SYSTEM.INI` whose last line has no line end
-  ([build.md](build.md) "The installer and the kit"). `w98vm.py` ends
-  the file with a line end in every run.
+  ([build.md](build.md) "The INF"). `w98vm.py` ends the file with a line
+  end in every run without `--ini-tail`.
 - A DOS file write during a transfer stalls SBTEST's main loop in the VM
   for about 3 s, while its interrupt handler and the transfer keep time:
   real-mode `SBTEST /A8` with redirected output counts 21 to 31

@@ -123,7 +123,9 @@ waitline 1 'H5 P330 T6'     # the two old installers' lines have become one
   printf '60 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 128 C:\\SB\\W98SB.INF\r\n'
   printf '30 C:\\WINDOWS\\RUNDLL.EXE setupx.dll,InstallHinfSection DefaultInstall 132 C:\\SB\\W98SB.INF\r\n'
   regexport; } > "$ST/RUN.TXT"
-boot 1 --shot-every 4 --seconds 260
+# SYSTEM.INI ends without a line end, as Windows itself writes it: the old INFs' setupx moves its last line into
+# [W98SB], this version puts it back
+boot 1 --shot-every 4 --seconds 260 --ini-tail "$(printf '[INSTTEST]\r\nlast=kept')"
 check "1: C:\\W98SB\\W98SB.VXD, W98SBH.EXE and W98SBUI.DLL copied" exists /W98SB/W98SB.VXD
 for f in W98SB.VXD W98SBH.EXE W98SBUI.DLL; do
   mcopy -o -i "$IMG@@1M" "::/W98SB/$f" "$OUT/$f.installed" 2>/dev/null || true
@@ -140,6 +142,12 @@ for kv in Port=220 Irq=5 Dma=1 HDma=5 Mpu=330; do
   c=$(section W98SB | grep -c -i -x -F "$kv" || true)
   check "1: SYSTEM.INI [W98SB] $kv once (found $c)" test "$c" = 1
 done
+foreign() { section W98SB | grep -v -i -E '^(Port|Irq|Dma|HDma|Mpu|Clock)=|^;|^ *$' || true; }
+c=$(foreign | grep -c . || true)
+check "1: SYSTEM.INI [W98SB] has no line of another section (found $c)" test "$c" = 0
+check "1: the line without a line end is still in its own section" sh -c "tr -d '\r' < '$OUT/res1/SYSTEM.INI.txt' | grep -A1 -x -F '[INSTTEST]' | grep -q -x 'last=kept'"
+check "1: SYSTEM.INI as it was is kept as C:\\W98SB\\SYSTEM.OLD" exists /W98SB/SYSTEM.OLD
+check "1: no temporary SYSTEM.INI is left" sh -c "! mdir -b -i '$IMG@@1M' '::/WINDOWS/SYSTEM.\$W9' >/dev/null 2>&1"
 c=$(section W98SB | grep -c -i '^IrqMode=' || true)
 check "1: SYSTEM.INI [W98SB] has no IrqMode (0.5.0's IrqMode=0 removed, found $c)" test "$c" = 0
 # W98SB's SET BLASTER lines in a file: how many, and the last
@@ -329,7 +337,7 @@ regexport > "$ST/RUN.TXT"
 boot 7 --keep
 check "7: Windows started (the runner ran)" grep -q 'shutting Windows down' "$OUT/res7/RUN.LOG"
 check "7: W98SB.VXD not loaded" sh -c "! grep -q 'W98SB.VXD [0-9]' '$OUT/res7/debugcon.log'"
-for f in /W98SB/W98SB.VXD /W98SB/W98SBH.EXE /W98SB/W98SBUI.DLL /W98SB/AUTOEXEC.OLD /W98SB/W98SBH.LOG /WINDOWS/INF/W98SB.INF; do
+for f in /W98SB/W98SB.VXD /W98SB/W98SBH.EXE /W98SB/W98SBUI.DLL /W98SB/AUTOEXEC.OLD /W98SB/SYSTEM.OLD /W98SB/W98SBH.LOG /WINDOWS/INF/W98SB.INF; do
   check "7: $f deleted" sh -c "! mdir -b -i '$IMG@@1M' '::$f' >/dev/null 2>&1"
 done
 mt /WINDOWS/SYSTEM.INI > "$OUT/res7/SYSTEM.INI.txt"
@@ -337,6 +345,8 @@ mt /AUTOEXEC.BAT > "$OUT/res7/AUTOEXEC.BAT.txt"
 check "7: SYSTEM.INI has no W98SB device line" sh -c "! grep -q -i '^device=.*w98sb' '$OUT/res7/SYSTEM.INI.txt'"
 w=$(section W98SB | grep -c '=' || true)
 check "7: SYSTEM.INI [W98SB] has no keys left (found $w)" test "$w" = 0
+check "7: the section is gone" sh -c "! grep -q -i '^\[W98SB\]' '$OUT/res7/SYSTEM.INI.txt'"
+check "7: the other sections' last line is still there" sh -c "tr -d '\r' < '$OUT/res7/SYSTEM.INI.txt' | grep -A1 -x -F '[INSTTEST]' | grep -q -x 'last=kept'"
 c=$(section W98SB | grep -c -i '^Clock=' || true)
 check "7: SYSTEM.INI [W98SB] has no Clock line (found $c)" test "$c" = 0
 c=$(ours "$OUT/res7/AUTOEXEC.BAT.txt" | grep -c . || true)

@@ -10,8 +10,8 @@
  *   W98SBH /STOP                 end the running instance
  *   W98SBH /SAVELOG              the running instance writes its log (/LOG) now and plays on
  *   W98SBH /EXPORT               the status and the log (saved now when an instance runs) to the desktop
- *   W98SBH /BLASTER              C:\AUTOEXEC.BAT gets the SET BLASTER line for [W98SB] in SYSTEM.INI (the installer)
- *   W98SBH /NOBLASTER            and loses it (the removal)
+ *   W98SBH /BLASTER              SYSTEM.INI gets the [W98SB] section, C:\AUTOEXEC.BAT the SET BLASTER line for it (the installer)
+ *   W98SBH /NOBLASTER            and they lose them (the removal)
  *   W98SBH /ZERO                 reset the VxD's profiling counters
  *   W98SBH /DUMP file            write the profiling counters to a file
  *
@@ -72,6 +72,7 @@
 #include "dsmix.h"
 #include "oplload.h"
 #include "blaster.h"
+#include "sysini.h"
 #include "timerfix.h"
 
 typedef long long s64;
@@ -781,26 +782,21 @@ static u32 blaster_num(const char *s, char key, u32 base)
     return 0xFFFFFFFFu;
 }
 
-/* AUTOEXEC.BAT with W98SB's line for these settings, or without it (line 0).
- * The new text goes to a file beside it, which then takes its name, and the
- * file as it was before W98SB first changed it stays as AUTOEXEC.OLD in the
- * helper's folder (not made at the removal, which deletes it).
+/* A text file (path) changed by edit(): the new text goes to a file beside
+ * it (tmp), which then takes its name, and the file as it was before W98SB
+ * first changed it stays under the name old in the helper's folder (0: no
+ * copy, at the removal, which deletes it).
  * Returns 1: written, 0: it is right already, -1: it could not be done. */
 #define BL_MAX 65536
 static void reg_str(HKEY root, const char *key, const char *name, char *out, DWORD size);
-static int blaster_file(const char *line)
+typedef long (*edit_fn)(const char *in, long n, const char *line, char *out, long max);
+static int edit_file(const char *path, const char *tmp, const char *oldname, edit_fn edit, const char *line)
 {
-    static char in[BL_MAX], out[BL_MAX + 64], path[MAX_PATH], tmp[MAX_PATH], old[MAX_PATH + 16];
+    static char in[BL_MAX], out[BL_MAX + 256], old[MAX_PATH + 16];
     HANDLE f;
     DWORD n = 0, w = 0, attr;
     long m;
     int len;
-    reg_str(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Setup", "BootDir", path, 8);
-    if (path[1] != ':') lstrcpyA(path, "C:\\");
-    path[2] = '\\'; path[3] = 0;
-    lstrcpyA(tmp, path);
-    lstrcatA(path, "AUTOEXEC.BAT");
-    lstrcatA(tmp, "AUTOEXEC.$W9");
     attr = GetFileAttributesA(path);
     if (attr != 0xFFFFFFFFu) {
         f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -808,13 +804,13 @@ static int blaster_file(const char *line)
         if (GetFileSize(f, NULL) > BL_MAX || !ReadFile(f, in, BL_MAX, &n, NULL)) { CloseHandle(f); return -1; }
         CloseHandle(f);
     }
-    m = blaster_edit(in, (long)n, line, out, sizeof out);
+    m = edit(in, (long)n, line, out, sizeof out);
     if (m < 0) return -1;
     if ((DWORD)m == n && !memcmp_n(in, out, (int)n)) return 0;
-    if (line && attr != 0xFFFFFFFFu) {
+    if (oldname && attr != 0xFFFFFFFFu) {
         len = (int)GetModuleFileNameA(NULL, old, MAX_PATH);
         while (len > 0 && old[len - 1] != '\\') len--;
-        lstrcpyA(old + len, "AUTOEXEC.OLD");
+        lstrcpyA(old + len, oldname);
         CopyFileA(path, old, TRUE);                 /* TRUE: an earlier one stays */
     }
     f = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
@@ -826,9 +822,44 @@ static int blaster_file(const char *line)
         SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
         if (!DeleteFileA(path)) { DeleteFileA(tmp); return -1; }
     }
-    if (!MoveFileA(tmp, path)) return -1;           /* the new text is still there, as AUTOEXEC.$W9 */
+    if (!MoveFileA(tmp, path)) return -1;           /* the new text is still there, under the name tmp */
     if (attr != 0xFFFFFFFFu) SetFileAttributesA(path, attr);
     return 1;
+}
+
+/* AUTOEXEC.BAT with W98SB's line for these settings, or without it (line 0) */
+static int blaster_file(const char *line)
+{
+    static char path[MAX_PATH], tmp[MAX_PATH];
+    reg_str(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Setup", "BootDir", path, 8);
+    if (path[1] != ':') lstrcpyA(path, "C:\\");
+    path[2] = '\\'; path[3] = 0;
+    lstrcpyA(tmp, path);
+    lstrcatA(path, "AUTOEXEC.BAT");
+    lstrcatA(tmp, "AUTOEXEC.$W9");
+    return edit_file(path, tmp, line ? "AUTOEXEC.OLD" : NULL, blaster_edit, line);
+}
+
+/* SYSTEM.INI with a complete [W98SB] section, or without W98SB's keys (install 0): sysini.h */
+static long sysini_line(const char *in, long n, const char *line, char *out, long max)
+{
+    return sysini_edit(in, n, line != NULL, out, max);
+}
+
+static int sysini_file(int install)
+{
+    static char path[MAX_PATH + 16], tmp[MAX_PATH + 16];
+    int r;
+    UINT n = GetWindowsDirectoryA(path, MAX_PATH);
+    if (!n || n >= MAX_PATH) return -1;
+    if (path[n - 1] != '\\') lstrcatA(path, "\\");
+    lstrcpyA(tmp, path);
+    lstrcatA(path, "SYSTEM.INI");
+    lstrcatA(tmp, "SYSTEM.$W9");
+    WritePrivateProfileStringA(NULL, NULL, NULL, "SYSTEM.INI");     /* Windows' cached copy to the disk, and forgotten */
+    r = edit_file(path, tmp, install ? "SYSTEM.OLD" : NULL, sysini_line, install ? "" : NULL);
+    WritePrivateProfileStringA(NULL, NULL, NULL, "SYSTEM.INI");
+    return r;
 }
 
 static int blaster_sync(u32 port, u32 irq, u32 dma, u32 hdma, u32 mpu)
@@ -1821,8 +1852,14 @@ void __stdcall start(void)
     arg_next(&p);
     cfg_load(&target);
     while ((a = arg_next(&p)) != NULL) {
-        if (!lstrcmpiA(a, "/BLASTER")) ExitProcess(blaster_from_ini() < 0 ? 1 : 0);
-        else if (!lstrcmpiA(a, "/NOBLASTER")) ExitProcess(blaster_file(NULL) < 0 ? 1 : 0);
+        if (!lstrcmpiA(a, "/BLASTER")) {
+            int r = sysini_file(1);
+            ExitProcess(blaster_from_ini() < 0 || r < 0 ? 1 : 0);
+        }
+        else if (!lstrcmpiA(a, "/NOBLASTER")) {
+            int r = sysini_file(0);
+            ExitProcess(blaster_file(NULL) < 0 || r < 0 ? 1 : 0);
+        }
         else if (!lstrcmpiA(a, "/ZERO")) {
             struct w98sb_shm *m = open_shm();
             if (!m) ExitProcess(3);

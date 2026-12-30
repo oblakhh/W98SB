@@ -1,4 +1,4 @@
-# Installing W98SB 0.8.0
+# Installing W98SB 0.8.1
 
 Here is how to get W98SB onto your Windows 98 PC, check that it plays,
 set up your games, and later update or remove it. The short version is
@@ -21,7 +21,7 @@ The settings and what to do when a game stays silent are in `README.TXT`
 
 ## Installing
 
-1. Unzip `w98sb-0.8.0.zip` with your unzip program, for example to
+1. Unzip `w98sb-0.8.1.zip` with your unzip program, for example to
    `C:\`. It holds one folder, `W98SBKIT`. (The folder is not called
    `W98SB` because `C:\W98SB` is where the installer puts the driver.)
    Keep the folder: its `TEST\` is the check described under "Checking".
@@ -35,7 +35,9 @@ The settings and what to do when a game stays silent are in `README.TXT`
      into `SYSTEM.INI`),
    - adds a `[W98SB]` section to `C:\WINDOWS\SYSTEM.INI` with the
      defaults `Port=220`, `Irq=5`, `Dma=1`, `HDma=5`, `Mpu=330`. A key
-     that is there already keeps its value,
+     that is there already keeps its value. The helper writes the
+     section, together with the `SET BLASTER` line below, and keeps the
+     file as it was before as `C:\W98SB\SYSTEM.OLD`,
    - adds "Sound Blaster 16 Emulation (W98SB)" to Device Manager,
      where you can switch it off and where its Settings page shows the
      status and sets the delay (`README.TXT`, "Device Manager"),
@@ -47,7 +49,7 @@ The settings and what to do when a game stays silent are in `README.TXT`
    - starts the helper with Windows (`C:\W98SB\W98SBH.EXE /LOG
      C:\W98SB\W98SBH.LOG`, the value `W98SBH` in
      `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`),
-   - adds "W98SB 0.8.0" to Add/Remove Programs,
+   - adds "W98SB 0.8.1" to Add/Remove Programs,
    - puts the line `SET BLASTER=A220 I5 D1 H5 P330 T6` into
      `C:\AUTOEXEC.BAT`, for DOS programs (with your values, if
      `[W98SB]` has others). The helper writes it, right at the end of a
@@ -197,6 +199,25 @@ or no `H`) is not touched, and W98SB's line goes after it, because DOS
 keeps the last one. If you have both a real Sound Blaster's DOS driver
 and W98SB, decide for one ("Before you start").
 
+### If you had 0.8.0 or earlier
+
+When `SYSTEM.INI` ended without a line break, the installers up to 0.8.0
+put `[W98SB]` before the last line instead of after it. Usually that is a
+line of Windows' font cache (such as `0 22=13 22`), and it makes no
+difference. Only if it was a driver's `device=` line, Windows doesn't
+load that driver.
+
+Installing this version puts the line back, so there is nothing to do by
+hand. If a driver was affected, it loads again after a second restart.
+
+If you have removed W98SB already and want to check: look for a `[W98SB]`
+section in `C:\WINDOWS\SYSTEM.INI`. If it has a line that is not
+W98SB's, move that line to the end of the section above, and delete
+`[W98SB]`. Or install this version, restart Windows, and remove it again.
+
+W98SB moves only a single line back. Two or more lines that are not its
+own come from somebody's editing, and it leaves them alone.
+
 ## Removing
 
 1. Control Panel > Add/Remove Programs > **W98SB** > Add/Remove. It
@@ -205,12 +226,12 @@ and W98SB, decide for one ("Before you start").
    `[W98SB]` keys in `SYSTEM.INI` (and a `device=C:\W98SB\W98SB.VXD`
    line, if you had one). It takes its `SET BLASTER` line out of
    `C:\AUTOEXEC.BAT` (another sound card's line stays) and deletes
-   `W98SB.VXD`, `W98SBUI.DLL`, `AUTOEXEC.OLD`, `W98SBH.LOG` and the
+   `W98SB.VXD`, `W98SBUI.DLL`, `AUTOEXEC.OLD`, `SYSTEM.OLD`,
+   `W98SBH.LOG` and the
    INF. The helper's `W98SBH.EXE` is still running, so it is deleted at
    the next start.
-2. Restart Windows. What is left you may delete by hand: the empty
-   `[W98SB]` line in `SYSTEM.INI` and the folder `C:\W98SB` (once it is
-   empty).
+2. Restart Windows. What is left you may delete by hand: the folder
+   `C:\W98SB` (once it is empty).
 
 ## The files of the kit
 

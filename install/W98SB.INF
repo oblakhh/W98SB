@@ -16,16 +16,16 @@
 ;   "Settings", EnumPropPages), the delay preset and the page's other
 ;   choices in Software\W98SB (kept when they are there already), the
 ;   helper in ...\CurrentVersion\Run, and the entry in Add/Remove Programs;
-; - SYSTEM.INI: the [W98SB] section, each key with its default unless it is
+; - SYSTEM.INI: the device= line of W98SB 0.5.0 and earlier removed. The
+;   helper adds the [W98SB] section, each key with its default unless it is
 ;   there already (an installation over an earlier one keeps the card's
-;   settings), and the device= line of W98SB 0.5.0 and earlier removed;
-; - C:\AUTOEXEC.BAT: one SET BLASTER line that matches [W98SB]. An INF can
-;   neither make that line from the settings nor replace an earlier one, so
-;   the helper does it (W98SBH /BLASTER) through the RunOnce value below:
+;   settings), and puts back a line that an earlier installer moved into it;
+; - C:\AUTOEXEC.BAT: one SET BLASTER line that matches [W98SB]. The helper
+;   writes it too. It does both (W98SBH /BLASTER) through the RunOnce value below:
 ;   when the installation ends, or at the next start of Windows when it
 ;   replaces a running helper of another build.
-; Removal undoes all of that: W98SBH /NOBLASTER takes the line out the same
-; way, and the helper's file is deleted at the next start (WININIT.INI).
+; Removal undoes all of that: W98SBH /NOBLASTER takes the section and the
+; line out the same way, and the helper's file is deleted at the next start (WININIT.INI).
 ; setupx asks for no restart either way: restart Windows yourself.
 
 [Version]
@@ -71,57 +71,25 @@ W98SBUI.DLL
 W98SB.VXD
 W98SBUI.DLL
 
-; the log, and AUTOEXEC.BAT as it was before the helper first changed it
+; the log, and AUTOEXEC.BAT and SYSTEM.INI as they were before the helper first changed them
 [W98SB.Log]
 W98SBH.LOG
 AUTOEXEC.OLD
+SYSTEM.OLD
 
 [W98SB.Inf]
 W98SB.INF
 
-; The device= line of earlier versions goes (only when it is exactly
-; theirs): beside the registry's StaticVxD it would load W98SB twice.
-; Each [W98SB] key gets its default only when it is missing. setupx has no
-; such entry, but flag 2 renames a key and keeps its value, and removes a
-; line that has the new name already (docs/build.md "The INF"). So the
-; default goes in under another name, an existing key takes that name with
-; its own value, and the name goes back: one line per key, an existing
-; value kept.
+; The device= line of W98SB 0.5.0 goes (only when it is exactly its own):
+; beside the registry's StaticVxD it would load W98SB twice. That is all
+; setupx may do in SYSTEM.INI. A section it adds to a file whose last line
+; has no line end takes that line in, also when it is a driver's
+; (docs/build.md "The INF"), so the helper writes [W98SB].
 [W98SB.Ini]
 system.ini,386Enh,"device=%30%\W98SB\W98SB.VXD",,1
-system.ini,W98SB,,"PortNew=220"
-system.ini,W98SB,"Port=*","PortNew=220",2
-system.ini,W98SB,"PortNew=*","Port=220",2
-system.ini,W98SB,,"IrqNew=5"
-system.ini,W98SB,"Irq=*","IrqNew=5",2
-system.ini,W98SB,"IrqNew=*","Irq=5",2
-system.ini,W98SB,,"DmaNew=1"
-system.ini,W98SB,"Dma=*","DmaNew=1",2
-system.ini,W98SB,"DmaNew=*","Dma=1",2
-system.ini,W98SB,,"HDmaNew=5"
-system.ini,W98SB,"HDma=*","HDmaNew=5",2
-system.ini,W98SB,"HDmaNew=*","HDma=5",2
-system.ini,W98SB,,"MpuNew=330"
-system.ini,W98SB,"Mpu=*","MpuNew=330",2
-system.ini,W98SB,"MpuNew=*","Mpu=330",2
-; IrqMode is only removed: W98SB 0.5.0 wrote it, and W98SB no longer reads it
-system.ini,W98SB,"IrqMode=*",
 
 [W98SB.Ini.Remove]
 system.ini,386Enh,"device=%30%\W98SB\W98SB.VXD",,1
-system.ini,W98SB,"Port=*",
-system.ini,W98SB,"Irq=*",
-system.ini,W98SB,"Dma=*",
-system.ini,W98SB,"HDma=*",
-system.ini,W98SB,"Mpu=*",
-system.ini,W98SB,"IrqMode=*",
-system.ini,W98SB,"Verbose=*",
-system.ini,W98SB,"Prof=*",
-system.ini,W98SB,"EvFlags=*",
-system.ini,W98SB,"EvBoost=*",
-system.ini,W98SB,"PmWait=*",
-system.ini,W98SB,"Clock=*",
-system.ini,W98SB,"WinFM=*",
 ; the helper's file is in use or still needed (RunOnce): WININIT deletes it at the next start
 wininit.ini,rename,,"NUL=%30%\W98SB\W98SBH.EXE"
 
@@ -153,7 +121,7 @@ HKLM,Software\W98SB,WinFM,2,"0"
 ; the volume boost on digital sound and FM in dB (0, 6 or 12): none unless the user chose otherwise
 HKLM,Software\W98SB,VolumeBoost,2,"0"
 HKLM,Software\Microsoft\Windows\CurrentVersion\Run,W98SBH,,"%30%\W98SB\W98SBH.EXE /LOG %30%\W98SB\W98SBH.LOG"
-; the SET BLASTER line for [W98SB] as it is after this installation. setupx
+; the [W98SB] section and the SET BLASTER line that matches it. setupx
 ; runs RunOnce values when InstallHinfSection is done and deletes them. When a
 ; file in use had to be staged (an update over a running helper), the value
 ; stays and runs at the next start (docs/build.md "The INF")
@@ -179,6 +147,6 @@ HKLM,Software\Microsoft\Windows\CurrentVersion\RunOnce,W98SBBlaster,,"%30%\W98SB
 
 [Strings]
 Provider="W98SB"
-Product="W98SB 0.8.0 (Sound Blaster 16 for DOS boxes)"
+Product="W98SB 0.8.1 (Sound Blaster 16 for DOS boxes)"
 Disk="W98SB installation folder"
 Device="Sound Blaster 16 Emulation (W98SB)"

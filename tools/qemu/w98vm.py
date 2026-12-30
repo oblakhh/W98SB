@@ -20,6 +20,7 @@ Options of run/start:
                      drives the run, see win98/w98run/w98run.c)
     --vxd NAME       add "device=C:\\SB\\NAME" to SYSTEM.INI [386Enh] (several)
     --ini SEC:K=V    set a SYSTEM.INI entry (several), e.g. W98SB:Irq=7
+    --ini-tail TEXT  end SYSTEM.INI with TEXT, without a line end
     --sound sb16|sb16-240|none  QEMU's sb16 (220h/IRQ 5/DMA 1/5, or 240h/IRQ 10/
                      DMA 3/7) for Windows' own sound driver, writing OUT/out.wav
     --retrace dumb|precise  QEMU's VGA retrace bit (port 3DAh): dumb (QEMU's
@@ -259,6 +260,8 @@ def prepare(a, out):
         si = ini_set(si, sec, k, v)
     if si and not si.endswith(b"\r\n"):    # setupx's UpdateInis moves an unterminated last line
         si += b"\r\n"                       # into the section it adds (docs/build.md "The installer and the kit")
+    if a.ini_tail:                         # a last line without a line end, as Windows itself writes it
+        si += a.ini_tail.encode()
     mwrite(c, "/WINDOWS/SYSTEM.INI", si)
     return c
 
@@ -387,6 +390,7 @@ def main():
         s.add_argument("--stage", action="append", default=[])
         s.add_argument("--vxd", action="append", default=[])
         s.add_argument("--ini", action="append", default=[])
+        s.add_argument("--ini-tail", default="", metavar="TEXT")
         s.add_argument("--sound", default="sb16", choices=["sb16", "sb16-240", "none"])
         s.add_argument("--retrace", default="dumb", choices=["dumb", "precise"])
         s.add_argument("--seconds", type=float, default=240)

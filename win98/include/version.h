@@ -17,7 +17,7 @@
 #define W98SB_NAME_STR      "W98SB"
 #define W98SB_VERSION_MAJOR 0
 #define W98SB_VERSION_MINOR 8
-#define W98SB_VERSION_PATCH 0
-#define W98SB_VERSION_STR   "0.8.0"
+#define W98SB_VERSION_PATCH 1
+#define W98SB_VERSION_STR   "0.8.1"
 
 #endif

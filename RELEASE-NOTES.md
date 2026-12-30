@@ -7,6 +7,31 @@ Below you find what each release brings, newest first. In the kit this
 file is `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`).
 The settings and troubleshooting are in `README.TXT` (`README.md`).
 
+## W98SB 0.8.1 (2026-12-30)
+
+A small release that fixes the installer. The sound is the same as in
+0.8.0.
+
+### What's fixed
+
+- **The last line of `SYSTEM.INI` stays in its section.** When this file
+  ended without a line break, earlier installers put W98SB's section
+  before the last line instead of after it. Usually that is a line of
+  Windows' font cache, and you won't notice anything. Only if it was a
+  driver's `device=` line, Windows doesn't load that driver.
+- **Installing 0.8.1 puts such a line back.** There is nothing to do by
+  hand. If you have removed W98SB already, see `INSTALL.TXT`, "If you had
+  0.8.0 or earlier".
+- W98SB keeps a copy of your `SYSTEM.INI` as `C:\W98SB\SYSTEM.OLD`
+  before it changes the file, and removing W98SB takes its whole section
+  out.
+
+### Updating
+
+Install the new kit's `W98SB.INF` over the old installation and restart
+Windows. Your settings stay. If a driver was affected, it loads again
+after a second restart.
+
 ## W98SB 0.8.0 (2026-12-29)
 
 **After the update everything is quieter than before: the volume boost

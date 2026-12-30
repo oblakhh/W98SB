@@ -603,12 +603,29 @@ The registry loads the driver (section 2), SYSTEM.INI holds its settings:
 
 A missing key takes the default shown. The installer
 (`install/W98SB.INF`, [build.md](build.md) "The installer and the kit")
-writes `StaticVxD`, the keys from `Port` to `Mpu` with these values
-where they are missing (not `WinFM`, which is set by hand),
+writes `StaticVxD`,
 the helper's Run entry, the settings in the registry (the delay preset,
 the compatible path, the timer fix, the OPL3 chip for Windows games and
-the volume boost, sections 13, 15 and 16) and the line for `BLASTER` in
-`C:\AUTOEXEC.BAT`.
+the volume boost, sections 13, 15 and 16). The helper, which the
+installer runs, writes the keys from `Port` to `Mpu` with these values
+where they are missing (not `WinFM`, which is set by hand) and the line
+for `BLASTER` in `C:\AUTOEXEC.BAT`.
+
+**SYSTEM.INI.** setupx adds a section before the file's last line when
+that line has no line end, and the line changes its section
+([build.md](build.md) "The INF"). So `W98SBH /BLASTER` writes
+`[W98SB]` (`sysini_edit` in `win98/helper/sysini.h`, tested on the host
+by `test_sysini`): a new section goes to the file's end, after a line end
+if one is missing, and an existing one keeps its values and gets the
+missing keys. It also undoes what the installers of 0.5.0 to 0.8.0 did:
+a single line in `[W98SB]` that is not W98SB's goes back to the end of
+the section before, wherever it stands in `[W98SB]` (an update from
+0.5.0 wrote W98SB's lines anew, below it). Two or more such lines come
+from somebody's own editing and stay. `W98SBH /NOBLASTER`
+puts such a line back too, then takes W98SB's keys out, and the section
+when nothing else is in it. The rest of the file stays byte for byte. The
+file is replaced the way `AUTOEXEC.BAT` is (below), with `SYSTEM.$W9`
+beside it and one copy as `SYSTEM.OLD` in the helper's folder.
 
 **BLASTER follows the settings.** The DOS program gets
 `BLASTER=A220 I5 D1 H5 P330 T6`, and what it says has to be what the
@@ -619,7 +636,8 @@ boot drive, `BootDir` in the registry's `Setup` key), in two places
 with one function (`blaster_edit` in `win98/helper/blaster.h`, tested
 on the host by `test_blaster`):
 
-- `W98SBH /BLASTER` makes the line from `[W98SB]` in `SYSTEM.INI`, with
+- `W98SBH /BLASTER` first writes the section (above), then makes the
+  line from `[W98SB]` in `SYSTEM.INI`, with
   the VxD's defaults for missing keys, and ends. The installer runs it
   through a `RunOnce` value: when the installation is done, or at the
   next start of Windows when a running helper of another build is
