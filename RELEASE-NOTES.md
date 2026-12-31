@@ -9,36 +9,36 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
 
 ## W98SB 0.9.0 (2026-12-31)
 
-Smoother sound with sound card drivers that need a larger buffer, such as
-WDMHDA for onboard HD Audio, and a cleaner start when a game begins to
-play.
+Smoother sound with WDM sound card drivers, and a cleaner start when a
+game begins to play.
 
 ### What's new
 
 - **W98SB finds the buffer size your sound card's driver needs.** Some
-  drivers need more sound waiting than others. Both WDM drivers we have
-  tried do: WDMHDA for HD Audio and, a little less, Creative's for the
-  Audigy. W98SB now notices that and buffers more by itself. You may hear
-  a few short gaps at the start of a game while it finds the right size.
+  drivers need more sound waiting than others, and both WDM drivers we
+  have tried do. W98SB now notices that and buffers more by itself. You
+  may hear a few short gaps at the start of a game while it finds the
+  right size.
 - **Each game starts with the short delay again.** One game may need more
   than another. When you close a game's window, the buffer goes back to
   its short length.
-- **Epic Pinball runs smoothly with WDMHDA, too.** With this driver the
-  game could stop for up to 55 ms, many times a minute. The cause was our
-  own timer fix, which gave Windows' drivers a wrong time for a moment.
-  That is fixed. It may help with other drivers too, and in other games
-  that set the PC's timer the same way.
-- **A game's first sounds come sooner.** With WDMHDA it took up to a
-  second until the first sound could play, and it then came late. W98SB
-  now gets the sound device ready when the DOS box opens.
+- **Epic Pinball runs smoothly with WDM drivers, too.** With such a driver
+  the game could stop for up to 55 ms, many times a minute. The cause was
+  our own timer fix, which gave Windows' drivers a wrong time for a
+  moment. That is fixed. It may also help other games that set the PC's
+  timer the same way.
+- **A game's first sounds come sooner.** Some drivers take up to a second
+  until the first sound can play, and it then came late. W98SB now gets
+  the sound device ready when the DOS box opens.
 - **The log shows gaps** that earlier versions could not see. If you hear
   gaps, export the log on the Settings page and send it along.
 
 ### Good to know
 
-- With WDMHDA the sound comes later than on a card with DirectSound
-  hardware buffers. On our test PC Doom has about 0.12 seconds of digital
-  sound waiting, and Duke Nukem 3D up to about 0.2.
+- Where the driver offers no DirectSound hardware buffers, the sound comes
+  a little later. On our test PC with onboard HD Audio, Doom has about
+  0.12 seconds of digital sound waiting, and Duke Nukem 3D up to about
+  0.2.
 - Cards that play through DirectSound hardware buffers sound as before,
   and a game's first sounds come sooner there too. An Audigy has such
   buffers with Creative's WDM driver as well, and W98SB uses them.
@@ -59,9 +59,8 @@ puts back a line of `SYSTEM.INI` that those installers may have moved
 
 ### Tested on
 
-- A real Windows 98 SE PC with onboard Intel HD Audio and the WDM driver
-  WDMHDA 0.27: Epic Pinball, Duke Nukem 3D and Doom, by ear and with the
-  log.
+- A real Windows 98 SE PC with onboard Intel HD Audio and a WDM driver:
+  Epic Pinball, Duke Nukem 3D and Doom, by ear and with the log.
 - The same PC with a Creative Audigy (SB0090) and Creative's WDM driver:
   short rounds of Epic Pinball and Duke Nukem 3D, through DirectSound
   hardware buffers and on the compatible path.
@@ -69,7 +68,7 @@ puts back a line of `SYSTEM.INI` that those installers may have moved
   Nukem 3D and Doom. In a blind test with Epic Pinball, one round each,
   against a build from shortly before 0.8.0, 0.9.0 was the smoother one.
 - A test VM (Windows 98 SE in QEMU): the test suite, the installer, and
-  Duke Nukem 3D with WDMHDA.
+  Duke Nukem 3D with a WDM driver.
 
 ## W98SB 0.8.1 (2026-12-30)
 

@@ -375,8 +375,8 @@ page's choice.
 
 ### Choppy sound or bursts
 
-Some sound card drivers need more sound waiting than others. Both WDM
-drivers we have tried do. W98SB notices that and buffers more by itself, so a game's
+Some sound card drivers, WDM drivers among them, need more sound waiting
+than others. W98SB notices that and buffers more by itself, so a game's
 first seconds may have gaps that then stop. If they come back each time
 you play, or do not stop, choose Relaxed on the Settings page in Device
 Manager. When you close the game's window, the buffer goes back to its
