@@ -51,20 +51,21 @@ row in [design.md](design.md) section 10 as well.
 
 ## Helper
 
-- **Other sound cards.** One card has played W98SB's sound on real
-  hardware, an Audigy 2 ZS with 64 DirectSound hardware buffers
-  ([design.md](design.md) section 11). Three things may differ on the
-  direct path elsewhere. A driver may give no hardware buffer with
+- **Other sound cards.** The cards that have played W98SB's sound from
+  hardware buffers so far are an Audigy 2 ZS with Creative's VxD driver
+  (64 of them, [design.md](design.md) section 11) and an Audigy with
+  Creative's WDM driver, the latter in short rounds of two games. Three
+  things may differ on the direct path elsewhere. A driver may give no hardware buffer with
   `DSBCAPS_CTRLFREQUENCY` (the helper then makes a new buffer for each
   sample rate). A card may not play frames written between the play
   and the write cursor, and then the time-outs that come 5 to 10 ms
   late crackle until `/DL 10` is set. A driver may copy the buffer to
   the card in `Unlock`, and then nothing the VxD writes is heard. On
   the compatible path the queue grows by itself where a driver needs more
-  ([design.md](design.md) section 4), which one real PC with a WDM
-  driver has shown (Intel HD Audio).
-  Reports from other PCs would settle it, each
-  with the exported log and what was heard, written into
+  ([design.md](design.md) section 4), which two WDM drivers have shown on
+  a real PC (WDMHDA and Creative's for the Audigy). Whether that goes for
+  WDM drivers in general is open. Reports from other PCs would settle it,
+  each with the exported log and what was heard, written into
   [compat.md](compat.md).
 - **The DirectSound buffer's memory once the helper or the buffer is
   gone.** When the helper is ended from outside, Windows closes its

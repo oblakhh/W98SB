@@ -432,7 +432,7 @@ ahead to the newest data. Neither side locks or waits.
   Windows that hangs then leaves the card looping its last buffer as
   noise.
   Opening takes a few tens of ms with most drivers, but up to a second
-  on a real PC with a WDM driver, where a game's first sound was up to
+  on a real PC with the WDM driver WDMHDA, where a game's first sound was up to
   0.7 s late. Hence the opening with the DOS box: a game's first access
   to the card comes too shortly before its first sound. When an opening
   takes longer than 50 ms, the sound that arrived meanwhile is skipped
@@ -480,8 +480,8 @@ ahead to the newest data. Neither side locks or waits.
   same numbers, so neither moves against the other. The helper's `/LOG`
   shows both delays.
 - **The queue grows by itself** (`win98/helper/waveq.h`). How much a
-  driver needs queued differs, and the helper cannot ask. Windows'
-  mixer for WDM drivers takes blocks early and hands them back late, so
+  driver needs queued differs, and the helper cannot ask. With WDMHDA
+  Windows takes blocks early and hands them back late, so
   the card can run out of sound although the helper always comes in time
   and never finds the whole queue played. A gap shows in the time: a
   card that plays without a break finishes 10 ms of blocks in 10 ms. So
@@ -512,7 +512,9 @@ ahead to the newest data. Neither side locks or waits.
   (200 ms at the end) and for 1.2 s with `/Q 200`. On a real PC with
   Intel HD Audio and a WDM driver, 380 s of Duke Nukem 3D have gaps in 4
   windows once the queue has grown to 120 ms, and 545 s of Doom in 2 with
-  80 ms.
+  80 ms. Creative's WDM driver for the Audigy, on the compatible path in
+  the same PC, needs less: 109 s of Epic Pinball and Duke Nukem 3D have
+  gaps in 4 windows, and the queue grows once, to 80 ms.
 - The two clocks drift (the emulated card's clock for the SB, the sound
   card's crystal for the output). A sound card slower than the emulated
   card's clock fills the FIFO slowly, and the 2 % drain takes it out. A

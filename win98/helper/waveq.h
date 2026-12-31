@@ -6,9 +6,9 @@
  * itself".) Pure functions, so that win98/tests/test_waveq.c checks them on
  * the host.
  *
- * A driver may need more sound queued than the helper gives it: Windows'
- * mixer for WDM drivers takes blocks well before they play and hands them
- * back late, in lots. The card then plays silence although the helper always
+ * A driver may need more sound queued than the helper gives it: with the
+ * WDM driver WDMHDA Windows takes blocks well before they play and hands
+ * them back late, in lots. The card then plays silence although the helper always
  * runs in time and never finds the whole queue played. What such a gap
  * cannot hide is time: a card that plays without a break finishes 10 ms of
  * blocks in 10 ms. So the helper compares the blocks finished with the

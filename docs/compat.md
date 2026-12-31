@@ -13,7 +13,10 @@ sound and FM music play through DirectSound hardware buffers (design.md
 sections 11 and 12). On a second real PC with onboard Intel HD Audio and
 a WDM driver (WDMHDA 0.27) everything takes the compatible path. Epic
 Pinball, Duke Nukem 3D and Doom play well there, with more delay than on
-the Audigy.
+the Audigy 2 ZS. With an Audigy (SB0090) and Creative's WDM driver in the
+same PC, W98SB finds DirectSound hardware buffers, and Epic Pinball and
+Duke Nukem 3D play well through them. That PC has more than 2 GB of
+memory and needs the line from the README's "White noise on some sounds".
 
 ## Games
 
