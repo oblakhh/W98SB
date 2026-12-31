@@ -755,7 +755,10 @@ void __cdecl w98sb_irq_iret(u32 handle, u32 vm, u32 timed_out)
  *     count. That is known to the tick, and hooks on VTD_Get_Real_Time and
  *     on VMM's Update_System_Clock (through which VTD feeds Get_System_Time,
  *     timeGetTime, GetTickCount and the time-outs) take it out
- *     (win98/core/timerfix.c). The time of day is counted by VTD itself:
+ *     (win98/core/timerfix.c). Between a start and the next IRQ 0 VTD's
+ *     clock is wrong by up to the whole new count, and there they give
+ *     the time by the chip's counter: a driver that waits for a few
+ *     microseconds by that clock would wait 55 ms. The time of day is counted by VTD itself:
  *     the helper sets it right (SetSystemTime) by the same sum.
  * The switch is the registry's HKLM\Software\W98SB, TimerFix. "0" at
  * Device_Init: nothing is hooked. Otherwise the hooks are installed for good
@@ -768,6 +771,13 @@ void __cdecl w98sb_irq_iret(u32 handle, u32 vm, u32 timed_out)
 static struct tfx tx;
 static u32 timer_on;                /* the hooks act */
 static struct { u32 hooked, why, focus, cw, cw_n, starts, alone, waited, missed; } fx;  /* cw: the focus VM sent a control word */
+/* VTD's books (section 15), found by timer_vtd_known: dwords from its clock's lower half on */
+static volatile u32 *vtd_book;
+#define VTD_PERIOD 10u              /* 28h: the period it believes runs */
+#define VTD_NEXT   11u              /* 2Ch: the count it wrote last */
+#define VTD_SEEN   13u              /* 34h: the lowest count read in this period */
+#define VTD_GIVEN  14u              /* 38h: the ticks handed on as milliseconds */
+#define VTD_BASE   (*(volatile u64 *)vtd_book)
 static u32 grt_prev, usc_prev, avc_prev, gpv_prev, gpp_prev;    /* written by VMM: the handlers before ours */
 
 /* VTD's own clock, whether or not VTD_Get_Real_Time is hooked */
@@ -801,10 +811,20 @@ static void fx_publish(void)
     c->fix_waited = fx.waited; c->fix_missed = fx.missed;
 }
 
+static u32 pit_latch(void);
+
 /* the hook on VTD_Get_Real_Time, interrupts off: VTD's value in, ours out */
-void __cdecl w98sb_grt(u64 *v) { *v = tfx_real_time(&tx, *v); }
+void __cdecl w98sb_grt(u64 *v)
+{
+    *v = tfx_give(&tx, tfx_open(&tx, VTD_BASE) ? tfx_chip_time(&tx, pit_latch()) : tfx_real_time(&tx, *v));
+}
 /* the hook on Update_System_Clock, interrupts off: the milliseconds VTD says have passed */
-void __cdecl w98sb_usc(u32 *ms) { *ms = tfx_clock_ms(&tx, *ms); }
+void __cdecl w98sb_usc(u32 *ms)
+{
+    u64 ahead = tx.err;
+    if (tfx_open(&tx, VTD_BASE)) ahead = (u64)(s32)(vtd_book[VTD_GIVEN] - (u32)tfx_chip_time(&tx, pit_latch()));
+    *ms = tfx_clock_ms(&tx, *ms, ahead);
+}
 
 /* A hook procedure as Windows 95 wants it (section 3): eight bytes before
  * its entry, a short jump over a jump through the variable VMM keeps the
@@ -946,7 +966,8 @@ static u32 pit_latch(void)
 /* VTD_Adjust_VM_Count: the count a VM has written (0: 65536) */
 void __cdecl w98sb_avc(u32 count, u32 vm)
 {
-    u32 n = count & 0xFFFFu, f, c, c2, i, d = 4, cw;
+    u32 n = count & 0xFFFFu, f, c, c2, i, d = 4, cw, ended = 0;
+    struct tfx_vtd v;
     u64 t0;
     if (vm != fx.focus) return;
     cw = fx.cw;
@@ -971,6 +992,7 @@ void __cdecl w98sb_avc(u32 count, u32 vm)
         for (i = 0, c2 = c; i < 400u && c2 <= c; i++) { c = c2; c2 = pit_latch(); }
         if (c2 <= c) { fx.missed++; cpu_restore_flags(f); fx_publish(); return; }
         fx.waited++;
+        ended = 1;
         t0 = rdtsc();
         c = pit_latch();
     }
@@ -980,7 +1002,8 @@ void __cdecl w98sb_avc(u32 count, u32 vm)
     io_out8(0x43, 0x34);
     io_out8(0x40, (u8)n);
     io_out8(0x40, (u8)(n >> 8));
-    tfx_start(&tx, c - d * 5u / 3u, n);
+    v.base = VTD_BASE; v.period = vtd_book[VTD_PERIOD]; v.next = vtd_book[VTD_NEXT]; v.seen = vtd_book[VTD_SEEN];
+    tfx_start(&tx, &v, c - d * 5u / 3u, n, (int)ended);
     fx.starts++;
     cpu_restore_flags(f);
     fx_publish();
@@ -1019,14 +1042,21 @@ static u32 reg_read(const char *key, const char *value, void *buf, u32 size);
  * another VxD's hook in front of those services included: no fix. */
 static u32 timer_vtd_known(void)
 {
-    static const u8 grt[4] = { 0x56, 0x9C, 0x33, 0xD2 };
+    static const u8 grt[5] = { 0x56, 0x9C, 0x33, 0xD2, 0xE8 };
+    /* what it calls: MOV ESI, its books; CALL the counter; CMP EAX, [ESI+34h]; JA; MOV [ESI+34h], EAX; SUB EAX, [ESI+28h] */
+    static const u8 rd[11] = { 0x3B, 0x46, 0x34, 0x77, 0x0B, 0x89, 0x46, 0x34, 0x2B, 0x46, 0x28 };
     const struct vxd_ddb *d = (const struct vxd_ddb *)vmm_get_ddb(5, NULL);
     const u8 *const *tab;
+    const u8 *p;
     u32 i;
     if ((vmm_get_vmm_version() & 0xFFFFu) != 0x040Au || !d || d->service_count != 18u || !d->service_table) return 0;
     tab = (const u8 *const *)d->service_table;
     if (*tab[9] != 0xC3) return 0;
-    for (i = 0; i < 4; i++) if (tab[7][i] != grt[i]) return 0;
+    for (i = 0; i < 5; i++) if (tab[7][i] != grt[i]) return 0;
+    p = tab[7] + 9 + *(const s32 *)(tab[7] + 5);
+    if (p[0] != 0xBE || p[5] != 0xE8) return 0;
+    for (i = 0; i < 11; i++) if (p[10 + i] != rd[i]) return 0;
+    vtd_book = *(u32 *const *)(p + 1);
     return 1;
 }
 

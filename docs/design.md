@@ -1863,7 +1863,7 @@ retrace was longer than 5.2 ms. The VM shows none of it.
 
 **The timer fix** does what the program asked for: a count that came
 with a control word starts the chip anew, and a count alone is left to
-VTD, whose way is the 8254's then. It has three parts (`win98/vxd/main.c`,
+VTD, whose way is the 8254's then. It has four parts (`win98/vxd/main.c`,
 "the timer fix", and the arithmetic in `win98/core/timerfix.c`):
 
 - *Seeing the control word.* A trapped port access reaches ring 0 as
@@ -1918,6 +1918,22 @@ VTD, whose way is the 8254's then. It has three parts (`win98/vxd/main.c`,
   seconds at a time at most. What it has done is kept in the shared
   memory, so a helper started anew goes on from there. Nothing else
   moves Windows' time of day.
+- *Between a start and the next IRQ 0* the sum is not enough. VTD finds
+  the counter above the last one it read, takes its period for over
+  (1:0385h) and is wrong by up to the whole new count, 55 ms with
+  FFFEh. Read once in that moment, a clock that never goes back would
+  stand still for 55 ms, and a driver that waits a few microseconds by
+  it would hold the whole PC for so long. So until VTD's clock has moved
+  on, which it does at IRQ 0, both hooks take the time from the chip:
+  the time of the start and what the counter has done since. The hooks
+  find VTD's books (its clock, the running and the next period, the
+  lowest count read) through the instructions of `VTD_Get_Real_Time`,
+  which are checked first. 0.7.0 to 0.8.1 lack this. On a real PC with
+  a WDM driver for HD Audio, `TICKTEST`'s `epic` has 17 intervals of 12
+  to 55 ms in 10 s there while Windows plays a WAV file, and none
+  without sound or in `epicnl`. In the VM 24 of 24 waits of 50
+  microseconds right after FFFEh took longer than 0.2 ms with that
+  clock, and none of 24 takes longer than 61 microseconds with this one.
 
 The fix rests on how this one VTD keeps its books. So the VxD installs
 it only where it finds them: VMM 4.10, a VTD with 18 services whose

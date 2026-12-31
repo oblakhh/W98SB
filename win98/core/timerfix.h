@@ -31,16 +31,37 @@ struct tfx {
     u64 sys;                    /* of them, what the millisecond clock has had taken out */
     u64 last;                   /* the last time given */
     u32 have, held;             /* a time was given; times a step back was not */
+    u64 s;                      /* the time (ours) of the chip's last start */
+    u64 base, base2;            /* VTD's clock then: until it has moved on from both, its own reading is no use */
+    u32 count, seen;            /* the count the chip started from, the lowest one read since */
+    u32 open;                   /* a start whose period VTD has not counted yet */
     u32 ms_out, ms_in;          /* milliseconds kept from the millisecond clock, added to it */
 };
 
+/* VTD's books, as they are when the chip is started: its clock at the last
+ * IRQ 0, the period it believes runs, the count it wrote last (the next
+ * period), the lowest count it has read in this period. */
+struct tfx_vtd { u64 base; u32 period, next, seen; };
+
 /* The chip was started anew from count with left ticks of its period to go:
- * VTD will credit that period whole. */
-void tfx_start(struct tfx *t, u32 left, u32 count);
-/* VTD_Get_Real_Time's value in, the true one out, never behind the last. */
-u64 tfx_real_time(struct tfx *t, u64 raw);
-/* The milliseconds VTD reports to Update_System_Clock in, those to pass on out. */
-u32 tfx_clock_ms(struct tfx *t, u32 ms);
+ * VTD will credit that period whole, at the next IRQ 0. ended: the period
+ * VTD believes in is over and left is of the one after it (its IRQ 0 is
+ * still to come). */
+void tfx_start(struct tfx *t, const struct tfx_vtd *v, u32 left, u32 count, int ended);
+/* 1: the chip was started anew and VTD has not had the IRQ 0 of it. Until
+ * then VTD takes the new count for a period that is over and is wrong by up
+ * to the whole count, so the time comes from the chip (tfx_chip_time). */
+int tfx_open(struct tfx *t, u64 base);
+/* The time while tfx_open, from what the chip's counter reads. */
+u64 tfx_chip_time(struct tfx *t, u32 counter);
+/* VTD_Get_Real_Time's value in, the true one out (not while tfx_open). */
+u64 tfx_real_time(const struct tfx *t, u64 raw);
+/* A time on its way out: never behind the last one given. */
+u64 tfx_give(struct tfx *t, u64 v);
+/* The milliseconds VTD reports to Update_System_Clock in, those to pass on
+ * out. ahead: how far VTD's clock is ahead now, in ticks (t->err when not
+ * tfx_open). */
+u32 tfx_clock_ms(struct tfx *t, u32 ms, u64 ahead);
 /* The time of day: ahead_ms is tfx_ahead_ms, done_ms what has been taken out
  * of it so far. The milliseconds to take out now (negative: to add): none
  * below a second, and TFX_TOD_MAX at a time. */

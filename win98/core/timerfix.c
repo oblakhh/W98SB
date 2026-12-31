@@ -33,23 +33,51 @@ s32 tfx_tod_step(s32 ahead_ms, s32 done_ms)
     return d > TFX_TOD_MAX ? TFX_TOD_MAX : d < -TFX_TOD_MAX ? -TFX_TOD_MAX : d;
 }
 
-void tfx_start(struct tfx *t, u32 left, u32 count)
+int tfx_open(struct tfx *t, u64 base)
 {
+    if (t->open && base != t->base && base != t->base2) t->open = 0;
+    return (int)t->open;
+}
+
+void tfx_start(struct tfx *t, const struct tfx_vtd *v, u32 left, u32 count, int ended)
+{
+    int open = tfx_open(t, v->base);
+    u64 end = open ? t->s + t->count : v->base + v->period - t->err;    /* when the period VTD believes in ends */
+    if (left > (open ? t->seen : v->seen) + TFX_MS) ended = 1;
+    t->s = ended ? end + v->next - left : end - left;
+    if (ended) t->base2 = v->base + v->period;              /* that period's IRQ 0 comes first, then ours */
+    else if (!open || v->base == t->base2) t->base2 = v->base;
+    t->base = v->base;
+    t->count = t->seen = count;
+    t->open = 1;
     t->err += (u64)(s32)(left - count);
 }
 
-u64 tfx_real_time(struct tfx *t, u64 raw)
+u64 tfx_chip_time(struct tfx *t, u32 counter)
 {
-    u64 v = raw - t->err;
+    /* more than was left before: the next period runs and its IRQ 0 is due. A little more is the
+       same start once again (VTD's own write of the count, which restarts QEMU's chip). */
+    if (counter > t->seen) counter = counter - t->seen > TFX_MS ? 0 : t->seen;
+    t->seen = counter;
+    return t->s + t->count - counter;
+}
+
+u64 tfx_real_time(const struct tfx *t, u64 raw)
+{
+    return raw - t->err;
+}
+
+u64 tfx_give(struct tfx *t, u64 v)
+{
     if (t->have && ((v - t->last) >> 63)) { v = t->last; t->held++; }
     t->last = v;
     t->have = 1;
     return v;
 }
 
-u32 tfx_clock_ms(struct tfx *t, u32 ms)
+u32 tfx_clock_ms(struct tfx *t, u32 ms, u64 ahead)
 {
-    u64 d = t->err - t->sys;
+    u64 d = ahead - t->sys;
     u32 k;
     if (!(d >> 63)) {                       /* VTD is ahead: whole milliseconds of it are kept back */
         if (d < TFX_MS) return ms;

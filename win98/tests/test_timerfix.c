@@ -38,91 +38,159 @@ static void test_decode(void)
     CHECK(tfx_out43(imm, 0, 0x14) == 1, "one byte, mode 2");
 }
 
-/* A chip in mode 2 and VTD's books (design.md section 15): at each end of a
- * period VTD credits the period it believes has ended and takes the count
- * it wrote last as the next. A start anew ends nothing for VTD. */
-static u64 true_t, vtd_t;       /* ticks */
-static u32 left, period, believed, next;
+/* A chip in mode 2 and VTD's books (design.md section 15): at IRQ 0 VTD
+ * credits the period it believes has ended and takes the count it wrote last
+ * as the next. A start anew ends nothing for VTD. Its reading of the time
+ * takes a counter above the lowest one seen for a period that is over. */
+static u64 true_t;              /* ticks */
+static u32 left, cr;            /* the chip: what is left of its period, the count it loads next */
+static struct tfx_vtd vtd;
+static u32 irqs, masked;        /* IRQ 0s that wait, interrupts are off */
 
+static void irq0(void)
+{
+    if (!irqs || masked) return;
+    irqs = 0;                   /* the interrupt controller keeps one */
+    vtd.base += vtd.period; vtd.period = vtd.seen = vtd.next;
+}
 static void run(u32 ticks)
 {
     while (ticks) {
         u32 n = ticks < left ? ticks : left;
         true_t += n; left -= n; ticks -= n;
-        if (!left) { vtd_t += believed; believed = next; left = period = next; }
+        if (!left) { left = cr; irqs++; irq0(); }
     }
 }
-static u64 vtd_now(void) { return vtd_t + (believed - left); }
+static u64 vtd_now(void)
+{
+    u32 c = left > vtd.seen ? 0 : left;
+    vtd.seen = c;
+    return vtd.base + vtd.period - c;
+}
+/* the hook's reading of the time, before the rule that it never steps back */
+static u64 now(struct tfx *t)
+{
+    u64 raw = vtd_now();
+    return tfx_open(t, vtd.base) ? tfx_chip_time(t, left) : tfx_real_time(t, raw);
+}
+/* the program writes a count with a control word: the chip starts, then VTD writes it too */
+static void start(struct tfx *t, u32 count, int ended)
+{
+    tfx_start(t, &vtd, left, count, ended);
+    left = cr = count;
+    masked = 0; irq0();         /* VTD waits with interrupts on before it writes */
+    vtd.next = count;
+}
 
+#define NEAR(t) do { u64 v_ = now(t); CHECK(v_ == true_t, "line %d: the time is %ld ticks off", __LINE__, (long)(v_ - true_t)); } while (0)
+
+static void books(u32 count)
+{
+    true_t = 0; irqs = masked = 0;
+    left = cr = count;
+    vtd.base = 0; vtd.period = vtd.next = vtd.seen = count;
+}
+
+/* The time is right at every moment, the one between a start and VTD's next
+ * IRQ 0 included: a driver that waits for 50 us then must not wait 55 ms. */
 static void test_books(void)
 {
     struct tfx t = { 0 };
-    u64 sys = 0, got, lastgot = 0;
-    u32 frame, i, ms, vtd_ms = 0;
-    left = period = believed = next = 6300;
+    u64 sys = 0, given = 0, k;
+    u32 frame, i, ms;
+    books(6300);
     for (frame = 0; frame < 2000; frame++) {
         run(6300); run(6300); run(100);
+        NEAR(&t);
         /* the program writes FFFEh with a control word, waits, and writes 6300 with one: two starts */
-        tfx_start(&t, left, 0xFFFE); left = period = next = 0xFFFE;
+        start(&t, 0xFFFE, 0);
+        NEAR(&t);
+        run(60); NEAR(&t);
+        if (frame % 3 == 0) { run(20000); NEAR(&t); }
         run(3000 + frame % 9000);
-        tfx_start(&t, left, 6300); left = period = next = 6300;
+        start(&t, 6300, 0);
+        NEAR(&t);
         for (i = 0; i < 4; i++) {
             run(1500);
-            got = tfx_real_time(&t, vtd_now());
-            CHECK(got >= lastgot, "the time stepped back in frame %u", frame);
-            lastgot = got;
-            ms = (u32)(vtd_now() / TFX_MS) - vtd_ms;        /* what VTD reports */
-            vtd_ms += ms;
-            sys += tfx_clock_ms(&t, ms);
+            NEAR(&t);
+            k = now(&t);
+            /* what VTD hands on, from its own reading, and what comes out */
+            ms = vtd_now() > given ? (u32)((vtd_now() - given) / TFX_MS) : 0;
+            given += (u64)ms * TFX_MS;
+            sys += tfx_clock_ms(&t, ms, tfx_open(&t, vtd.base) ? given - k : t.err);
+            CHECK(sys * TFX_MS < true_t + 3 * TFX_MS, "frame %u: the millisecond clock is ahead, %lu of %lu", frame,
+                  (unsigned long)sys, (unsigned long)(true_t / TFX_MS));
         }
     }
-    run(6300);
-    got = tfx_real_time(&t, vtd_now());
-    CHECK(got >= true_t ? got - true_t <= 6300 : true_t - got <= 6300, "the time is %ld ticks off", (long)(got - true_t));
-    sys += tfx_clock_ms(&t, (u32)(vtd_now() / TFX_MS) - vtd_ms);
-    CHECK(sys * TFX_MS + 20 * TFX_MS > true_t && sys * TFX_MS < true_t + 20 * TFX_MS, "the millisecond clock made %lu ms of %lu",
-          (unsigned long)sys, (unsigned long)(true_t / TFX_MS));
+    CHECK(sys * TFX_MS + 20 * TFX_MS > true_t, "the millisecond clock made %lu ms of %lu", (unsigned long)sys,
+          (unsigned long)(true_t / TFX_MS));
     CHECK(vtd_now() > true_t ? vtd_now() - true_t > 1000000 : true_t - vtd_now() > 1000000, "the model's VTD kept time by itself");
-    CHECK(t.ms_in > 1000, "milliseconds added: %u", t.ms_in);
+}
+
+/* a period that ends with interrupts off, before the start and after it */
+static void test_masked(void)
+{
+    struct tfx t = { 0 };
+    u32 i;
+    books(6300);
+    for (i = 0; i < 500; i++) {
+        run(1000 + i); NEAR(&t);
+        masked = 1;
+        run(left + 5);                          /* over, its IRQ 0 waits: the hook has seen it end */
+        start(&t, 0xFFFE, 1);
+        NEAR(&t);
+        run(700); NEAR(&t);
+        start(&t, 6300, 0); NEAR(&t);
+        run(700); NEAR(&t);
+        run(6300); NEAR(&t);
+        start(&t, 2000, 0); NEAR(&t);
+        masked = 1;
+        run(1990); NEAR(&t);
+        run(20); CHECK(now(&t) + 20 >= true_t && now(&t) <= true_t, "between a period's end and its IRQ 0");
+        masked = 0; irq0(); NEAR(&t);
+        start(&t, 6300, 0);
+    }
 }
 
 /* VTD far ahead: milliseconds are only kept back as they come, and the sum agrees at the end */
 static void test_ahead(void)
 {
     struct tfx t = { 0 };
+    struct tfx_vtd v = { 0, 0, 0, 0xFFFF };
     u32 i, sum = 0;
-    tfx_start(&t, 60000, 6300);                 /* 45 ms */
+    tfx_start(&t, &v, 60000, 6300, 0);          /* 45 ms */
     CHECK(tfx_ahead_ms(&t) == 45, "ahead %d ms", (int)tfx_ahead_ms(&t));
-    for (i = 0; i < 100; i++) sum += tfx_clock_ms(&t, 1);
+    for (i = 0; i < 100; i++) sum += tfx_clock_ms(&t, 1, t.err);
     CHECK(sum == 55, "100 ms less 45 are 55, not %u", sum);
-    tfx_start(&t, 100, 0xFFFE);                 /* 54.8 ms the other way: 9.8 ms behind in all */
+    tfx_start(&t, &v, 100, 0xFFFE, 0);          /* 54.8 ms the other way: 9.8 ms behind in all */
     CHECK(tfx_ahead_ms(&t) == -9, "behind %d ms", (int)tfx_ahead_ms(&t));
-    CHECK(tfx_clock_ms(&t, 1) == 1 + TFX_ADD_MAX, "at most %u ms are added at a time", TFX_ADD_MAX);
-    for (i = 0, sum = 0; i < 19; i++) sum += tfx_clock_ms(&t, 1);
+    CHECK(tfx_clock_ms(&t, 1, t.err) == 1 + TFX_ADD_MAX, "at most %u ms are added at a time", TFX_ADD_MAX);
+    for (i = 0, sum = 0; i < 19; i++) sum += tfx_clock_ms(&t, 1, t.err);
     CHECK(sum == 19 + 54 - TFX_ADD_MAX, "the 45 ms kept back and the 9 it is behind come back: %u", sum);
-    CHECK(tfx_clock_ms(&t, 1) == 1, "and no more");
+    CHECK(tfx_clock_ms(&t, 1, t.err) == 1, "and no more");
 }
 
 /* where the instruction's bytes may be read, the clock's sum at its edges, the time of day's steps */
 static void test_edges(void)
 {
     struct tfx t = { 0 };
+    struct tfx_vtd b = { 0, 0, 0, 0xFFFF };
     u64 v;
     CHECK(tfx_code_ok(0, 5) && !tfx_code_ok(1, 5) && !tfx_code_ok(0, 4) && !tfx_code_ok(0, 0), "a segment of six bytes");
     CHECK(tfx_code_ok(0xFFFA, 0xFFFF) && !tfx_code_ok(0xFFFB, 0xFFFF), "the end of 64 KB");
     CHECK(tfx_code_ok(0xFFFFFFFAu, 0xFFFFFFFFu) && !tfx_code_ok(0xFFFFFFFBu, 0xFFFFFFFFu), "the end of 4 GB");
     CHECK(!tfx_code_ok(0x12345, 0xFFFF), "an EIP beyond the limit");
     /* VTD's clock passes 2^32 ticks (an hour) and the sum is negative */
-    tfx_start(&t, 100, 0xFFFE);
-    v = tfx_real_time(&t, 0xFFFFFF00u);
+    tfx_start(&t, &b, 100, 0xFFFE, 0);
+    v = tfx_give(&t, tfx_real_time(&t, 0xFFFFFF00u));
     CHECK(v == 0xFFFFFF00ull + 65434, "behind: the time is later, %lx", (unsigned long)v);
-    v = tfx_real_time(&t, 0x100000100ull);
+    v = tfx_give(&t, tfx_real_time(&t, 0x100000100ull));
     CHECK(v == 0x100000100ull + 65434, "across the hour");
     CHECK(tfx_ahead_ms(&t) == -54, "%d ms", (int)tfx_ahead_ms(&t));
-    CHECK(tfx_real_time(&t, 0x100000000ull) == v && t.held == 1, "a step back is not given");
-    CHECK(tfx_clock_ms(&t, 0) == TFX_ADD_MAX, "milliseconds are added to a report of none");
-    tfx_start(&t, 0xFFFE, 1193); tfx_start(&t, 0xFFFE, 1193); tfx_start(&t, 0xFFFE, 1193);
-    CHECK(tfx_clock_ms(&t, 3) == 0 && tfx_clock_ms(&t, 0) == 0, "no more is kept back than came");
+    CHECK(tfx_give(&t, tfx_real_time(&t, 0x100000000ull)) == v && t.held == 1, "a step back is not given");
+    CHECK(tfx_clock_ms(&t, 0, t.err) == TFX_ADD_MAX, "milliseconds are added to a report of none");
+    tfx_start(&t, &b, 0xFFFE, 1193, 0); tfx_start(&t, &b, 0xFFFE, 1193, 0); tfx_start(&t, &b, 0xFFFE, 1193, 0);
+    CHECK(tfx_clock_ms(&t, 3, t.err) == 0 && tfx_clock_ms(&t, 0, t.err) == 0, "no more is kept back than came");
     CHECK(tfx_tod_step(999, 0) == 0 && tfx_tod_step(-999, 0) == 0, "below a second the time of day is left");
     CHECK(tfx_tod_step(1000, 0) == 1000 && tfx_tod_step(-1500, 0) == -1500, "a second and more");
     CHECK(tfx_tod_step(63000, 62000) == 1000 && tfx_tod_step(63000, 63000) == 0, "only what is not done yet");
@@ -134,6 +202,7 @@ int main(void)
     test_decode();
     test_edges();
     test_books();
+    test_masked();
     test_ahead();
     if (fails) { printf("test_timerfix: %d check(s) failed\n", fails); return 1; }
     puts("test_timerfix: all checks pass");

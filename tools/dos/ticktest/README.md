@@ -23,7 +23,8 @@ interrupts came (`/Lus` adds work to each tick, `/Dms` sets the drawing
 time). It prints the timer interrupts each phase got and names each
 phase on QEMU's debug console (port E9h), beside the VxD's log. `/G`
 sets VGA mode 13h first, which makes Windows give the DOS box the whole
-screen.
+screen. `/G12` takes mode 12h instead: 60 pictures a second where mode
+13h has 70 in QEMU, as many as a flat screen shows on a real PC.
 
 | File | What |
 | --- | --- |

@@ -22,6 +22,10 @@ HD Audio.
 - **Each game starts with the short delay again.** One game may need more
   than another. When you close a game's window, the buffer goes back to
   its short length.
+- **Epic Pinball and the timer fix.** While a WDM driver played sound,
+  a game that sets the PC's timer the way Epic Pinball does could stop
+  for up to 55 ms, many times a minute. The timer fix itself was the
+  cause: for a moment it gave Windows' drivers a wrong time.
 - **The log shows gaps** that earlier versions could not see. If your
   sound is choppy, export the log on the Settings page and send it along.
 

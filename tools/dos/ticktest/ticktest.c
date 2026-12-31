@@ -265,13 +265,15 @@ int main(int argc, char **argv)
     u32 t, n;
     int i, gfx = 0, epic = 0;
     for (i = 1; i < argc; i++) {
-        if (argv[i][0] == '/' && (argv[i][1] == 'G' || argv[i][1] == 'g')) gfx = 1;
+        if (argv[i][0] == '/' && (argv[i][1] == 'G' || argv[i][1] == 'g')) {
+            gfx = argv[i][2] ? (int)strtoul(argv[i] + 2, NULL, 16) : 0x13;     /* /G: mode 13h (70 Hz), /G12: mode 12h (60 Hz) */
+        }
         if (argv[i][0] == '/' && (argv[i][1] == 'S' || argv[i][1] == 's')) phase_ms = atol(argv[i] + 2);
         if (argv[i][0] == '/' && (argv[i][1] == 'E' || argv[i][1] == 'e')) epic = 1;
         if (argv[i][0] == '/' && (argv[i][1] == 'L' || argv[i][1] == 'l')) load_us = (u16)atol(argv[i] + 2);
         if (argv[i][0] == '/' && (argv[i][1] == 'D' || argv[i][1] == 'd')) draw_ms = (u16)atol(argv[i] + 2);
     }
-    if (gfx) { r.x.ax = 0x13; int86(0x10, &r, &r); }
+    if (gfx) { r.x.ax = gfx; int86(0x10, &r, &r); }
     t = ticks(); while (ticks() == t) ;
     t = ticks(); n = 0;
     while (ticks() - t < 8) { spin(); n++; }            /* 8 ticks are 439.4 ms */
@@ -281,7 +283,7 @@ int main(int argc, char **argv)
     port_cost(0x22E, "SB status at 220h");
     port_cost(0x3DA, "VGA status");
     port_cost(0x21, "interrupt mask");
-    say(gfx ? "idle (mode 13h)" : "idle");
+    say(gfx ? "idle (graphics)" : "idle");
     t = ticks(); while (ticks() - t < phase_ms / 55) ;
     old8 = _dos_getvect(8);
     _dos_setvect(8, new8);
