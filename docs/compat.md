@@ -11,8 +11,9 @@ Creative Audigy 2 ZS with Creative's driver) and in QEMU. What was
 measured is in [design.md](design.md) section 8. On that card digital
 sound and FM music play through DirectSound hardware buffers (design.md
 sections 11 and 12). On a second real PC with onboard Intel HD Audio and
-a WDM driver (WDMHDA 0.27) everything takes the compatible path. Duke
-Nukem 3D and Doom play well there, with more delay than on the Audigy.
+a WDM driver (WDMHDA 0.27) everything takes the compatible path. Epic
+Pinball, Duke Nukem 3D and Doom play well there, with more delay than on
+the Audigy.
 
 ## Games
 

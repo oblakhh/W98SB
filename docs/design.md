@@ -1939,7 +1939,8 @@ VTD, whose way is the 8254's then. It has four parts (`win98/vxd/main.c`,
   which are checked first. 0.7.0 to 0.8.1 lack this. On a real PC with
   a WDM driver for HD Audio, `TICKTEST`'s `epic` has 17 intervals of 12
   to 55 ms in 10 s there while Windows plays a WAV file, and none
-  without sound or in `epicnl`. In the VM 24 of 24 waits of 50
+  without sound or in `epicnl`. With this clock `epic` has none with the
+  WAV file either (one run). In the VM 24 of 24 waits of 50
   microseconds right after FFFEh took longer than 0.2 ms with that
   clock, and none of 24 takes longer than 61 microseconds with this one.
 

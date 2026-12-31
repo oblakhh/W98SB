@@ -7,7 +7,7 @@ Below you find what each release brings, newest first. In the kit this
 file is `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`).
 The settings and troubleshooting are in `README.TXT` (`README.md`).
 
-## W98SB 0.9.0 (unreleased)
+## W98SB 0.9.0 (2026-12-31)
 
 Less choppy sound with WDM sound card drivers, such as those for onboard
 HD Audio.
@@ -37,7 +37,11 @@ HD Audio.
 - With such a driver the sound comes later than on a card with DirectSound
   hardware buffers. On our test PC Doom has about 0.12 seconds of digital
   sound waiting, and Duke Nukem 3D up to about 0.2.
-- Cards that play through DirectSound hardware buffers sound as before.
+- Cards that play through DirectSound hardware buffers sound as before,
+  and a game's first sounds come sooner there too.
+- W98SB holds the sound device for about 10 seconds after you open a DOS
+  box, even without a game. If your sound card can play only one program
+  at a time, other Windows programs may be silent for that long.
 - If you set `/Q` yourself, the buffer keeps that size.
 
 ### Updating
@@ -50,7 +54,11 @@ puts back a line of `SYSTEM.INI` that those installers may have moved
 ### Tested on
 
 - A real Windows 98 SE PC with onboard Intel HD Audio and the WDM driver
-  WDMHDA 0.27: Duke Nukem 3D and Doom, by ear and with the log.
+  WDMHDA 0.27: Epic Pinball, Duke Nukem 3D and Doom, by ear and with the
+  log.
+- A real Windows 98 SE PC with a Creative Audigy 2 ZS: the same three
+  games. In a blind test with Epic Pinball, one round each, against a
+  build from shortly before 0.8.0, 0.9.0 was the smoother one.
 - A test VM (Windows 98 SE in QEMU): the test suite, the installer, and
   Duke Nukem 3D with the same driver.
 
