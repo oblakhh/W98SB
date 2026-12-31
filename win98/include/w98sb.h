@@ -16,7 +16,7 @@ typedef signed int s32;
 typedef unsigned long long u64;
 
 #define W98SB_DEVICE      "\\\\.\\W98SB"      /* CreateFile name of the static VxD */
-#define W98SB_VERSION     5u                  /* 5: struct w98sb_shm ends with vm_ends */
+#define W98SB_VERSION     5u                  /* 5: struct w98sb_shm ends with vm_ends and vm_begins */
 #define W98SB_MAGIC       0x42533839u         /* "98SB" */
 
 /* DeviceIoControl codes */
@@ -230,6 +230,7 @@ struct w98sb_shm {
        (docs/design.md section 12, "A new helper takes the chip over"). */
     volatile u8 opl_reg[W98SB_OPL_REGS];
     volatile u32 vm_ends;       /* appended: DOS boxes that used the card and have closed, counted */
+    volatile u32 vm_begins;     /* DOS boxes opened, counted */
 };
 
 #endif

@@ -26,6 +26,9 @@ HD Audio.
   a game that sets the PC's timer the way Epic Pinball does could stop
   for up to 55 ms, many times a minute. The timer fix itself was the
   cause: for a moment it gave Windows' drivers a wrong time.
+- **A game's first sounds are on time.** Some drivers need up to a second
+  until they play the first sound, and it then came late. W98SB now gets
+  them ready when the DOS box opens.
 - **The log shows gaps** that earlier versions could not see. If your
   sound is choppy, export the log on the Settings page and send it along.
 
