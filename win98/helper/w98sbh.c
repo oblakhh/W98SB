@@ -130,6 +130,7 @@ static u32 n_wave_open, n_midi_open;
 #define DRY_MS    100u                  /* a round so much later than the queue lasts: it has played, whatever its blocks say */
 #define OPEN_SLOW 50u                   /* ms: an opening that took longer left old sound behind */
 static u32 open_max;                    /* the longest opening, ms */
+static u32 n_dd_old;                    /* old answers of DDHELP taken away (dd_answer_clear) */
 static u32 n_midi_late[6], n_midi_clock, n_limited;
 static u32 pcm_lvl[6], pcm_lvl_n, pcm_lvl_max, pcm_drain_frames, pcm_jumps, pcm_jump_frames;
 static u64 pcm_lvl_sum;
@@ -1065,8 +1066,8 @@ static void save_log(const char *dev)
              ds_lead_max_ms > ds_lead_ms ? ds_lead_max_ms : ds_lead_ms);
         direct_log(f);
         fput(f, "helper: devices close when idle after %lu ms (MIDI %lu ms); waveOut opened %lu times, midiOut %lu times; the "
-             "longest opening of the mix's device took %lu ms\r\n",
-             idle_ms, idle_ms * 10, n_wave_open, n_midi_open, open_max);
+             "longest opening of the mix's device took %lu ms; old answers of DDHELP cleared %lu times\r\n",
+             idle_ms, idle_ms * 10, n_wave_open, n_midi_open, open_max, n_dd_old);
         fput(f, "mixer: master %02lx %02lx voice %02lx %02lx fm %02lx %02lx\r\n", (u32)shm->mixer[0x30],
              (u32)shm->mixer[0x31], (u32)shm->mixer[0x32], (u32)shm->mixer[0x33], (u32)shm->mixer[0x34],
              (u32)shm->mixer[0x35]);
@@ -1297,6 +1298,34 @@ static BOOL ds_ioctl(u32 code, void *in, u32 in_n, void *out, u32 out_n)
     return DeviceIoControl(g_dev, code, in, in_n, out, out_n, &n, NULL);
 }
 
+/* DirectDraw and DirectSound let DDHELP.EXE do some of their work, one
+ * request at a time under a mutex, and wait for one event as its answer. A
+ * DirectDraw program that is ended from outside can leave that event set. The
+ * next request then takes the old answer for its own, and in
+ * DirectSoundCreate DirectSound frees memory that DDHELP still writes to: the
+ * list of free blocks in a heap all programs share is damaged, and this or a
+ * later call faults (docs/design.md section 11). While we hold the mutex no
+ * sender waits for an answer, so an event that is set is an old one. When the
+ * mutex comes from a program that has just been ended, DDHELP may still be at
+ * its request: its answer gets a moment to arrive. Without these names
+ * (DirectX does not document them) there is nothing to do. */
+static void dd_answer_clear(void)
+{
+    HANDLE m = OpenMutexA(MUTEX_ALL_ACCESS, FALSE, "__DDHelpMutex__"), e;
+    DWORD w;
+    if (!m) return;
+    w = WaitForSingleObject(m, 200);
+    if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED) {
+        e = OpenEventA(EVENT_ALL_ACCESS, FALSE, "__DDHelpAckEvent__");
+        if (e) {
+            if (WaitForSingleObject(e, w == WAIT_ABANDONED ? 200 : 0) == WAIT_OBJECT_0) n_dd_old++;     /* the wait clears it */
+            CloseHandle(e);
+        }
+        ReleaseMutex(m);
+    }
+    CloseHandle(m);
+}
+
 /* A buffer goes back to DirectSound stopped and full of silence: no sound of
  * ours, and no magic word, stays in memory that Windows hands to the next
  * program. The VxD has let go of it before (every caller detaches first).
@@ -1327,7 +1356,7 @@ static void ds_close(void)
     ds_free(&dsm, DSM_FRAMES * 4);
     dsm_on = 0;
     opl_lat = OPL_LAT;
-    if (ds) { IDirectSound_Release(ds); ds = NULL; }
+    if (ds) { dd_answer_clear(); IDirectSound_Release(ds); ds = NULL; }
     if (ds_wnd) { DestroyWindow(ds_wnd); ds_wnd = NULL; }
 }
 
@@ -1357,9 +1386,11 @@ static int ds_open(void)
     WNDCLASSA wc;
     DSCAPS c;
     HRESULT hr;
+    dd_answer_clear();                          /* DSOUND.DLL asks DDHELP when it is loaded, too */
     if (!dll) dll = LoadLibraryA("DSOUND.DLL");
     create = dll ? (create_fn)(void *)GetProcAddress(dll, "DirectSoundCreate") : NULL;
     if (!create) return ds_off("no DSOUND.DLL (DirectX is not installed)", 0, 1);
+    dd_answer_clear();
     hr = create(NULL, &ds, NULL);
     if (FAILED(hr)) { ds = NULL; return ds_off("DirectSoundCreate failed", hr, 1); }
     /* DirectSound wants a window. A hidden one will do, with global focus on the buffer. */

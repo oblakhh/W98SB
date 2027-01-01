@@ -436,7 +436,7 @@ ahead to the newest data. Neither side locks or waits.
   happens when a round of the helper comes 100 ms later than its queue
   lasts, even if the driver has not marked all blocks as played yet. The
   log says how long the longest opening took. Nothing opens before a DOS
-  program uses the card. Opening with each new DOS box would spare the
+  program uses the card, except with `/IDLE 0`. Opening with each new DOS box would spare the
   silence, but Windows makes a DOS box for every console program, too,
   and the sound card would be held and its driver kept busy for programs
   that play nothing.
@@ -1207,6 +1207,31 @@ DirectSound frees the buffer before or after that close. If it is
 before, the VxD wrote into freed memory for about a tenth of a second,
 which did no harm that could be seen.
 
+**An old answer of DDHELP.** DirectDraw and DirectSound let `DDHELP.EXE`
+do some of their work, for example `waveOutOpen`. They send one request
+at a time under the mutex `__DDHelpMutex__` and wait for the event
+`__DDHelpAckEvent__`. A program that uses DirectDraw and is ended from
+outside can leave that event set. The next request then takes the old
+answer for its own. In `DirectSoundCreate` that is fatal: DirectSound
+frees four bytes of its heap, which all programs share, while DDHELP
+still writes a wave handle there, and the heap's list of free blocks
+leads astray. The call then faults in `KERNEL32.DLL`, or it fails with
+`DSERR_ALLOCATED` until Windows starts again. It happened to the helper
+on a real PC after graphics tests that end such programs on purpose. In
+the VM, with DirectX 9.0c and nothing of W98SB, setting the event once
+gives the same fault at the next `DirectSoundCreate`, and without it 200
+of 200 calls are fine. So before it loads DirectSound, opens it or lets
+it go, the helper takes the mutex and the event (`dd_answer_clear`).
+While it holds the mutex no sender waits for an answer, so an event that
+is set is an old one. When the mutex comes from a program that has just
+been ended, `DDHELP` may still be at its request, and the helper gives
+the answer 200 ms to arrive. With that, 200 calls with the event set on purpose and 120 after
+ended DirectDraw programs are fine in the VM. Microsoft does not document
+the two names. Where they are missing, the helper does nothing. It also goes on without
+clearing when the mutex is not free within 200 ms. And it cannot help
+when another program took the old answer first and the heap is damaged
+already. Its log counts the old answers it took away.
+
 **The counters.** The helper's `/LOG` prints the direct path's state
 after the volume boost's line, as `direct:` lines:
 
@@ -1956,9 +1981,9 @@ VTD, whose way is the 8254's then. It has four parts (`win98/vxd/main.c`,
   ticks of 55 ms, so the helper reads the clock again after each step and
   counts what it really moved. A reading that cannot be right, because
   something else set the clock in between or Windows held the helper up,
-  is not used, and the step then counts as asked for. The sum of that is kept in the shared
-  memory, so a helper started anew goes on from there. Nothing else
-  moves Windows' time of day.
+  is not used, and the step then counts as asked for. What the steps
+  really moved is summed up in the shared memory, so a helper started
+  anew goes on from there. Nothing else moves Windows' time of day.
 - *Between a start and the next IRQ 0* the sum is not enough. VTD finds
   the counter above the last one it read, takes its period for over
   (1:0385h) and is wrong by up to the whole new count, 55 ms with
@@ -2036,7 +2061,7 @@ them lose a whole tick: 50 ms on average over eight steps. At the demo's
 pace, about 210 starts a second with its pauses, all this makes about 5
 s in an hour.
 
-With them, 130,357 starts and 29 steps in Epic Pinball's demo on the same
+With these corrections, 130,357 starts and 29 steps in Epic Pinball's demo on the same
 PC leave the clock 34 ms from where it should be (ahead, the 413 ms not
 yet set right taken out), which is about what the measurement is good
 to. Without them it would be 860 ms behind. By the log the sum differs

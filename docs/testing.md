@@ -339,8 +339,8 @@ right to a second or so afterwards, after a long game too: the helper
 sets it only when a whole second has come together
 ([design.md](design.md) section 15, "How well the clock is kept"). The
 VxD's log at the end of the file says how long the chip takes to start
-(`timer: the chip starts N/100 ticks after a count is written`), between
-100 and 150.
+(`timer: the chip starts N/100 ticks after a count is written`). It was
+about 150 on both real PCs measured.
 
 With the check box on the Settings page cleared, or `TimerFix` set to
 `0` in `HKEY_LOCAL_MACHINE\Software\W98SB` and Windows started anew, the

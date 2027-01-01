@@ -14,11 +14,14 @@ Windows' clock keeps the right time.
 
 ### What's fixed
 
+- **The helper no longer crashes after a graphics program was ended by
+  force.** When a program that uses DirectDraw is closed by force,
+  DirectX can be left confused. The next program that opens DirectSound
+  may then crash or get no sound. On one of our PCs that was W98SB's
+  helper. It now puts this right before it opens DirectSound.
 - **W98SB leaves the sound card alone until a game uses the Sound
   Blaster.** 0.9.0 opened it with every DOS box, and Windows opens a
-  hidden one for many small programs as well. On one of our PCs the
-  helper crashed while such programs and graphics tests ran. Whether the
-  early opening was the cause isn't clear, but it isn't needed.
+  hidden one for many small programs as well.
 - **The clock in the taskbar stays right.** With the timer fix on, as it
   is after the installation, Windows' clock fell behind while you played
   Epic Pinball, by about 5 seconds in an hour on our test PC. It can

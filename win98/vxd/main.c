@@ -752,7 +752,7 @@ void __cdecl w98sb_irq_iret(u32 handle, u32 vm, u32 timed_out)
  *     stays then).
  *   - VTD credits a period it believes has ended at each IRQ 0, so a period
  *     cut short makes its clock gain what the chip had left, less the new
- *     count. That is known to the tick, and hooks on VTD_Get_Real_Time and
+ *     count. That is summed up start by start, in parts of a tick, and hooks on VTD_Get_Real_Time and
  *     on VMM's Update_System_Clock (through which VTD feeds Get_System_Time,
  *     timeGetTime, GetTickCount and the time-outs) take it out
  *     (win98/core/timerfix.c). Between a start and the next IRQ 0 VTD's
