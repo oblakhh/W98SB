@@ -1626,9 +1626,6 @@ u32 __cdecl w98sb_control(u32 msg, u32 vm, u32 esi, u32 edx)
             clk_start();
         }
         return 0;
-    case CREATE_VM:
-        if (g.ready) g_shm->vm_begins++;
-        return 0;
     case VM_NOT_EXECUTEABLE:
         if (g.ready && vm == g.owner) { sbh_log("owner: VM %x ends", vm); owner_release(now_ticks()); g_shm->vm_ends++; }
         return 0;

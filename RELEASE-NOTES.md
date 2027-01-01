@@ -9,31 +9,43 @@ The settings and troubleshooting are in `README.TXT` (`README.md`).
 
 ## W98SB 0.9.1 (unreleased)
 
-Windows' clock keeps the right time when you play games such as Epic
-Pinball.
+A small release: W98SB uses the sound card only when a game plays, and
+Windows' clock keeps the right time.
 
 ### What's fixed
 
+- **W98SB leaves the sound card alone until a game uses the Sound
+  Blaster.** 0.9.0 opened it with every DOS box, and Windows opens a
+  hidden one for many small programs as well. On one of our PCs the
+  helper crashed while such programs and graphics tests ran. Whether the
+  early opening was the cause isn't clear, but it isn't needed.
 - **The clock in the taskbar stays right.** With the timer fix on, as it
   is after the installation, Windows' clock fell behind while you played
   Epic Pinball, by about 5 seconds in an hour on our test PC. It can
   happen with other games that set the PC's timer many times a second.
-  Only the clock is changed. The sound is the same as in 0.9.0.
+  The sound is the same as in 0.9.0.
+
+### Good to know
+
+- If your sound card's driver is slow to open, a game's very first moment
+  may be silent. After that the sound is on time.
+- While you play a game such as Epic Pinball, the clock can be up to a
+  second off. W98SB sets it right in steps of about a second.
 
 ### Updating
 
 Install the new kit's `W98SB.INF` over the old installation and restart
 Windows. Your settings stay. Have a look at the clock in the taskbar
-after the restart, and set it if it is off. W98SB keeps it from falling
-behind from now on, but doesn't put it right.
+after the restart, and set it once if it is off. W98SB doesn't make up
+for what an earlier version lost.
 
 ### Tested on
 
 - Two real Windows 98 SE PCs, one with a Creative Audigy 2 ZS and one
-  with a Creative Audigy and its WDM driver. After Epic Pinball's demo
-  had run for half an hour on the first and a quarter of an hour on the
-  second, the clock was right to a tenth of a second, apart from the part
-  of a second that W98SB still had to set right.
+  with a Creative Audigy and its WDM driver. After half an hour of Epic
+  Pinball's demo on the first and a quarter of an hour on the second, the
+  clock was less than a tenth of a second off, not counting the part of a
+  second that was still to be set right.
 - A test VM (Windows 98 SE in QEMU): the test suite, the installer and
   the steps of the clock.
 

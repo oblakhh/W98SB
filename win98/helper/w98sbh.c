@@ -129,10 +129,7 @@ static u32 ds_pair_ms = 5, ds_pair_t;   /* /CP: a cursor pair for the VxD at mos
 static u32 n_wave_open, n_midi_open;
 #define DRY_MS    100u                  /* a round so much later than the queue lasts: it has played, whatever its blocks say */
 #define OPEN_SLOW 50u                   /* ms: an opening that took longer left old sound behind */
-#define BEGIN_MS  10000u                /* so long a new DOS box has the devices open before it plays */
-static u32 vm_begins, begin_t;          /* shm->vm_begins as last seen, and when it changed */
-static int begun;
-static u32 n_early, open_max;           /* devices opened before the first sound; the longest opening, ms */
+static u32 open_max;                    /* the longest opening, ms */
 static u32 n_midi_late[6], n_midi_clock, n_limited;
 static u32 pcm_lvl[6], pcm_lvl_n, pcm_lvl_max, pcm_drain_frames, pcm_jumps, pcm_jump_frames;
 static u64 pcm_lvl_sum;
@@ -1067,9 +1064,9 @@ static void save_log(const char *dev)
         fput(f, "helper: the driver may raise /DL by itself up to %lu ms (/DLMAX)\r\n",
              ds_lead_max_ms > ds_lead_ms ? ds_lead_max_ms : ds_lead_ms);
         direct_log(f);
-        fput(f, "helper: devices close when idle after %lu ms (MIDI %lu ms); waveOut opened %lu times, midiOut %lu times; the mix's "
-             "device opened before the first sound %lu times, the longest opening took %lu ms\r\n",
-             idle_ms, idle_ms * 10, n_wave_open, n_midi_open, n_early, open_max);
+        fput(f, "helper: devices close when idle after %lu ms (MIDI %lu ms); waveOut opened %lu times, midiOut %lu times; the "
+             "longest opening of the mix's device took %lu ms\r\n",
+             idle_ms, idle_ms * 10, n_wave_open, n_midi_open, open_max);
         fput(f, "mixer: master %02lx %02lx voice %02lx %02lx fm %02lx %02lx\r\n", (u32)shm->mixer[0x30],
              (u32)shm->mixer[0x31], (u32)shm->mixer[0x32], (u32)shm->mixer[0x33], (u32)shm->mixer[0x34],
              (u32)shm->mixer[0x35]);
@@ -2042,7 +2039,6 @@ void __stdcall start(void)
     if (shm->magic != W98SB_MAGIC) { shm = NULL; save_log("bad shared memory"); ExitProcess(3); }
     rd = shm->wr;
     vm_ends = shm->vm_ends;
-    vm_begins = shm->vm_begins;
     timer_switch();
     winfm_switch();
     blaster_check();
@@ -2077,7 +2073,7 @@ void __stdcall start(void)
     vq_t = last = timeGetTime();
     while ((r = WaitForMultipleObjects(nev, ev, FALSE, wait)) != WAIT_OBJECT_0) {
         u32 before = n_pcm_rec, before_opl = n_opl, before_midi = n_midi, gap;
-        int active, begins, feed, grow, late;
+        int active, feed, grow, late;
         u32 us_lost;
         if (r == WAIT_OBJECT_0 + 1) save_log(devname);   /* /SAVELOG: the log now, the sound plays on */
         work_t0 = tsc();
@@ -2122,20 +2118,14 @@ void __stdcall start(void)
         if (n_pcm_rec != before) last_pcm_ms = now;
         /* open the devices while the DOS program uses the card, close them when it stops */
         active = n_pcm_rec != before || n_opl != before_opl || playing || opl_quiet < OPL_IDLE;
-        /* A new DOS box may bring a game. The devices open now, once: with some drivers that takes up to a
-           second, and a game's first sound comes too soon after its first access to the card */
-        begins = vm_begins != shm->vm_begins;
-        vm_begins = shm->vm_begins;
-        if (begins) { begun = 1; begin_t = now; }
-        if (now - begin_t > BEGIN_MS) begun = 0;
         if (active) last_act = now;
-        feed = !idle_ms || begun || now - last_act <= idle_ms;     /* past the idle time: let the queue run out */
+        feed = !idle_ms || now - last_act <= idle_ms;      /* past the idle time: let the queue run out */
         if (!nodev) {
             /* the mix's device: a DirectSound buffer where there is one, else waveOut
                (/DSSW: never waveOut, the driver of a software buffer has no room for it) */
             int closed = !hwo && !dsm_on;
             u32 t0 = timeGetTime();
-            if ((active || begins || !idle_ms) && !hwo && !dsm_on && !dsm_start(now) && !ds_soft) {
+            if ((active || !idle_ms) && !hwo && !dsm_on && !dsm_start(now) && !ds_soft) {
                 wave_open(&wfx);
                 if (!hwo && ds && !wave_other) {
                     /* Is DirectSound why? Close it and ask again. If waveOut opens now, the driver
@@ -2151,7 +2141,7 @@ void __stdcall start(void)
             if (closed && (hwo || dsm_on)) {
                 t0 = timeGetTime() - t0;
                 if (t0 > open_max) open_max = t0;
-                if (!active) { n_early++; wq_rest = 1; }    /* silence plays first, whose gaps nobody hears */
+                if (!active) wq_rest = 1;       /* /IDLE 0: silence plays first, whose gaps nobody hears */
                 if (t0 > OPEN_SLOW) {           /* what came meanwhile is late: go on with the newest */
                     consume(timeGetTime());
                     lat_now((u32)target * BLOCK);

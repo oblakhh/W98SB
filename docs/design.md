@@ -423,22 +423,23 @@ ahead to the newest data. Neither side locks or waits.
   (`/Q ms`). A driver that plays from a large DMA buffer needs about
   200 ms: Windows' ISA SB16 driver in the VM plays in bursts below that.
 - The sound devices are open only while a DOS program uses the card.
-  waveOut opens when a DOS box opens (the VxD counts these in
-  `vm_begins`), or with the first PCM record or OPL write, and closes
-  when nothing has played for 3 s (`/IDLE ms`), a new DOS box is 10 s
-  old and the queue has run out.
+  waveOut opens with the first PCM record or OPL write and closes when
+  nothing has played for 3 s (`/IDLE ms`) and the queue has run out.
   midiOut opens with the first MIDI byte and closes after 30 s without
   one. A stream that stays open keeps the card's DMA running, and a
   Windows that hangs then leaves the card looping its last buffer as
   noise.
-  Opening takes a few tens of ms with most drivers, but up to a second
-  on a real PC with the WDM driver WDMHDA, where a game's first sound was up to
-  0.7 s late. Hence the opening with the DOS box: a game's first access
-  to the card comes too shortly before its first sound. When an opening
-  takes longer than 50 ms, the sound that arrived meanwhile is skipped
-  at once. The same happens when a round of the helper comes 100 ms
-  later than its queue lasts, even if the driver has not marked all
-  blocks as played yet. The log says how long the longest opening took.
+  Opening takes a few tens of ms with most drivers, but up to a second on
+  a real PC with the WDM driver WDMHDA. When it takes longer than 50 ms,
+  the sound that arrived meanwhile is skipped at once, so a game starts
+  with a short silence there and is on time from then on. The same
+  happens when a round of the helper comes 100 ms later than its queue
+  lasts, even if the driver has not marked all blocks as played yet. The
+  log says how long the longest opening took. Nothing opens before a DOS
+  program uses the card. Opening with each new DOS box would spare the
+  silence, but Windows makes a DOS box for every console program, too,
+  and the sound card would be held and its driver kept busy for programs
+  that play nothing.
 - Why waveOut: it has no focus rules (a full-screen DOS box has the
   focus, not the helper) and works on every driver. Where the driver
   has DirectSound hardware buffers, the digital sound leaves this path
