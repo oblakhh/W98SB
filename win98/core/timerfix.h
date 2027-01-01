@@ -36,12 +36,26 @@ struct tfx {
     u32 count, seen;            /* the count the chip started from, the lowest one read since */
     u32 open;                   /* a start whose period VTD has not counted yet */
     u32 ms_out, ms_in;          /* milliseconds kept from the millisecond clock, added to it */
+    u32 part;                   /* what tfx_left has not given out yet, 1/65536 ticks */
 };
 
 /* VTD's books, as they are when the chip is started: its clock at the last
  * IRQ 0, the period it believes runs, the count it wrote last (the next
  * period), the lowest count it has read in this period. */
 struct tfx_vtd { u64 base; u32 period, next, seen; };
+
+/* The ticks left of the chip's period when it was started anew, for
+ * tfx_start: counter is what it read before, took the time from that reading
+ * to the start and lag the chip's own part (tfx_lag), both in 1/65536 ticks.
+ * The part of a tick is kept for the next start: cut off each time it made
+ * Windows' clock lose two seconds in an hour of a game that starts the chip
+ * 200 times a second. */
+u32 tfx_left(struct tfx *t, u32 counter, u32 took, s32 lag);
+/* A start's lag, as a reading soon after it shows: the chip was started from
+ * count, and took later its counter reads counter. Two's complement, 1/65536
+ * ticks. One reading is good to a tick, so take the mean of several. */
+s32 tfx_lag(u32 count, u32 counter, u32 took);
+#define TFX_TICK 65536u
 
 /* The chip was started anew from count with left ticks of its period to go:
  * VTD will credit that period whole, at the next IRQ 0. ended: the period
@@ -67,6 +81,12 @@ u32 tfx_clock_ms(struct tfx *t, u32 ms, u64 ahead);
  * below a second, and TFX_TOD_MAX at a time. */
 #define TFX_TOD_MAX 5000
 s32 tfx_tod_step(s32 ahead_ms, s32 done_ms);
+/* What a step of step_ms really took out, in microseconds: the time of day read before it
+ * and after it (FILETIMEs) and the time that passed between the readings.
+ * Windows cuts the time it is given to whole ticks of 55 ms, so a step is
+ * up to a tick off, always the same way. A figure that cannot be right
+ * (something else set the clock in between) gives step_ms. */
+s32 tfx_tod_moved(s32 step_ms, u64 before, u64 after, u32 passed_us);
 /* how far VTD's clock is ahead, in milliseconds (negative: behind) */
 s32 tfx_ahead_ms(const struct tfx *t);
 

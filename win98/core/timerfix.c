@@ -33,6 +33,32 @@ s32 tfx_tod_step(s32 ahead_ms, s32 done_ms)
     return d > TFX_TOD_MAX ? TFX_TOD_MAX : d < -TFX_TOD_MAX ? -TFX_TOD_MAX : d;
 }
 
+s32 tfx_tod_moved(s32 step_ms, u64 before, u64 after, u32 passed_us)
+{
+    u64 d = before + (u64)passed_us * 10u - after;      /* 100 ns; positive: taken out */
+    u32 neg = (u32)(d >> 63);
+    s32 m, want = step_ms * 1000;
+    if (neg) d = 0 - d;
+    if (d > 100000000u) return want;                    /* ten seconds */
+    m = (s32)((u32)d / 10u);
+    if (neg) m = -m;
+    if (passed_us > 5000000u) passed_us = 5000000u;     /* the set gave back an old time: that much more is out */
+    return m - want > 200000 + (s32)passed_us || m - want < -200000 ? want : m;
+}
+
+u32 tfx_left(struct tfx *t, u32 counter, u32 took, s32 lag)
+{
+    u64 v = ((u64)counter << 16) + t->part - took - (u64)lag;
+    if (v >> 63) { t->part = 0; return 0; }
+    t->part = (u32)v & 0xFFFFu;
+    return (u32)(v >> 16);
+}
+
+s32 tfx_lag(u32 count, u32 counter, u32 took)
+{
+    return (s32)((counter << 16) + took - (count << 16));
+}
+
 int tfx_open(struct tfx *t, u64 base)
 {
     if (t->open && base != t->base && base != t->base2) t->open = 0;

@@ -1026,7 +1026,7 @@ Why W98SB is shaped the way it is. A new decision is appended as a row.
 | **A single block shorter than 1 ms ends 32 instructions after its command**, counted with the trap flag (V86 mode). | Drivers test the interrupt with a block of one byte and wait for it in a counted loop without a port access. A fast CPU leaves that loop before any timer, and Sierra's driver clears its flag after the command, so "at once" is too early for it (section 9). |
 | **The timer fix restarts the timer chip exactly where the program sent a control word**, on by default, with a switch on the Settings page (section 15). | It is what the chip does without Windows, so no rule of ours decides which program gets it, and on a real PC it cures Epic Pinball and leaves the games that worked without it as they were. Restarting only where it shortens the program's wait leaves a race at the period's end (intervals of 27 and 60 ms on a real PC) and guesses at the program's intent. Restarting at every count is wrong for a program that writes counts without control words. |
 | **No repair after the fact, and no second tick from the real-time clock.** | Polling from IRQ 8 (1024 Hz) and setting a timer chip anew when it is found at a long count cures Epic Pinball as well (measured on a real PC), but it takes IRQ 8 from DOS programs, writes the real-time clock's index port behind ring-0 code's back, and acts a poll late. The fix at the program's own write needs none of it. |
-| **Windows' clocks are corrected by what W98SB's own timer starts did, summed to the tick, and by nothing else.** | The sum matches what VTD's clock gains on a real PC to the millisecond. Correcting by the difference between VTD's clock and the time stamp counter would turn any error in the counter's measured rate into an error of Windows' clock, and on a real PC VTD keeps time by itself. |
+| **Windows' clocks are corrected by what W98SB's own timer starts did, summed up start by start, and by nothing else.** | The sum is what the starts themselves do to VTD's clock (section 15, "How well the clock is kept", says how exact it is). Correcting by the difference between VTD's clock and the time stamp counter would turn any error in the counter's measured rate into an error of Windows' clock, and on a real PC VTD keeps time by itself. |
 | **The time stamp counter is the card's clock only where the CPU says it keeps one rate** (`Clock=2` forces it). | A counter that follows the CPU's speed is a worse clock than VTD's. Checking such a counter against the real-time clock's seconds means writing that clock's index port while a DOS program may be between its own two port accesses. |
 | **Windows programs reach the emulated FM chip only through a switch that is off** (the Settings page's "Emulate OPL3 chip for Windows games"), only at 388h-38Bh, with index registers and timers of their own and the one synthesizer shared with the DOS boxes. | Windows' own FM drivers and a real OPL chip live at the same ports, so passing them through stays the default. The Sound Blaster's ports stay with the real card's Windows driver. Separate index registers and timers keep a Windows program and a DOS game out of each other's half-done writes and chip tests, and sharing the voices is what one chip does (section 16). |
 | **ADPCM is decoded by SoX's codec** (LGPL 2.1 or later, compiled into the VxD), **behind an interface that knows nothing of it** (`win98/core/adpcm.h`). | SoX's codec covers the three kinds and its license is plain in its files. The interface keeps the decoding rules and the LGPL code out of the core (section 17). The VxD's source is public, as the LGPL asks. |
@@ -1188,6 +1188,23 @@ memory that may be something else by then. The pages are locked, so
 this takes a driver that reuses them itself. And the VxD writes without
 holding `Lock`: a driver that copies the buffer to the card in `Unlock`
 does not play what the VxD wrote. The card measured plays it.
+
+**When the helper ends during a game.** On a real PC (an Audigy SB0090
+with Creative's WDM driver) the helper was ended ten times with
+`TerminateProcess` while the VxD was writing: six times in Epic Pinball,
+one of them with `WM_CLOSE` first, and four times in Duke Nukem 3D with
+FM music in the second hardware buffer. Each time Windows' close of the
+handle reached the VxD, within about 0.15 s of the helper's last cursor
+pair (the log's count of pairs against its count of frames). Windows and
+the game played on, and the emulated card took the game's sound at its
+full rate, for 2 to 6 s without any helper and once for a minute with a
+helper that had no sound device (`/NODEV`). The next helper got a
+hardware buffer for the digital sound each time, at the same address, so
+the old one had been given back by then. Three orderly restarts
+(`/RESTART`) during the games were as clean. Not shown is whether
+DirectSound frees the buffer before or after that close. If it is
+before, the VxD wrote into freed memory for about a tenth of a second,
+which did no harm that could be seen.
 
 **The counters.** The helper's `/LOG` prints the direct path's state
 after the volume boost's line, as `direct:` lines:
@@ -1910,9 +1927,18 @@ VTD, whose way is the 8254's then. It has four parts (`win98/vxd/main.c`,
 - *Keeping Windows' clocks right.* VTD credits a period it believes has
   ended at each IRQ 0, so a period that is cut short is credited whole,
   and VTD's clock gains what the counter had left, less the new count
-  (and loses when the new count is the longer one). W98SB knows that to
-  the tick: what the counter read, less the new count, less the few
-  ticks between reading and writing, timed with the time stamp counter.
+  (and loses when the new count is the longer one). W98SB adds
+  up what the counter read, less the new count, less the time from that
+  reading to the chip's start. That time has two parts. The time stamp
+  counter gives the one up to the count's last byte, in parts of a tick
+  (without a known rate, the chip itself times the port accesses). What
+  the chip then takes to start is a tick by its data sheet, and W98SB
+  counts that at first. Where the counter's rate is known it measures it:
+  one reading 10 ticks after a start, with interrupts off about 12
+  microseconds longer, until 256 starts have given a good one (320 are
+  tried at most). The mean counts from then on, and the VxD's log has it
+  (`timer: the chip starts ...`). What is less than a tick is kept for
+  the next start.
   Two more hooks take the sum out where VTD hands time on.
   `VTD_Get_Real_Time` returns VTD's value less the sum and never a
   value behind the last, to VTD's own newer services as well (the ones
@@ -1925,7 +1951,11 @@ VTD, whose way is the 8254's then. It has four parts (`win98/vxd/main.c`,
   while the DOS boxes' own counts stayed wrong. So the helper takes the
   same sum out of it with `SetSystemTime`, which ends in VTD's count
   through interrupt 1Ah: whenever a second has come together, five
-  seconds at a time at most. What it has done is kept in the shared
+  seconds at a time at most. Windows cuts the time it is given to whole
+  ticks of 55 ms, so the helper reads the clock again after each step and
+  counts what it really moved. A reading that cannot be right, because
+  something else set the clock in between or Windows held the helper up,
+  is not used, and the step then counts as asked for. The sum of that is kept in the shared
   memory, so a helper started anew goes on from there. Nothing else
   moves Windows' time of day.
 - *Between a start and the next IRQ 0* the sum is not enough. VTD finds
@@ -1974,14 +2004,58 @@ where there are 110 intervals of 55 ms without the fix. `epicnc`, which
 writes the same counts without control words, keeps its 109 long
 periods, as the chip's rule says. In the demo 42,894 control words are
 seen in 4.5 million faults and the chip is started 42,891 times. The
-hooks' sum for VTD's clock and what VTD's clock moves against the time
-stamp counter are the same to the millisecond (10,287 ms behind), and
-the time of day is within a second. The game's play is smooth and its
+hooks' sum for VTD's clock is 10,287 ms, and the time of day is within a
+second after it. The game's play is smooth and its
 sound whole. In each of the game's frames one time-out interval is 10
 to 20 ms long: FFFEh starts at once, so no timer interrupt comes during
 the wait for the retrace, as on a PC without Windows. Comanche 3, Duke
 Nukem 3D, Doom, FastDoom, Terminal Velocity, Commander Keen, F-22 and
 Warcraft II play with it too ([compat.md](compat.md)).
+
+**How well the clock is kept.** The parts of a tick, the chip's own start
+and the reading after each step are there because of what is lost
+without them. That was measured on another real PC (a Core i3-540)
+against a clock set over the network: the time of day is read as the
+moment the 2 s time stamp of a file steps on, good to about 10 ms.
+Without a game it gains 0.08 s an hour, which is taken out of the
+figures here. Without the helper, 184,026 starts of the chip in Epic
+Pinball's demo cost it 41,140 ms. The sum in whole ticks says 40,716 ms,
+so each start loses 2.3 microseconds (2.7 ticks) that it does not have.
+The log shows the same: against the time stamp counter VTD's clock falls
+2.27 microseconds per start further behind than the sum. With the helper
+the clock ends 1,216 ms behind after 186,621 starts and 41 steps, the 15
+ms not yet set right taken out. The starts account for 430 ms of that
+and the steps for 787 ms, 19 ms each. A Win32 program reads the time of
+day in whole ticks of 55 ms, cut to 10 ms, and the losses fit a
+`SetSystemTime` that cuts again to whole ticks. The steps are 1,008 ms
+on average, which is 18.35 ticks, and the 0.35 is the 19 ms. Steps of
+5,000 ms, as the helper makes them after a time without it, are 91.03
+ticks. The cut of the reading is mostly larger than the 0.03, so most of
+them lose a whole tick: 50 ms on average over eight steps. At the demo's
+pace, about 210 starts a second with its pauses, all this makes about 5
+s in an hour.
+
+With them, 130,357 starts and 29 steps in Epic Pinball's demo on the same
+PC leave the clock 34 ms from where it should be (ahead, the 413 ms not
+yet set right taken out), which is about what the measurement is good
+to. Without them it would be 860 ms behind. By the log the sum differs
+from VTD's clock against the time stamp counter by 17 ms, 0.13
+microseconds per start. The chip starts 1.48 ticks after the count is
+written there. On the Core i5-3470, 411,305 starts and 92 steps in 34
+minutes of the demo leave the clock 43 ms ahead, its drift without a game
+not taken out. By the log the sum is 37 ms off there, and the chip
+starts after 1.51 ticks.
+
+The host test (`win98/tests/test_timerfix.c`) has a model of each part. In the model of the chip the sum is about 10 ms off after an
+hour with 200 starts a second. In the model of Windows' clock about 170
+steps, a good hour of such a game, leave it some tenths of a second off,
+also when Windows holds the helper off in every step. In the VM a small
+program set the time of day 30 to 100 times in a row by 1 or 5 seconds
+with the helper's arithmetic and compared it with the time stamp
+counter: what was counted and what the clock did differ by 1 to 2 ms a
+step, and by 30 to 34 when each step counts as asked for. Whether the
+sum is right to the microsecond on a real chip the VM cannot show: its
+chip starts anew with VTD's own write too.
 
 **In the VM** QEMU's timer starts anew at every count by itself, so
 the VM cannot show the cure. It shows that the hooks see what they

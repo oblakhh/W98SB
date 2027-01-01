@@ -954,21 +954,60 @@ __declspec(naked) static void gpp_hook(void)    /* the same of a protected-mode 
     }
 }
 
-/* The counter as VTD reads it: the latch command, two bytes. Interrupts off. */
-static u32 pit_latch(void)
+/* The counter as VTD reads it: the latch command, two bytes. Interrupts off.
+ * at: the time stamp counter when the count was latched. */
+static u32 pit_latch_at(u64 *at)
 {
     u32 v;
     io_out8(0x43, 0x00);
+    *at = rdtsc();
     v = io_in8(0x40);
     return v | ((u32)io_in8(0x40) << 8);
+}
+static u32 pit_latch(void) { u64 at; return pit_latch_at(&at); }
+
+/* time stamps in the chip's ticks, 1/65536; what is longer than a period (1/18 s) is one */
+static u32 tsc_ticks16(u64 d)
+{
+    if (d >= ck.hz / 18u) return 0xFFFFFFFFu;
+    d = ((d * W98SB_TICK_HZ) << 12) / ck.hz;    /* in two parts: 64 bits are enough up to 10 GHz */
+    return d >> 28 ? 0xFFFFFFFFu : (u32)d << 4;
+}
+
+/* How long after the last byte of a count does this PC's chip start from it?
+ * A tick by the data sheet. The first FX_LAGS starts are followed by one
+ * reading 10 ticks later, and the mean is taken (tfx_lag): one reading is
+ * good to a tick only. The time stamp counter says when to read, because a
+ * moment chosen by the count itself would favour some parts of a tick.
+ * Interrupts are off, 12 us longer for these. */
+#define FX_LAGS  256u
+#define FX_TRIES 320u
+static struct { u32 n, tries; s32 sum, lag; } fl = { 0, 0, 0, TFX_TICK };
+static void lag_measure(u32 count, u64 started)
+{
+    u32 i, c;
+    u64 at, wait = ck.hz * 10u / W98SB_TICK_HZ;
+    s32 l;
+    fl.tries++;
+    for (i = 0; i < 100000u && rdtsc() - started < wait; i++) ;
+    c = pit_latch_at(&at);
+    if (c > count || count - c > 200u) return;
+    l = tfx_lag(count, c, tsc_ticks16(at - started));
+    if (l < -(s32)(4u * TFX_TICK) || l > (s32)(8u * TFX_TICK)) return;  /* held up in between */
+    fl.sum += l;
+    if (++fl.n < FX_LAGS) return;
+    fl.lag = fl.sum / (s32)FX_LAGS;
+    fl.tries = FX_TRIES;
+    sbh_log("timer: the chip starts %s%u/100 ticks after a count is written", fl.lag < 0 ? "-" : "",
+            (u32)(fl.lag < 0 ? -fl.lag : fl.lag) * 100u / TFX_TICK);
 }
 
 /* VTD_Adjust_VM_Count: the count a VM has written (0: 65536) */
 void __cdecl w98sb_avc(u32 count, u32 vm)
 {
-    u32 n = count & 0xFFFFu, f, c, c2, i, d = 4, cw, ended = 0;
+    u32 n = count & 0xFFFFu, f, c, c2, i, took = 6u * TFX_TICK, cw, ended = 0;
     struct tfx_vtd v;
-    u64 t0;
+    u64 t0, t1;
     if (vm != fx.focus) return;
     cw = fx.cw;
     fx.cw = 0;
@@ -982,8 +1021,7 @@ void __cdecl w98sb_avc(u32 count, u32 vm)
     if (n < FX_MIN) n = FX_MIN;
     if (!cw) { fx.alone++; fx_publish(); return; }      /* a count alone: VTD's way is the chip's */
     f = cpu_save_flags_cli();
-    t0 = rdtsc();
-    c = pit_latch();
+    c = pit_latch_at(&t0);
     /* Near a period's end VTD keeps off the chip until the next has begun, and the count it wrote
        last is loaded first: ours would wait for that period's end (seen on a real PC, with a
        retrace wait of just one period). And a period that ends between our reading and our
@@ -993,18 +1031,23 @@ void __cdecl w98sb_avc(u32 count, u32 vm)
         if (c2 <= c) { fx.missed++; cpu_restore_flags(f); fx_publish(); return; }
         fx.waited++;
         ended = 1;
-        t0 = rdtsc();
-        c = pit_latch();
+        c = pit_latch_at(&t0);
     }
-    /* three port accesses to read the counter; the chip starts with the fifth after the latch
-       command, 5/3 of that time later (about 3 us on a PC when the counter's rate is not known) */
-    if (ck.ok) d = (u32)(((rdtsc() - t0) * W98SB_TICK_HZ) / ck.hz);
+    if (!ck.ok) {                       /* the chip times the port accesses: three from one latch command to the next */
+        c2 = pit_latch();
+        if (c2 <= c && c - c2 < FX_NEAR) took = (c - c2) * (5u * TFX_TICK / 3u);
+        if (c2 <= c) c = c2;
+    }
     io_out8(0x43, 0x34);
     io_out8(0x40, (u8)n);
     io_out8(0x40, (u8)(n >> 8));
+    t1 = rdtsc();
+    /* from the latch command to the count's last byte: five port accesses, about 5 us */
+    if (ck.ok) took = tsc_ticks16(t1 - t0);
     v.base = VTD_BASE; v.period = vtd_book[VTD_PERIOD]; v.next = vtd_book[VTD_NEXT]; v.seen = vtd_book[VTD_SEEN];
-    tfx_start(&tx, &v, c - d * 5u / 3u, n, (int)ended);
+    tfx_start(&tx, &v, tfx_left(&tx, c, took, fl.lag), n, (int)ended);
     fx.starts++;
+    if (ck.ok && fl.tries < FX_TRIES) lag_measure(n, t1);
     cpu_restore_flags(f);
     fx_publish();
 }

@@ -1,4 +1,4 @@
-# Installing W98SB 0.9.0
+# Installing W98SB 0.9.1
 
 Here is how to get W98SB onto your Windows 98 PC, check that it plays,
 set up your games, and later update or remove it. The short version is
@@ -21,7 +21,7 @@ The settings and what to do when a game stays silent are in `README.TXT`
 
 ## Installing
 
-1. Unzip `w98sb-0.9.0.zip` with your unzip program, for example to
+1. Unzip `w98sb-0.9.1.zip` with your unzip program, for example to
    `C:\`. It holds one folder, `W98SBKIT`. (The folder is not called
    `W98SB` because `C:\W98SB` is where the installer puts the driver.)
    Keep the folder: its `TEST\` is the check described under "Checking".
@@ -49,7 +49,7 @@ The settings and what to do when a game stays silent are in `README.TXT`
    - starts the helper with Windows (`C:\W98SB\W98SBH.EXE /LOG
      C:\W98SB\W98SBH.LOG`, the value `W98SBH` in
      `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`),
-   - adds "W98SB 0.9.0" to Add/Remove Programs,
+   - adds "W98SB 0.9.1" to Add/Remove Programs,
    - puts the line `SET BLASTER=A220 I5 D1 H5 P330 T6` into
      `C:\AUTOEXEC.BAT`, for DOS programs (with your values, if
      `[W98SB]` has others). The helper writes it, right at the end of a

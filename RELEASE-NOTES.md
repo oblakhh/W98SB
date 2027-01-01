@@ -7,6 +7,36 @@ Below you find what each release brings, newest first. In the kit this
 file is `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`).
 The settings and troubleshooting are in `README.TXT` (`README.md`).
 
+## W98SB 0.9.1 (unreleased)
+
+Windows' clock keeps the right time when you play games such as Epic
+Pinball.
+
+### What's fixed
+
+- **The clock in the taskbar stays right.** With the timer fix on, as it
+  is after the installation, Windows' clock fell behind while you played
+  Epic Pinball, by about 5 seconds in an hour on our test PC. It can
+  happen with other games that set the PC's timer many times a second.
+  Only the clock is changed. The sound is the same as in 0.9.0.
+
+### Updating
+
+Install the new kit's `W98SB.INF` over the old installation and restart
+Windows. Your settings stay. Have a look at the clock in the taskbar
+after the restart, and set it if it is off. W98SB keeps it from falling
+behind from now on, but doesn't put it right.
+
+### Tested on
+
+- Two real Windows 98 SE PCs, one with a Creative Audigy 2 ZS and one
+  with a Creative Audigy and its WDM driver. After Epic Pinball's demo
+  had run for half an hour on the first and a quarter of an hour on the
+  second, the clock was right to a tenth of a second, apart from the part
+  of a second that W98SB still had to set right.
+- A test VM (Windows 98 SE in QEMU): the test suite, the installer and
+  the steps of the clock.
+
 ## W98SB 0.9.0 (2026-12-31)
 
 Smoother sound with WDM sound card drivers, and a cleaner start when a

@@ -709,32 +709,68 @@ static void fput(HANDLE f, const char *fmt, ...)
 static void direct_log(HANDLE f);
 
 /* ------------------------------------------------------------ Windows' time of day
- * The timer fix makes VTD's clock gain or lose, by an amount the VxD knows
- * to the tick (docs/design.md section 15, "The timer fix"). The millisecond
+ * The timer fix makes VTD's clock gain or lose, by an amount the VxD sums up
+ * (docs/design.md section 15, "The timer fix"). The millisecond
  * clocks are put right in the VxD. The time of day is counted by VTD itself,
  * so the helper takes the same sum out of it, in whole seconds
- * (tfx_tod_step). What it has done is kept in the shared memory: a helper
- * started anew goes on from there. Nothing else moves the time of day. */
-static s32 time_done;           /* ms taken out so far */
+ * (tfx_tod_step). Windows cuts every time it is given to whole ticks of
+ * 55 ms, so the clock is read again after each step, and what it really
+ * moved counts (tfx_tod_moved). The sum of that is kept in the shared
+ * memory: a helper started anew goes on from there. Nothing else moves the
+ * time of day. */
+static s32 time_done, time_part;    /* ms taken out so far, and the us beyond them */
 static u32 n_time, time_t0, time_have;
+
+static u64 tsc(void);
+
+/* microseconds, for the time between two readings (khz: the counter's rate, the same for both) */
+static u64 us_now(u32 khz)
+{
+    u64 t;
+    if (!khz) return (u64)timeGetTime() * 1000u;
+    t = tsc();
+    return t / khz * 1000u + t % khz * 1000u / khz;
+}
+
+/* The time of day, when it was read, and the timer fix's sum then. 0: this thread was held up around the
+ * reading, and the two do not belong together. */
+static int time_read(u32 khz, u64 *t, u64 *at, s32 *fix)
+{
+    SYSTEMTIME st;
+    FILETIME ft;
+    u64 a = us_now(khz);
+    GetSystemTime(&st);
+    *fix = shm->clk.fix_ms;
+    *at = us_now(khz);
+    if (*at - a > 3000u || !SystemTimeToFileTime(&st, &ft)) return 0;
+    *t = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+    return 1;
+}
 
 static void clock_right(u32 now)
 {
     SYSTEMTIME st;
     FILETIME ft;
-    ULARGE_INTEGER u;
-    s32 d;
+    u64 t0, t1, at0, at1, v;
+    u32 khz;
+    s32 d, i, f0, f1;
     if (shm_bytes < sizeof *shm || shm->clk.magic != W98SB_CLK_MAGIC || now - time_t0 < 1000u) return;
     time_t0 = now;
     if (!time_have) { time_done = shm->clk.time_done_ms; time_have = 1; }
     d = tfx_tod_step(shm->clk.fix_ms, time_done);
-    if (!d) return;
-    GetSystemTime(&st);
-    if (!SystemTimeToFileTime(&st, &ft)) return;
-    u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
-    if (d > 0) u.QuadPart -= (ULONGLONG)(u32)d * 10000u; else u.QuadPart += (ULONGLONG)(u32)-d * 10000u;
-    ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
+    khz = shm->clk.khz;
+    if (!d || !time_read(khz, &t0, &at0, &f0)) return;
+    v = t0 - (u64)((s64)d * 10000);
+    ft.dwLowDateTime = (DWORD)v; ft.dwHighDateTime = (DWORD)(v >> 32);
     if (!FileTimeToSystemTime(&ft, &st) || !SetSystemTime(&st)) return;
+    for (i = 0; i < 5; i++) {
+        if (!time_read(khz, &t1, &at1, &f1)) continue;
+        /* what the chip's starts did to the clock between the readings is the next step's */
+        time_part += tfx_tod_moved(d, t0, t1, (u32)(at1 - at0)) + (f1 - f0) * 1000;
+        d = time_part / 1000;
+        time_part -= d * 1000;
+        break;
+    }
     time_done += d;
     shm->clk.time_done_ms = time_done;
     n_time++;

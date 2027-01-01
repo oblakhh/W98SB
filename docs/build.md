@@ -184,7 +184,7 @@ The flags are in the `Makefile`. Here are the reasons.
 
 The release version is kept in one place, `win98/include/version.h`:
 `W98SB_VERSION_MAJOR`, `_MINOR`, `_PATCH` and `W98SB_VERSION_STR`
-("0.9.0"). The VxD's DDB takes the major and minor version from it, the
+("0.9.1"). The VxD's DDB takes the major and minor version from it, the
 VxD's first log line and the helper's log name the string, and `kit.sh`
 and the release workflow read it. The interface version of the shared
 memory between the VxD and the helper, `W98SB_VERSION` in

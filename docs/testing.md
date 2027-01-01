@@ -335,10 +335,12 @@ control word (`epicnc`'s). The second says how far Windows' timer
 device got ahead or behind by the starts, what was kept from the millisecond
 clocks (the same figure, give or take a millisecond) and by how much
 the time of day was set right. The clock in the taskbar should be
-right afterwards. On the PC this was measured on, the sum and the
-movement of `VTD_Get_Real_Time` against the CPU's counter (the `clock:`
-line's "fell ... behind and got ... ahead", taken together) agreed to
-the millisecond.
+right to a second or so afterwards, after a long game too: the helper
+sets it only when a whole second has come together
+([design.md](design.md) section 15, "How well the clock is kept"). The
+VxD's log at the end of the file says how long the chip takes to start
+(`timer: the chip starts N/100 ticks after a count is written`), between
+100 and 150.
 
 With the check box on the Settings page cleared, or `TimerFix` set to
 `0` in `HKEY_LOCAL_MACHINE\Software\W98SB` and Windows started anew, the

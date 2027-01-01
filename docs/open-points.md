@@ -41,13 +41,14 @@ row in [design.md](design.md) section 10 as well.
   may pass that check with a VTD that differs. A look at each
   version's VTD would say whether the fix is right there or can be
   offered there.
-- **The time of day in whole steps.** The helper sets Windows' time of
-  day right by the timer fix's sum once a second has come together.
-  After two and a half minutes of Epic Pinball on a real PC the clock
-  is within a second. Whether `SetSystemTime` rounds each step (to the
-  BIOS tick of 55 ms, or to the real-time clock's second) and so
-  drifts one way over hours of play is not measured. An hour of Epic
-  Pinball against a watch would tell.
+- **The timer fix's sum on a CPU without a known counter rate.** There
+  the chip itself times the port accesses, and its own start counts as
+  one tick ([design.md](design.md) section 15, "Keeping Windows' clocks
+  right"). On the two real PCs where the start is measured it is 1.5
+  ticks, so half a tick for each start may be missing, about a third of a
+  second in an hour of Epic Pinball. No such PC has been measured. A
+  quarter of an hour of the game's demo there, against a good clock,
+  would tell.
 
 ## Helper
 
@@ -67,18 +68,20 @@ row in [design.md](design.md) section 10 as well.
   WDM drivers in general is open. Reports from other PCs would settle it,
   each with the exported log and what was heard, written into
   [compat.md](compat.md).
-- **The DirectSound buffer's memory once the helper or the buffer is
-  gone.** When the helper is ended from outside, Windows closes its
-  handle and the VxD lets go at that `DIOC_CLOSEHANDLE` without writing
-  again. Whether DirectSound frees the buffer before or after that is
-  not known, and until then the VxD's time-out may write. At
-  `DSERR_BUFFERLOST` the helper tells the VxD to let go, and between
-  the loss and the helper's next round (5 ms, longer when Windows holds
-  the helper off) the VxD still writes. The pages are locked, so they
-  are not given to anyone else, but what the driver does with them is
-  its own business. The VM has only software buffers and loses none. A
-  helper ended during a game on a real PC with a hardware buffer,
-  several times, would show whether Windows stays up.
+- **A DirectSound buffer that gets lost.** At `DSERR_BUFFERLOST` the
+  helper tells the VxD to let go, and between the loss and the helper's
+  next round (5 ms, longer when Windows holds the helper off) the VxD
+  still writes. The pages are locked, so they are not given to anyone
+  else, but what the driver does with them is its own business. No
+  buffer was lost in any test. A Windows program that takes the sound
+  card for itself during a game (`DSSCL_WRITEPRIMARY`, where the driver
+  allows it) would show what happens.
+- **A helper that ends during a game, with other drivers.** With an
+  Audigy and Creative's WDM driver ten such ends did no harm
+  ([design.md](design.md) section 11, "When the helper ends during a
+  game"). Whether DirectSound frees the buffer before or after the VxD
+  lets go is not known, and another driver may reuse the memory sooner.
+  A few ends during a game on a PC with another card would tell.
 
 ## FM for Windows programs
 

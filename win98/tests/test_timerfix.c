@@ -197,8 +197,105 @@ static void test_edges(void)
     CHECK(tfx_tod_step(63000, 0) == TFX_TOD_MAX && tfx_tod_step(-63000, 0) == -TFX_TOD_MAX, "five seconds at a time");
 }
 
+/* The chip's start with parts of a tick (1/256 here): a counter is latched at
+ * any moment of a tick, the new count loads at a tick after a part of its own.
+ * What is left of it and the lag measured the VxD's way keep the sum to a
+ * tick, over an hour of a game that starts the chip 200 times a second. */
+static void test_left(void)
+{
+    struct tfx t = { 0 };
+    u64 at = 0, edge = 0;               /* 1/256 ticks: the time, and the end of the running period */
+    s32 sum = 0, lag = TFX_TICK;
+    u64 err = 0;
+    u32 i, n = 0, count = 6300, rnd = 1, c, took, r, left0;
+    s32 worst = 0, off;
+    edge = (u64)count * 256;
+    for (i = 0; i < 720000; i++) {
+        rnd = rnd * 1103515245u + 12345u; r = rnd >> 16;
+        at += 200000 + r % 1000000;                         /* 3 to 18 ms on */
+        while (edge <= at) edge += (u64)count * 256;
+        if (edge - at < 120u * 256u) at = edge + 1, edge += (u64)count * 256;
+        c = (u32)((edge - at + 255) / 256);                 /* the counter: ticks that have begun */
+        took = 1100 + r % 300;                              /* 4.3 to 5.5 ticks to the last byte */
+        left0 = (u32)(edge - at) - took;                    /* what was really left then */
+        at += took;
+        count = i & 1 ? 6300 : 0xFFFE;
+        /* loaded at the next tick, and a reload comes a tick after the count of 1 */
+        edge = ((at >> 8) + 1) * 256 + (u64)count * 256;
+        off = (s32)(u32)(edge - at);                        /* the new period as it really is */
+        err += (u64)(s32)(left0 - (u32)off);
+        c = tfx_left(&t, c, took << 8, lag);
+        t.err += (u64)(s32)(c - count);
+        if (n < 256) {                                      /* a reading some 10 ticks later */
+            u32 e = 2560 + r % 256, c2 = (u32)((edge - at - e + 255) / 256);
+            sum += tfx_lag(count, c2, e << 8);
+            if (++n == 256) lag = sum / 256;
+        }
+        off = (s32)(u32)(t.err - (u64)((long long)err / 256));
+        if (off < 0) off = -off;
+        if (off > worst) worst = off;
+    }
+    CHECK(lag > (s32)TFX_TICK * 9 / 10 && lag < (s32)TFX_TICK * 11 / 10, "the lag measured is %ld/65536", (long)lag);
+    CHECK(worst < 90000, "the sum is up to %ld ticks off in an hour (75 ms are 89500)", (long)worst);
+    t.part = 0;
+    CHECK(tfx_left(&t, 2, 5u * TFX_TICK, 0) == 0 && t.part == 0, "never less than nothing left");
+    CHECK(tfx_left(&t, 100, TFX_TICK / 2, 0) == 99 && tfx_left(&t, 100, TFX_TICK / 2, 0) == 100, "half a tick is kept for the next start");
+    CHECK(tfx_left(&t, 100, 0, -(s32)TFX_TICK) == 101, "a lag below nothing");
+}
+
+/* Windows' time of day: read in whole ticks of 54.925 ms cut to 10 ms, set in
+ * whole ticks (design.md section 15, "How well the clock is kept"). */
+#define WT 549254ull                    /* a tick in 100 ns */
+static u64 win_t;                       /* what Windows counts, 100 ns */
+static u64 win_read(void) { return win_t / WT * WT / 100000 * 100000; }
+static void win_set(u64 v) { win_t = v / WT * WT + win_t % WT; }
+
+static void test_tod(void)
+{
+    u32 pass, i, rnd = 7;
+    for (pass = 0; pass < 5; pass++) {
+        s32 ahead = 0, done = 0, step, left_ms, f0; long long us = 0;
+        u32 n = 0;
+        u64 real = 1000000000000ull, t0, t1;     /* a day and more, so that nothing falls below 0 */
+        win_t = real;
+        for (i = 0; i < 4000; i++) {
+            /* a second and a bit, of which VTD loses 44 or 1400 ms, or gains 44. In the last two
+               runs Windows holds the helper off in each step, for 250 and 400 ms */
+            u32 ms, gap, lose = pass == 1 ? 1400 : 44;
+            rnd = rnd * 1103515245u + 12345u; ms = 1000 + (rnd >> 16) % 30;
+            real += ms * 10000ull;
+            if (pass == 2) { ahead += 44; win_t += (ms + 44) * 10000ull; }
+            else { ahead -= (s32)lose; win_t += ms * 10000ull; win_t -= lose * 10000ull; }
+            step = tfx_tod_step(ahead, done);
+            if (!step) continue;
+            n++;
+            t0 = win_read();
+            gap = (rnd >> 8) % 3000 + (pass == 3 ? 2500000u : pass == 4 ? 4000000u : 0u);
+            win_t += gap; real += gap;                                  /* up to 0.3 ms between the calls */
+            f0 = ahead;
+            if (pass > 2) { ahead -= (s32)(gap / 10000 / 22); win_t -= gap / 10000 / 22 * 10000ull; }   /* VTD loses then, too */
+            win_set(t0 - (u64)((long long)step * 10000));
+            t1 = win_read();
+            us += tfx_tod_moved(step, t0, t1, gap / 10) + (ahead - f0) * 1000;
+            done = (s32)(us / 1000);
+        }
+        /* what is not done yet is known, the rest must be right */
+        left_ms = (s32)((long long)(win_t - real) / 10000) - (ahead - done);
+        /* the cut to 10 ms leaves some tenths of a millisecond a step. Counting the steps as asked
+           for loses 20 to 50 ms each. */
+        CHECK(left_ms > -400 - (s32)n && left_ms < 400 + (s32)n, "run %u: the clock is %ld ms off after %u steps", pass,
+              (long)left_ms, n);
+    }
+    CHECK(tfx_tod_moved(-1000, 0, 9800000, 0) == -980000, "980 ms of 1000");
+    CHECK(tfx_tod_moved(1000, 20000000, 10000000, 1000) == 1001000, "the time in between counts");
+    CHECK(tfx_tod_moved(-1000, 0, 36000000000ull, 0) == -1000000, "an hour: somebody set the clock");
+    CHECK(tfx_tod_moved(1000, 100000000, 97000000, 0) == 1000000, "300 ms instead of a second: not ours");
+}
+
 int main(void)
 {
+    test_left();
+    test_tod();
     test_decode();
     test_edges();
     test_books();
