@@ -7,33 +7,42 @@ Below you find what each release brings, newest first. In the kit this
 file is `RELNOTES.TXT`. To install, follow `INSTALL.TXT` (`INSTALL.md`).
 The settings and troubleshooting are in `README.TXT` (`README.md`).
 
-## W98SB 0.9.1 (unreleased)
+## W98SB 0.9.1 (2027-01-01)
 
-A small release: W98SB uses the sound card only when a game plays, and
-Windows' clock keeps the right time.
+A small release with three fixes: W98SB uses the sound card only when a
+game plays, Windows' clock keeps the right time, and a rare crash is
+gone.
 
 ### What's fixed
 
-- **The helper no longer crashes after a graphics program was ended by
-  force.** When a program that uses DirectDraw is closed by force,
-  DirectX can be left confused. The next program that opens DirectSound
-  may then crash or get no sound. On one of our PCs that was W98SB's
-  helper. It now puts this right before it opens DirectSound.
-- **W98SB leaves the sound card alone until a game uses the Sound
-  Blaster.** 0.9.0 opened it with every DOS box, and Windows opens a
-  hidden one for many small programs as well.
-- **The clock in the taskbar stays right.** With the timer fix on, as it
-  is after the installation, Windows' clock fell behind while you played
-  Epic Pinball, by about 5 seconds in an hour on our test PC. It can
-  happen with other games that set the PC's timer many times a second.
-  The sound is the same as in 0.9.0.
+- **W98SB leaves the sound card alone until a game plays.** 0.9.0 took it
+  for about 10 seconds whenever a DOS box opened, and Windows opens
+  hidden ones for some small programs, too. If your sound card can play
+  only one program at a time, other Windows programs could be silent for
+  that long. Now this happens only while a DOS program plays sound, and
+  for a few seconds after.
+- **The clock in the taskbar stays right.** While you played Epic Pinball,
+  Windows' clock fell behind, by about 5 seconds in an hour on our test
+  PC. The cause was our own timer fix for DOS games, which is on after
+  the installation. Other games that set the PC's timer many times a
+  second could do the same.
+- **A rare crash of W98SB's helper is fixed.** The helper is the small
+  program that plays the sound. When a Windows game or another program
+  that draws with DirectX is closed by force, for example with
+  Ctrl+Alt+Del, it can leave something behind in DirectX. The next
+  program that plays sound through DirectX may then crash or get no
+  sound. On one of our PCs the helper was that next program. It now
+  clears such a leftover away first.
 
 ### Good to know
 
-- If your sound card's driver is slow to open, a game's very first moment
-  may be silent. After that the sound is on time.
-- While you play a game such as Epic Pinball, the clock can be up to a
-  second off. W98SB sets it right in steps of about a second.
+- With some sound card drivers the very first sound of a game can be
+  missing, for up to a second, because opening the card takes that long.
+  It can happen again after a few seconds of silence in a game. Apart
+  from that, games sound as they did in 0.9.0.
+- During a game such as Epic Pinball, and after it, the clock can be up
+  to a second off. W98SB sets it right once a whole second has come
+  together.
 
 ### Updating
 
@@ -44,13 +53,16 @@ for what an earlier version lost.
 
 ### Tested on
 
-- Two real Windows 98 SE PCs, one with a Creative Audigy 2 ZS and one
-  with a Creative Audigy and its WDM driver. After half an hour of Epic
-  Pinball's demo on the first and a quarter of an hour on the second, the
-  clock was less than a tenth of a second off, not counting the part of a
-  second that was still to be set right.
-- A test VM (Windows 98 SE in QEMU): the test suite, the installer and
-  the steps of the clock.
+- A real Windows 98 SE PC with a Creative Audigy 2 ZS: Epic Pinball and
+  Duke Nukem 3D by ear, and the clock over half an hour of Epic Pinball's
+  demo.
+- A real Windows 98 SE PC with a Creative Audigy and its WDM driver: the
+  clock over about ten minutes of the same demo. On both PCs it was right
+  to a tenth of a second, apart from the last part of a second described
+  above.
+- A test VM (Windows 98 SE in QEMU): the test suite, the installer, and
+  the crash, which we brought about on purpose. Its fix has been tried
+  only there.
 
 ## W98SB 0.9.0 (2026-12-31)
 
